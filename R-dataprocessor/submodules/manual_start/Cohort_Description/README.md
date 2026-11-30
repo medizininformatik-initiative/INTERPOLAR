@@ -56,6 +56,9 @@ docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDat
 
 The full run checks both database connections before analysis. It then runs each
 source in its own R process and releases its memory before starting the next source.
+Both sources share one output run and count as one run for output retention.
+Their logs are `dataprocessor-regular-log.txt` and `dataprocessor-broad_consent-log.txt`
+in `outputLocal/dataprocessor/log/`.
 For an explicit partial run, append `database-source=regular` or
 `database-source=broad_consent`. Only the selected database is required.
 
@@ -68,8 +71,9 @@ The shared report folder contains a `README.md` describing the CSV files and col
 
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
 
-Results are written below `outputGlobal/dataprocessor/reports/cohort_description/`,
-separately in `regular/` and `broad_consent/`. A partial run updates its selected source.
+A successful run creates one `Cohort_Description_*.zip` in
+`outputGlobal/dataprocessor/reports/`. A full run includes both `regular/` and
+`broad_consent/` inside the archive. A partial run includes its selected source.
 Each source directory contains the expanded Excel workbooks, `cohort_manifest.csv`,
 `cohort_quality.csv`, `cohort_run_metrics.csv` and `open_questions.md`.
 The manifest records the source and population sizes.

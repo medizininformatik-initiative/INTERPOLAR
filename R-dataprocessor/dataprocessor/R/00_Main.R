@@ -114,9 +114,11 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
 
     # Capture only this manual run's reports; automatic module outputs keep their names.
     manual_output_context <- NULL
-    if (dir %in% manual_start_submodule_dirs) {
+    cohort_output <- identical(submodule_name, "Cohort_Description")
+    grouped_worker <- cohort_output && nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR"))
+    if (dir %in% manual_start_submodule_dirs && !grouped_worker) {
       manual_output_context <- getManualOutputContext()
-      previous_outputs <- getManualOutputFiles(MODULE_DIRS)
+      if (!cohort_output) previous_outputs <- getManualOutputFiles(MODULE_DIRS)
     }
 
     # Source all R scripts in the directory
@@ -149,8 +151,12 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
     })
 
     if (!is.null(manual_output_context)) {
-      named_outputs <- nameManualOutputs(previous_outputs, MODULE_DIRS, manual_output_context)
-      archiveManualOutputs(named_outputs, MODULE_DIRS, submodule_name, manual_output_context)
+      if (cohort_output) {
+        archiveCohortManualOutput(MODULE_DIRS, database_source, manual_output_context)
+      } else {
+        named_outputs <- nameManualOutputs(previous_outputs, MODULE_DIRS, manual_output_context)
+        archiveManualOutputs(named_outputs, MODULE_DIRS, submodule_name, manual_output_context)
+      }
     }
 
     etlutils::removeSubmoduleName()
@@ -163,8 +169,22 @@ startDataprocessorModule <- function(
 ) {
   config <- init(validate_config)
   database <- configureManualStartDatabase(config, command_line_args)
-  etlutils::startModule(config)
-  attr(config, "manual_sources") <- attr(database, "sources")
+  sources <- attr(database, "sources")
+  run_dir <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR")
+  if (nzchar(run_dir)) {
+    run_dirs <- etlutils::getModuleDirNames("dataprocessor")
+    if (
+      !dir.exists(run_dirs$global_dir) || !dir.exists(run_dirs$local_dir) ||
+      !identical(normalizePath(run_dirs$local_dir, mustWork = TRUE), run_dir) ||
+      length(sources) != 1L
+    ) {
+      stop("Invalid prepared Data Processor run directory or worker source.")
+    }
+    etlutils::startModule(config, prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", names(sources)))
+  } else {
+    etlutils::startModule(config)
+  }
+  attr(config, "manual_sources") <- sources
   config
 }
 

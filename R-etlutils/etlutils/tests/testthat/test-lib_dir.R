@@ -79,3 +79,49 @@ test_that("input repository lookup falls back upwards and rejects ambiguity", {
     required = FALSE
   )))
 })
+
+test_that("workers share prepared module directories and the next standalone run archives them", {
+  test_dir <- tempfile("etlutils-shared-run-")
+  dir.create(test_dir)
+  previous_directory <- setwd(test_dir)
+  on.exit(
+    {
+      setwd(previous_directory)
+      unlink(test_dir, recursive = TRUE)
+    },
+    add = TRUE
+  )
+  rlang::local_bindings(
+    MODULE_NAME = "dataprocessor", MODULE_DIRS = NULL,
+    GLOBAL_TIMEZONE = "UTC", MAX_DIR_COUNT = 1L, .env = .GlobalEnv
+  )
+  write_report <- function(source) {
+    directory <- file.path(getModuleDirNames(NULL)$global_dir, "reports", "cohort_description", source)
+    dir.create(directory, recursive = TRUE)
+    writeLines(source, file.path(directory, "cohort_manifest.csv"))
+    cat("Source:", source, "\n")
+  }
+  run_dirs <- createDIRS("dataprocessor")
+  for (source in c("broad_consent", "regular")) {
+    startModule(list(), prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", source))
+    tryCatch(write_report(source), finally = endLogging())
+  }
+
+  reports <- file.path("reports", "cohort_description", c("broad_consent", "regular"), "cohort_manifest.csv")
+  logs <- file.path("log", c("dataprocessor-broad_consent-log.txt", "dataprocessor-regular-log.txt"))
+  expect_true(all(file.exists(file.path(run_dirs$global_dir, reports))))
+  expect_true(all(file.exists(file.path(run_dirs$local_dir, logs))))
+  expect_identical(list.dirs("outputGlobal", recursive = FALSE, full.names = FALSE), "dataprocessor")
+  expect_identical(list.dirs("outputLocal", recursive = FALSE, full.names = FALSE), "dataprocessor")
+
+  old_archive <- file.path(c("outputGlobal", "outputLocal"), "dataprocessor_2000-01-01_00-00-00")
+  for (directory in old_archive) dir.create(directory)
+  startModule(list())
+  endLogging()
+  archived <- getModuleDirNames(NULL)
+  expect_false(any(dir.exists(old_archive)))
+  expect_true(all(file.exists(file.path(archived$last_global_dir, reports))))
+  expect_true(all(file.exists(file.path(archived$last_local_dir, logs))))
+  expect_false(any(file.exists(file.path(archived$global_dir, reports))))
+  expect_true(file.exists(file.path(archived$local_dir, "log", "dataprocessor-log.txt")))
+})

@@ -19,21 +19,30 @@ processDataCommandLine <- function(
   }
 
   # Validate both connections before any worker can write results.
+  config <- init()
   tryCatch(
-    configureManualStartDatabase(init(), args),
+    configureManualStartDatabase(config, args),
     finally = etlutils::dbCloseAllConnections()
   )
+  content_type <- if ("--force" %in% args) "unknown" else "pseudonymized_snapshot"
+  output_context <- buildManualOutputContext("", content_type, etlutils::getReleaseVersion(), Sys.time())
+  run_dirs <- etlutils::createDIRS("dataprocessor")
+  run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)
   for (source in sources) {
     message("Cohort Description: starting ", source, " in a fresh R process.")
-    status <- runDataProcessorWorker(script_path, c(args, paste0("database-source=", source)))
+    status <- runDataProcessorWorker(script_path, c(args, paste0("database-source=", source)), run_dir)
     if (status != 0L) {
       message("Cohort Description: ", source, " failed with exit code ", status, ".")
       return(status)
     }
   }
+  archiveCohortManualOutput(run_dirs, sources, output_context)
   0L
 }
 
-runDataProcessorWorker <- function(script_path, args) {
-  system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script_path, args)))
+runDataProcessorWorker <- function(script_path, args, run_dir) {
+  system2(
+    file.path(R.home("bin"), "Rscript"), shQuote(c(script_path, args)),
+    env = paste0("INTERPOLAR_DATAPROCESSOR_RUN_DIR=", shQuote(run_dir))
+  )
 }
