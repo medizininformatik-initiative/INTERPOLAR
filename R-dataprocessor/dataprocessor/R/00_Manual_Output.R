@@ -113,8 +113,8 @@ nameManualOutputs <- function(previous_outputs, module_dirs, output_context) {
   invisible(destinations)
 }
 
-#' Bundle each audience's reports with all files at the archive root
-archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_context) {
+#' Bundle each audience's reports
+archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_context, member_directory = NULL) {
   if (!length(paths)) {
     return(invisible(NULL))
   }
@@ -122,12 +122,14 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
   original_dir <- getwd()
   on.exit(setwd(original_dir), add = TRUE)
   for (target in c("global", "local")) {
+    setwd(original_dir)
     output_dir <- module_dirs[[paste0(target, "_dir")]]
     if (!dir.exists(output_dir)) {
       next
     }
     output_dir <- normalizePath(output_dir, mustWork = TRUE)
-    prefix <- paste0(output_dir, "/")
+    member_root <- if (is.null(member_directory)) output_dir else file.path(output_dir, member_directory)
+    prefix <- paste0(member_root, "/")
     members <- substring(paths[startsWith(paths, prefix)], nchar(prefix) + 1L)
     if (!length(members)) {
       next
@@ -140,14 +142,15 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
     }
     temporary_zip <- tempfile(".manual-", tmpdir = report_dir, fileext = ".zip")
     on.exit(unlink(temporary_zip), add = TRUE)
-    setwd(output_dir)
+    setwd(member_root)
     # Prefix relative paths so archive members cannot be interpreted as options.
-    status <- utils::zip(temporary_zip, files = paste0("./", members), flags = "-qjT")
+    flags <- if (is.null(member_directory)) "-qjT" else "-qT"
+    status <- utils::zip(temporary_zip, files = paste0("./", members), flags = flags)
     if (!identical(status, 0L) || !file.rename(temporary_zip, destination)) {
       stop("Could not create manual output archive: ", destination, call. = FALSE)
     }
     # ZIP has passed its integrity test and is in place before removing the inputs.
-    if (!all(file.remove(file.path(output_dir, members)))) {
+    if (!all(file.remove(file.path(member_root, members)))) {
       stop("Could not remove all files included in ", destination, call. = FALSE)
     }
     message("Manual output archive: ", destination)

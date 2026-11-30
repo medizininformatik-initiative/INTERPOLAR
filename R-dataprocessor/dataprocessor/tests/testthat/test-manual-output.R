@@ -37,8 +37,13 @@ test_that("manual filenames distinguish live, snapshot types and UTC run time", 
 
 test_that("only outputs written by the current run receive provenance", {
   root <- tempfile("manual-output-")
-  on.exit(unlink(root, recursive = TRUE))
-  module_dirs <- list(global_dir = file.path(root, "global"), local_dir = file.path(root, "local"))
+  dir.create(root)
+  previous_dir <- setwd(root)
+  on.exit({
+    setwd(previous_dir)
+    unlink(root, recursive = TRUE)
+  })
+  module_dirs <- list(global_dir = "global", local_dir = "local")
   global_reports <- file.path(module_dirs$global_dir, "reports")
   local_tables <- file.path(module_dirs$local_dir, "tables")
   dir.create(global_reports, recursive = TRUE)
@@ -153,4 +158,19 @@ test_that("provenance reads the selected database and the executing code version
     getManualOutputContext(),
     "_toolchain-2.2.0_pseudonymized_snapshot-2026-09-03$"
   )
+})
+
+test_that("an archive can preserve relative report paths and filenames", {
+  root <- tempfile("manual-nested-")
+  on.exit(unlink(root, recursive = TRUE))
+  module_dirs <- list(global_dir = root, local_dir = file.path(root, "local"))
+  files <- file.path(root, "reports", "combined", c("source-a", "source-b"), "result.csv")
+  for (path in files) {
+    dir.create(dirname(path), recursive = TRUE)
+    writeLines("column", path)
+  }
+  archiveManualOutputs(files, module_dirs, "Example", "context", file.path("reports", "combined"))
+  archive <- file.path(root, "reports", "Example_context.zip")
+  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c("source-a/result.csv", "source-b/result.csv"))
+  expect_false(any(file.exists(files)))
 })
