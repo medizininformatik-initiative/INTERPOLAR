@@ -1,7 +1,8 @@
 library(etlutils)
 library(cds2db)
 library(dataprocessor)
-library(db2frontend)
+without_redcap <- "--withoutRedcap" %in% commandArgs(trailingOnly = TRUE)
+if (!without_redcap) library(db2frontend)
 
 etlutils::setProcess("FullToolchain")
 
@@ -21,6 +22,7 @@ if (exists("TOOLCHAIN_DAY") && !etlutils::isErrorOccured()) {
 
 # Process command line arguments
 # Currently supported arguments:
+# --withoutRedcap: Runs retrieval and processing without REDCap initialization or synchronization.
 # --resetLock: Resets all locks and continues with the execution. This is useful if
 #              a lock is set due to an error or interruption in a previous run and
 #              you want to run the toolchain again after fixing the error without
@@ -42,14 +44,16 @@ for (arg in args) {
     message("Resetting lock")
     cds2db::resetLock()
     dataprocessor::resetLock()
-    db2frontend::resetLockFrontend2DB()
-    db2frontend::resetLockDB2Frontend()
+    if (!without_redcap) {
+      db2frontend::resetLockFrontend2DB()
+      db2frontend::resetLockDB2Frontend()
+    }
     message("All locks resettet")
     if (arg == "--resetLockAndStop") {
       quit(status = 0, save = "no")  # clean exit without error
     }
-  } else if (!arg %in% c("--ignoreNewerDBVersion", "--ignoreWardNameMismatch")) {
-    warning("Unknown argument: ", arg, "\nAllowed arguments: --resetLock, --resetlockAndStop, --ignoreNewerDBVersion")
+  } else if (!arg %in% c("--ignoreNewerDBVersion", "--ignoreWardNameMismatch", "--withoutRedcap")) {
+    warning("Unknown argument: ", arg, "\nAllowed arguments: --resetLock, --resetLockAndStop, --ignoreNewerDBVersion, --ignoreWardNameMismatch, --withoutRedcap")
   }
 }
 
@@ -84,6 +88,7 @@ resetMemory <- function(...) {
     "DAYS_AFTER_ENCOUNTER_END_TO_CHECK_FOR_MRPS",
 
     # Runtime variables from StartDebugCDSToolChain.R that should not be deleted
+    "without_redcap",
     "start_full",
     "day_times",
     "start_day",
@@ -109,6 +114,7 @@ setDebugPathToConfigToml <- function(module_name) {
 }
 
 shouldStart <- function(module_name) {
+  if (without_redcap && identical(module_name, "db2frontend")) return(FALSE)
   if (!etlutils::isErrorOccured()) {
     if (
       !exists("DEBUG_START_SINGLE_MODULE") ||
@@ -165,11 +171,13 @@ resetMemory()
 config_cds2db <- cds2db::init()
 resetMemory()
 config_dataprocessor <- dataprocessor::init()
-resetMemory()
-config_db2frontend <- db2frontend::initFrontend2DB()
-# checks needed config_cds2db or config_dataprocessor vs. config_db2frontend?
-resetMemory()
-config_frontend2db <- db2frontend::initDB2Frontend() # should be the same like config_db2frontend
+if (!without_redcap) {
+  resetMemory()
+  config_db2frontend <- db2frontend::initFrontend2DB()
+  # checks needed config_cds2db or config_dataprocessor vs. config_db2frontend?
+  resetMemory()
+  config_frontend2db <- db2frontend::initDB2Frontend() # should be the same like config_db2frontend
+}
 
 # Check if the parameters in config_cds2db and config_dataprocessor are compatible, e.g. if the encounter
 # filter pattern in config_cds2db matches the expected ward definition in config_dataprocessor
