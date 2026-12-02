@@ -36,6 +36,20 @@ readBroadConsentProvisions <- function(rows) {
   }
   result$start <- etlutils::as.DateWithTimezone(result$start)
   result$end <- etlutils::as.DateWithTimezone(result$end)
+  child_columns <- unname(columns[c("system", "code", "type", "start", "end")])
+  is_root <- rowSums(!is.na(rows[, child_columns, drop = FALSE])) == 0L
+  result$level <- ifelse(is_root, 1L, 2L)
+  root_columns <- c(type = "cons_provision_type", start = "cons_provision_period_start", end = "cons_provision_period_end")
+  for (name in names(root_columns)) {
+    column <- root_columns[[name]]
+    if (!column %in% names(rows)) next
+    values <- rows[[column]][is_root]
+    if (name != "type") {
+      if (!inherits(values, "POSIXct")) stop("Expected timestamp columns in the Consent source.")
+      values <- etlutils::as.DateWithTimezone(values)
+    }
+    result[[name]][is_root] <- values
+  }
   result
 }
 
@@ -49,6 +63,13 @@ prepareBroadConsentSelection <- function(
   consent_relation <- getBroadConsentCurrentRelation(connection, "consent", source_schema, source_view_prefix, last_version_suffix)
   encounter_relation <- getBroadConsentCurrentRelation(connection, "encounter", source_schema, source_view_prefix, last_version_suffix)
   patient_relation <- getBroadConsentCurrentRelation(connection, "patient", source_schema, source_view_prefix, last_version_suffix)
+  root_columns <- intersect(
+    c("cons_provision_type", "cons_provision_period_start", "cons_provision_period_end"),
+    DBI::dbListFields(connection, DBI::SQL(consent_relation))
+  )
+  root_select <- if (length(root_columns)) paste0(
+    ", ", paste(snapshotQuotedColumn(connection, root_columns), collapse = ", ")
+  ) else ""
   reference <- broadConsentReferenceIdExpression(connection, "cons_patient_ref", resource_type = "Patient")
   snapshotProgress("Checking Broad Consent patient references")
   invalid_references <- DBI::dbGetQuery(connection, paste0(
@@ -113,7 +134,7 @@ prepareBroadConsentSelection <- function(
       "SELECT DISTINCT cons_id, cons_datetime, cons_status, cons_patient_ref, ",
       "cons_provision_provision_code_system, cons_provision_provision_code_code, ",
       "cons_provision_provision_type, cons_provision_provision_period_start, ",
-      "cons_provision_provision_period_end FROM ", consent_relation,
+      "cons_provision_provision_period_end", root_select, " FROM ", consent_relation,
       " WHERE ", reference, " IN (", values, ")"
     ))
     encounter_reference <- broadConsentReferenceIdExpression(connection, "enc_patient_ref", resource_type = "Patient")
