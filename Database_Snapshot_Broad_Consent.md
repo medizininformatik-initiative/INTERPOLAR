@@ -53,13 +53,14 @@ Berechnung werden die bereits importierten Datenbankspalten verwendet:
 | Codesystem und Code | `Consent.provision.provision.code.coding.system` / `.code` | `cons_provision_provision_code_system` / `cons_provision_provision_code_code` |
 | Erlaubnis oder Ablehnung | `Consent.provision.provision.type` | `cons_provision_provision_type` |
 | Beginn und Ende | `Consent.provision.provision.period.start` / `.end` | `cons_provision_provision_period_start` / `cons_provision_provision_period_end` |
+| Übergeordnete Ablehnung | `Consent.provision.type` | `cons_provision_type` |
+| Übergeordneter Zeitraum | `Consent.provision.period.start` / `.end` | `cons_provision_period_start` / `cons_provision_period_end` |
 
-Die Auswertung liest die untergeordneten Provisions. Ein übergeordnetes
-`Consent.provision.type = deny` wird nicht als pauschaler Widerruf aller darin
-enthaltenen Erlaubnisse ausgelegt. Dokument-ID und Erklärungszeitpunkt bleiben
-erhalten, damit zusammengehörige Erlaubnisse und spätere Widerrufe zugeordnet
-werden können. Identische, durch die Tabellenaufbereitung mehrfach vorhandene
-Provision-Zeilen werden für die Berechnung zusammengefasst.
+Die Auswertung liest die untergeordneten Provisions und bei Ereignissen ohne
+untergeordnete Provisions die übergeordnete Ablehnung. Der Erklärungszeitpunkt
+verbindet zusammengehörige Provisionen; die Dokument-ID dient der Nachvollziehbarkeit.
+Identische, durch die Tabellenaufbereitung mehrfach vorhandene Provision-Zeilen
+werden für die Berechnung zusammengefasst.
 
 Das Bewertungsdatum ist der einmalig am Start festgehaltene Kalendertag in
 `Europe/Berlin`. Provision-Zeiträume werden in derselben Zeitzone verglichen;
@@ -90,7 +91,7 @@ Beginn und Ende der Zeiträume werden aus den Provisions übernommen.
 
 - [1. Zuordnung und Angaben prüfen](#1-zuordnung-und-angaben-prüfen)
 - [2. Encounter-Anpassung](#2-beginn-der-6-zeiträume-an-encounter-anpassen)
-- [3. Vollständige Dokumente](#3-vollständige-dokumente-als-grundlage-der-erlaubnisse-bestimmen)
+- [3. Vollständige Ereignisse](#3-vollständige-ereignisse-als-grundlage-der-erlaubnisse-bestimmen)
 - [4. Aktuelle Nutzung mit `.8`](#4-aktuelle-datennutzung-mit-8-prüfen)
 - [5. Retrospektive Freigaben und Widerrufe](#5-retrospektive-freigaben-aus-45-und-46-berechnen)
 - [6. Endgültige `.6`-Zeiträume](#6-endgültige-datenzeiträume-aus-6-bilden)
@@ -114,6 +115,10 @@ Pro Patient werden danach die Angaben geprüft:
 - Nur `active`-Dokumente tragen zur Berechnung bei. Bekannte andere Statuswerte
   wie `inactive` werden ignoriert; ein fehlender oder unbekannter Status führt
   zum Patientenausschluss, weil die Wirksamkeit der Erklärung unklar ist.
+- `Consent.dateTime` ordnet die Provisionen einem Erklärungsereignis zu. Fehlt
+  der Pflichtwert, wird der Patient mit `missing_consent_declaration_time`
+  ausgeschlossen. Verglichen werden die gespeicherten Zeitpunkte; eine reine
+  Datumsangabe erlaubt keine Unterscheidung mehrerer Erklärungen innerhalb dieses Tages.
 - Fehlende Codes oder Codesysteme in aktiven Provisions führen zum Ausschluss.
   Vollständig bezeichnete andere Codes oder Codesysteme werden ignoriert.
 - Für die vier relevanten Codes müssen Dokument-ID, Erklärungszeitpunkt,
@@ -137,16 +142,22 @@ Das Ende der Provision bleibt unverändert. Die Anpassung betrifft nur
 `.6`-Erlaubnisse; `.6`-Ablehnungen behalten ihren angegebenen Beginn. Sie gilt für
 alle passenden Encounter.
 
-### 3. Vollständige Dokumente als Grundlage der Erlaubnisse bestimmen
+### 3. Vollständige Ereignisse als Grundlage der Erlaubnisse bestimmen
 
-Nur ein Dokument, das sowohl ein `.6 permit` als auch ein `.8 permit` enthält,
-kann Erlaubnisse beitragen. Eine `.6`-Erlaubnis in Dokument A und eine
-`.8`-Erlaubnis in Dokument B erfüllen diese Voraussetzung nicht gemeinsam.
-Auch retrospektive Erlaubnisse müssen aus einem solchen vollständigen Dokument
-stammen.
+Alle Provisionen eines Patienten mit identischem `Consent.dateTime` bilden ein
+Erklärungsereignis. Ein Ereignis mit `.6 permit` und `.8 permit` kann Erlaubnisse
+beitragen; diese dürfen auf mehrere Consent-Ressourcen verteilt sein. Fehlt ein
+solches Ereignis, lautet der Ausschlussgrund `missing_complete_consent_event`.
 
 Ablehnungen werden dagegen aus allen aktiven relevanten Dokumenten
 berücksichtigt. Ein reines Widerrufsdokument braucht keine eigenen Erlaubnisse.
+
+Enthält das gesamte Ereignis ausschließlich Level-1-Provisionen, wird deren
+`deny` für `.6`, `.8`, `.45` und `.46` angewendet. Der Zeitraum stammt aus Level 1.
+Fehlt er vollständig, gilt die Ablehnung ab dem Erklärungsdatum ohne Enddatum.
+Teilweise fehlende oder ungültige Grenzen führen zum Patientenausschluss.
+Die abgeleiteten Ablehnungen werden als `level_one_deny_applied` protokolliert.
+Enthält ein Ereignis Level-2-Provisionen, werden diese ausgewertet.
 
 ### 4. Aktuelle Datennutzung mit `.8` prüfen
 
@@ -166,7 +177,7 @@ Nutzung, `.6` bestimmt die erlaubten Datenzeiträume.
 ### 5. Retrospektive Freigaben aus `.45` und `.46` berechnen
 
 Eine retrospektive Erlaubnis erweitert eine `.6`-Erlaubnis nur, wenn beide im
-selben vollständigen Consent-Dokument stehen und sich ihre Zeiträume mindestens
+selben vollständigen Erklärungsereignis stehen und sich ihre Zeiträume mindestens
 an einem Tag überschneiden. Verglichen wird der in Schritt 2 bereits an Encounter
 angepasste `.6`-Zeitraum. Die Erweiterung beginnt am **01.01.1900** und endet am
 unveränderten `.6`-Ende.
@@ -174,18 +185,15 @@ unveränderten `.6`-Ende.
 Ein späteres `.45 deny` oder `.46 deny` setzt dagegen die **gesamten bisher
 angesammelten `.6`-Freigaben** zurück, einschließlich regulärer Freigaben und
 unabhängig von einer Überschneidung mit dem angegebenen Widerrufszeitraum.
-Das gilt dokument- und codeübergreifend. Eigene `.6`-Erlaubnisse im neuen
-vollständigen Dokument bleiben erhalten. Ein reines Retro-Widerrufsdokument
+Das gilt dokument- und codeübergreifend. Reguläre `.6`-Erlaubnisse im neuen
+vollständigen Ereignis bleiben erhalten. Ein reines Retro-Widerrufsereignis
 hinterlässt daher zunächst keinen erlaubten Datenzeitraum. Spätere vollständige
-Erlaubnisdokumente können erneut Freigaben erteilen.
+Erklärungsereignisse können erneut Freigaben erteilen.
 
-Enthält das zurücksetzende Dokument selbst eine passende Retro-Erlaubnis, werden
-seine Retro-Ablehnungszeiträume aus deren Erweiterung ausgeschnitten; die eigenen
-regulären `.6`-Erlaubnisse bleiben erhalten. Bei gleichzeitig erklärten Dokumenten
-hat die Einschränkung Vorrang: Ein Reset verwirft auch Beiträge anderer
-Dokumente dieses Zeitpunkts ohne eigenen Reset. Eine Retro-Ablehnung in einem
-anderen gleichzeitigen Dokument verhindert die Retro-Erweiterung. Reguläre
-Erlaubnisse aus den zurücksetzenden Dokumenten werden zusammengeführt.
+Enthält das Ereignis eine passende Retro-Erlaubnis, werden seine
+Retro-Ablehnungszeiträume aus deren Erweiterung ausgeschnitten. Reguläre
+`.6`-Erlaubnisse des Ereignisses bleiben erhalten. Diese Reihenfolge gilt
+unabhängig davon, auf welche Consent-Ressourcen die Provisionen verteilt sind.
 
 ### 6. Endgültige Datenzeiträume aus `.6` bilden
 
