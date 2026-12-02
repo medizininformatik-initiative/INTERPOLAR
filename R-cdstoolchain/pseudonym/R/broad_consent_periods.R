@@ -117,34 +117,28 @@ calculateBroadConsentPatient <- function(provisions, encounters, evaluation_date
   }
 
   permits <- provisions[provisions$type == "permit", ]
-  full_documents <- intersect(permits$consent_id[permits$code == code_6], permits$consent_id[permits$code == code_8])
-  if (!length(full_documents)) return(finish("missing_complete_consent_document"))
+  full_events <- intersect(permits$declared_at[permits$code == code_6], permits$declared_at[permits$code == code_8])
+  if (!length(full_events)) return(finish("missing_complete_consent_event"))
   gate <- emptyBroadConsentPeriods()
   periods <- emptyBroadConsentPeriods()
   # Fold declarations by timestamp, not document ID. Simultaneous restrictions
-  # win: apply all .6/.8 denies after grants; a retro reset keeps contributions
-  # only from the resetting documents, just as a later reset would do.
+  # win: reset earlier history before adding this event's grants, then subtract denies.
   for (declaration_time in unique(provisions$declared_at)) {
     current <- provisions[provisions$declared_at == declaration_time, ]
     denies <- current[current$type == "deny", ]
-    current_permits <- current[current$type == "permit" & current$consent_id %in% full_documents, ]
+    current_permits <- current[current$type == "permit" & current$declared_at %in% full_events, ]
     retro_denies <- denies[denies$code %in% retro_codes, ]
     if (nrow(retro_denies)) {
       periods <- emptyBroadConsentPeriods()
       for (i in seq_len(nrow(retro_denies))) record(retro_denies[i, ], "retrospective_history_reset")
     }
     data_permits <- current_permits[current_permits$code == code_6, ]
-    if (nrow(retro_denies)) {
-      data_permits <- data_permits[data_permits$consent_id %in% retro_denies$consent_id, ]
-    }
     contributions <- list(periods, data_permits[, c("start", "end"), with = FALSE])
     for (i in seq_len(nrow(data_permits))) {
-      own <- current[current$consent_id == data_permits$consent_id[i], ]
+      own <- current
       retro_permits <- own[own$type == "permit" & own$code %in% retro_codes, ]
       overlaps <- retro_permits$start <= data_permits$end[i] & retro_permits$end >= data_permits$start[i]
-      # A simultaneous retro deny in another document wins over this extension.
-      other_deny <- any(retro_denies$consent_id != data_permits$consent_id[i])
-      if (any(overlaps) && !other_deny) {
+      if (any(overlaps)) {
         extension <- data.table::copy(data_permits[i, ])
         extension$start <- as.Date("1900-01-01")
         contributions[[length(contributions) + 1L]] <- subtractBroadConsentPeriods(
