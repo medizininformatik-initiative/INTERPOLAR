@@ -1,10 +1,11 @@
 #!/usr/bin/env Rscript
 
-readCohortTables <- function(source_dirs) {
+readCohortTables <- function(source_dirs, allow_missing = FALSE) {
   views <- list()
   members <- character()
   for (directory in source_dirs) {
     manifest_path <- file.path(directory, "cohort_manifest.csv")
+    if (allow_missing && !file.exists(manifest_path)) next
     manifest <- data.table::fread(manifest_path, colClasses = "character")
     if (
       !nrow(manifest) || anyNA(manifest$file) || anyDuplicated(manifest$file) ||
@@ -15,10 +16,15 @@ readCohortTables <- function(source_dirs) {
     tables <- file.path(directory, manifest$file)
     members <- c(members, manifest_path, tables, file.path(directory, "cohort_quality.csv"))
     for (index in seq_len(nrow(manifest))) {
-      table <- data.table::fread(tables[index], colClasses = "character", na.strings = NULL)
+      table <- if (allow_missing && !file.exists(tables[index])) {
+        data.table::data.table(Characteristic = character())
+      } else {
+        data.table::fread(tables[index], colClasses = "character", na.strings = NULL)
+      }
       rows <- jsonlite::toJSON(as.matrix(table), na = "null")
       views[[length(views) + 1L]] <- list(
         selection = as.list(manifest[index, .(source, ward, phase, fas, title, period, ward_description)]),
+        file = paste(basename(directory), manifest$file[index], sep = "/"),
         headers = names(table),
         rows = base64enc::base64encode(memCompress(charToRaw(enc2utf8(rows)), type = "gzip"))
       )
@@ -27,10 +33,27 @@ readCohortTables <- function(source_dirs) {
   list(views = views, members = members)
 }
 
-writeCohortHTML <- function(views, output_context, path) {
+checkCohortFiles <- function(directory) {
+  path <- file.path(directory, "SHA256SUMS")
+  if (!file.exists(path)) return(c(SHA256SUMS = "Prüfsummendatei fehlt"))
+  entries <- readLines(path, warn = FALSE)
+  pattern <- "^[0-9a-f]{64}  (regular|broad_consent)/[^/]+[.]csv$"
+  if (!length(entries) || any(!grepl(pattern, entries))) stop("Invalid SHA256SUMS", call. = FALSE)
+  files <- substring(entries, 67L)
+  if (anyDuplicated(files)) stop("Duplicate paths in SHA256SUMS", call. = FALSE)
+  expected <- substr(entries, 1L, 64L)
+  stats::setNames(vapply(seq_along(files), function(index) {
+    csv <- file.path(directory, files[index])
+    if (!file.exists(csv)) return("Datei fehlt")
+    if (digest::digest(file = csv, algo = "sha256") != expected[index]) return("Prüfsumme weicht ab")
+    "Prüfsumme stimmt überein"
+  }, character(1)), files)
+}
+
+writeCohortHTML <- function(views, output_context, path, checks = NULL) {
   html <- cohortHTMLTemplate
   # Escape markup inside the JSON script element, including any closing script tag.
-  data <- jsonlite::toJSON(list(run = output_context, views = views), auto_unbox = TRUE)
+  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks)), auto_unbox = TRUE)
   data <- gsub("<", "\\\\u003c", data)
   html[html == "__COHORT_DATA__"] <- data
   writeLines(enc2utf8(html), path, useBytes = TRUE)
@@ -52,6 +75,8 @@ cohortHTMLTemplate <- c(
   "section{min-width:0;background:white;border:1px solid #d5e0e2;border-radius:12px;padding:clamp(12px,1.5vw,24px);margin-top:16px}",
   ".filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px}",
   "select{margin-top:7px;display:block;width:100%;font:inherit;padding:8px;color:inherit}",
+  ".integrity-warning{color:#762800;background:#fff2dc;border-left:4px solid #aa4b00;padding:6px 10px}",
+  "#integrity-details{max-height:22vh;overflow:auto}",
   "p{color:#405961;margin:.5em 0}",
   "#status:empty{display:none}",
   ".scroll-controls{display:flex;align-items:center;gap:8px;margin:12px 0}",
@@ -90,6 +115,8 @@ cohortHTMLTemplate <- c(
   "<section class=\"filters\" aria-label=\"Auswahl\"></section>",
   "<section class=\"results\">",
   "  <h2 id=\"selection\">Ergebnisse</h2>",
+  "  <details id=\"integrity-details\" hidden><summary></summary><ul></ul></details>",
+  "  <p id=\"file-integrity\" hidden></p>",
   "  <p id=\"period\"></p><p id=\"ward\"></p><p id=\"status\" role=\"status\"></p>",
   "  <div class=\"scroll-controls\" hidden>",
   "    <button type=\"button\" id=\"scroll-left\" aria-label=\"Spalten nach links scrollen\">←</button>",
@@ -107,6 +134,19 @@ cohortHTMLTemplate <- c(
   "</script>",
   "<script>",
   "const report = JSON.parse(document.querySelector('#cohort-data').textContent);",
+  "const integrityDetails = document.querySelector(\"#integrity-details\");",
+  "const verified = \"Prüfsumme stimmt überein\";",
+  "const issues = Object.entries(report.checks).filter(([, state]) => state !== verified);",
+  "if (issues.length) {",
+  "  integrityDetails.hidden = false;",
+  "  integrityDetails.classList.add(\"integrity-warning\");",
+  "  integrityDetails.querySelector(\"summary\").textContent = \"Dateiprüfung · \" + issues.length + \" Auffälligkeit(en)\";",
+  "  for (const [file, state] of issues) {",
+  "    const item = document.createElement(\"li\");",
+  "    item.textContent = file + \" — \" + state;",
+  "    integrityDetails.querySelector(\"ul\").append(item);",
+  "  }",
+  "}",
   "const views = report.views;",
   "function formatDates(text) {",
   "  return text.replace(/\\b(\\d{4})-(\\d{2})-(\\d{2})\\b/g, (_, year, month, day) => `${day}.${month}.${year}`);",
@@ -311,6 +351,11 @@ cohortHTMLTemplate <- c(
   "  });",
   "  const view = matches[0];",
   "  document.querySelector('h2').textContent = view.selection.title;",
+  "  const fileIntegrity = document.querySelector(\"#file-integrity\");",
+  "  const state = report.checks[view.file] ?? \"Ohne Prüfsumme\";",
+  "  fileIntegrity.hidden = Object.keys(report.checks).length === 0;",
+  "  fileIntegrity.classList.toggle(\"integrity-warning\", state !== verified);",
+  "  fileIntegrity.textContent = state + \" — \" + view.file;",
   "  document.querySelector('#period').textContent = formatDates(view.selection.period);",
   "  document.querySelector('#ward').textContent = view.selection.ward_description;",
   "  const head = document.querySelector('thead');",
@@ -392,18 +437,20 @@ if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
   if (length(args) > 1L) stop("Usage: Rscript render-cohort-html.R [result-directory]", call. = FALSE)
   result_dir <- normalizePath(if (length(args)) args[[1L]] else ".", mustWork = TRUE)
-  for (package in c("data.table", "jsonlite", "base64enc")) {
+  for (package in c("data.table", "jsonlite", "base64enc", "digest")) {
     if (!requireNamespace(package, quietly = TRUE)) stop("Missing R package: ", package, call. = FALSE)
   }
   source_dirs <- file.path(result_dir, c("regular", "broad_consent"))
   source_dirs <- source_dirs[dir.exists(source_dirs)]
   if (!length(source_dirs)) stop("Expected regular/ or broad_consent/ in ", result_dir, call. = FALSE)
-  cohort <- readCohortTables(source_dirs)
+  checks <- checkCohortFiles(result_dir)
+  cohort <- readCohortTables(source_dirs, allow_missing = TRUE)
+  if (!length(cohort$views)) stop("No readable cohort manifests", call. = FALSE)
   html_path <- file.path(result_dir, "Kohortenbeschreibung.html")
   temporary_html <- tempfile(".cohort-", tmpdir = result_dir)
   tryCatch(
     {
-      writeCohortHTML(cohort$views, basename(result_dir), temporary_html)
+      writeCohortHTML(cohort$views, basename(result_dir), temporary_html, checks)
       if (!file.rename(temporary_html, html_path)) stop("Could not publish ", html_path, call. = FALSE)
     },
     finally = unlink(temporary_html)

@@ -101,7 +101,7 @@ Broad Consent diagnostics folder.
 
 Copy `R-dataprocessor/dataprocessor/inst/extdata/render-cohort-html.R` into
 the directory containing `SHA256SUMS` and the extracted source directories.
-With R and the packages `data.table`, `jsonlite` and `base64enc` installed,
+With R and the packages `data.table`, `jsonlite`, `base64enc` and `digest` installed,
 run this command from that directory:
 
 ```sh
@@ -109,3 +109,8 @@ Rscript render-cohort-html.R
 ```
 
 Open the resulting `Kohortenbeschreibung.html` in your browser.
+
+The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
+visible with a warning above it. The file check summary lists paths for
+changed and missing files. The checksum list records the SHA-256 digest
+and relative path for each exported CSV.

@@ -50,4 +50,16 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
   expect_identical(standalone$views, data$views)
+
+  writeLines(c("Characteristic,N", "Cases,999"), file.path(extracted, "regular", "example.csv"))
+  unlink(file.path(extracted, "broad_consent", "example.csv"))
+  withr::with_dir(extracted, {
+    expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
+  })
+  standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
+  standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
+  expect_identical(standalone$checks[["regular/example.csv"]], "Prüfsumme weicht ab")
+  expect_identical(standalone$checks[["broad_consent/example.csv"]], "Datei fehlt")
+  changed <- memDecompress(base64enc::base64decode(standalone$views[[1L]]$rows), type = "gzip", asChar = TRUE)
+  expect_identical(jsonlite::fromJSON(changed)[1L, 2L], "999")
 })
