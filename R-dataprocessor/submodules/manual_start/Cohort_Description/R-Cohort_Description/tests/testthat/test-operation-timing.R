@@ -24,7 +24,7 @@ test_that("operation timing uses the first completed MedA and first eligible ope
     proc_code_code = c(rep("5-450.3", 4), "5-981", "8-853", rep("5-450.3", 8)),
     proc_status = c(
       "completed", "not-done", "preparation", "entered-in-error", "completed", "completed",
-      "stopped", "in-progress", "completed", "cancelled", "completed", "completed", "completed", "completed"
+      NA_character_, "unknown", "completed", "cancelled", "completed", "completed", "completed", "completed"
     ),
     start_datetime = time + c(30, 5, 6, 7, 8, 9, 20, 10, 30, 30, 30, 30, NA, 10)
   )

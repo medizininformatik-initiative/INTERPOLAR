@@ -48,7 +48,7 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
     medications = "code",
     observations = c(
       "code", "relevant", "unit_ok", "numeric_ok", "abnormal", "normal", "egfr",
-      "value_reference", "compatible_unit", "value_status_ok"
+      "value_reference", "compatible_unit"
     ),
     procedures = c("proc_code_code", "ops_terminal")
   )
@@ -125,25 +125,23 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     if ("compatible_unit" %in% names(obs)) {
       obs[, `:=`(unit_ok = unit_ok & compatible_unit, numeric_ok = numeric_ok & is.finite(value_reference))]
     }
-    value_obs <- obs[value_status_ok == TRUE]
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(
-      rep(TRUE, nrow(obs)), value_obs$unit_ok, value_obs$numeric_ok,
-      value_obs$numeric_ok & value_obs$abnormal, value_obs$numeric_ok & value_obs$normal
+      rep(TRUE, nrow(obs)), obs$unit_ok, obs$numeric_ok,
+      obs$numeric_ok & obs$abnormal, obs$numeric_ok & obs$normal
     )
     rows <- c(0, 2, 4, 7, 9)
     for (i in seq_along(criteria)) {
       # Normality requires at least one assessable numeric reference range.
-      events <- if (i == 1L) obs else value_obs
-      available <- if (i > 3) events$numeric_ok & (!is.na(events$abnormal) | !is.na(events$normal)) else rep(TRUE, nrow(events))
-      n <- count(events, criteria[[i]], available)
+      available <- if (i > 3) obs$numeric_ok & (!is.na(obs$abnormal) | !is.na(obs$normal)) else rep(TRUE, nrow(obs))
+      n <- count(obs, criteria[[i]], available)
       # Both template blocks use the agreed INTERPOLAR-relevant scope.
       for (base in c(162L, 210L)) {
         put(base + offset + rows[i], n > 0)
         put(base + 24 + offset + rows[i], n)
       }
     }
-    renal <- value_obs[egfr == TRUE]
+    renal <- obs[egfr == TRUE]
     valid <- renal$numeric_ok & is.finite(renal$value_reference)
     base <- if (window == "hospital_end") 264L else 257L
     put(base, count(renal, valid) > 0)

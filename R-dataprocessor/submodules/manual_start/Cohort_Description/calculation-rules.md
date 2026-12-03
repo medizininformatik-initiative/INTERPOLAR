@@ -28,12 +28,13 @@ operation has no recorded start time, the first operation time is unknown.
 
 ## Encounter and Procedure status
 
-Use FHIR Encounter resources with status `in-progress`, `onleave` or
-`finished` for ward stays, hospital cases and previous admissions. Exclude ward
-assignments linked to an Encounter or hospital case with an ineligible status.
+Exclude Encounters with status `planned`, `cancelled` or `entered-in-error`
+from ward stays, hospital cases and previous admissions. Exclude ward assignments
+linked to an excluded Encounter or hospital case.
 
-Use FHIR Procedure resources with status `in-progress`, `on-hold`, `stopped`
-or `completed` for OPS counts and the first operation start.
+Exclude Procedures with status `preparation`, `not-done`, `cancelled` or
+`entered-in-error` from OPS counts and operation timing. Both resource types
+remain eligible when their status is missing or unknown.
 
 ## Multiple hospital admissions
 
@@ -48,9 +49,11 @@ Exclude medication requests with status `draft`, `cancelled` or
 `entered-in-error` from historical ATC counts. Include valid orders that
 were later suspended or stopped.
 
-Use observations with status `preliminary`, `final`, `amended` or `corrected`
-for LOINC presence. For counts requiring units or values, reference-range
-comparisons and eGFR thresholds, use `final`, `amended` or `corrected`.
+The shared laboratory loader excludes observations with status `on-hold`,
+`registered`, `cancelled` or `entered-in-error`. Use the remaining observations
+for LOINC presence, including observations with missing or unknown status.
+Counts that require units, numeric values or reference ranges still require
+those data to be usable.
 
 Exclude diagnoses with verification status `refuted` or `entered-in-error`
 from the diagnosis load. Use all remaining interpretable ICD-10-GM diagnoses

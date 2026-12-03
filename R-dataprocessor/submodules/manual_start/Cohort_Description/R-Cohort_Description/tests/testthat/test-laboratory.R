@@ -23,8 +23,8 @@ test_that("laboratory conversion and overlapping normality use documented observ
   expect_equal(nrow(prepareCohortLaboratory(x[0], mapping)), 0L)
   by_status <- data.table::copy(x)[, obs_status := c("preliminary", "amended", "unknown", NA_character_)]
   result <- prepareCohortLaboratory(by_status, mapping)
-  expect_identical(result$obs_status, c("preliminary", "amended"))
-  expect_identical(result$value_status_ok, c(FALSE, TRUE))
+  expect_identical(result$obs_status, c("preliminary", "amended", "unknown", NA_character_))
+  expect_equal(result$numeric_ok, c(TRUE, TRUE, TRUE, FALSE))
   mapping[, `:=`(
     LOINC = "1234-5", LOINC_PRIMARY = "1234-5", UNIT = "mg/dL",
     CONVERSION_FACTOR = 18.0182, CONVERSION_UNIT = "mmol/L"

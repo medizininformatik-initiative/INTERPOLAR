@@ -70,7 +70,7 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   ops[, `:=`(proc_code_code = character(), ops_terminal = logical())]
   obs <- data.table::data.table(
     patient_id = "p", start_datetime = cases$hospital_start[1],
-    code = "12345-6", relevant = FALSE, value_status_ok = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
+    code = "12345-6", relevant = FALSE, unit_ok = TRUE, numeric_ok = TRUE,
     abnormal = FALSE, normal = TRUE, egfr = FALSE, value_reference = 1
   )
   diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
@@ -100,8 +100,8 @@ test_that("bounded feature batches preserve metric values and case order", {
   diagnoses <- data.table::copy(events)[, `:=`(code = "E11.90", con_verificationstatus_code = "confirmed", icd_terminal = TRUE)]
   medications <- data.table::copy(events)[, code := "A10BA02"]
   observations <- data.table::copy(events)[, `:=`(
-    code = "62238-1", relevant = TRUE, value_status_ok = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
-    abnormal = TRUE, normal = FALSE, egfr = TRUE, value_reference = 80, compatible_unit = TRUE
+    code = "62238-1", relevant = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
+    abnormal = TRUE, normal = FALSE, egfr = TRUE, value_reference = 80, compatible_unit = TRUE, obs_status = "preliminary"
   )]
   procedures <- data.table::copy(events)[, `:=`(proc_code_code = "8-853", ops_terminal = TRUE)]
   expect_equal(
@@ -110,7 +110,7 @@ test_that("bounded feature batches preserve metric values and case order", {
   )
 })
 
-test_that("Charlson uses loaded diagnoses and preliminary labs count for code presence", {
+test_that("Charlson and laboratory statistics use eligible resources from the shared loaders", {
   cases <- cohortFixture()$cases[1]
   time <- cases$hospital_start
   diagnoses <- data.table::data.table(
@@ -120,7 +120,7 @@ test_that("Charlson uses loaded diagnoses and preliminary labs count for code pr
   obs <- data.table::data.table(
     patient_id = "p", start_datetime = time, code = "62238-1", relevant = TRUE,
     unit_ok = TRUE, numeric_ok = TRUE, abnormal = TRUE, normal = FALSE, egfr = TRUE,
-    value_reference = 80, compatible_unit = TRUE, value_status_ok = FALSE
+    value_reference = 80, compatible_unit = TRUE, obs_status = "preliminary"
   )
   medications <- diagnoses[0, .(patient_id, start_datetime, code)]
   procedures <- diagnoses[0, .(patient_id, start_datetime, proc_code_code = code, ops_terminal = logical())]
@@ -128,10 +128,10 @@ test_that("Charlson uses loaded diagnoses and preliminary labs count for code pr
   expect_true(result$m65)
   expect_false(is.na(result$m76))
   expect_true(result$m162)
-  expect_true(is.na(result$m166))
-  expect_true(is.na(result$m274))
+  expect_true(result$m166)
+  expect_true(result$m274)
   diagnoses[, con_verificationstatus_code := NULL]
-  obs[, value_status_ok := TRUE]
+  obs[, obs_status := NA_character_]
   result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
   expect_false(is.na(result$m76))
   expect_true(result$m166)
