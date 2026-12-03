@@ -36,6 +36,13 @@ tbody .group-heading td,tbody .group-heading th{
 }
 tbody .group-heading th{top:auto;z-index:1;text-align:left;color:#163f48}
 
+.has-tooltip{cursor:help;text-decoration:underline dotted;text-underline-offset:.2em}
+.has-tooltip:focus-visible{outline:2px solid #28616d;outline-offset:2px}
+#tooltip{
+  position:fixed;z-index:5;max-width:min(24rem,calc(100vw - 24px));padding:8px 12px;
+  background:#163f48;color:white;border-radius:6px;pointer-events:none;
+  font-size:.875rem;overflow-wrap:anywhere
+}
 </style>
 <main><header><h1>Kohortenbeschreibung</h1><p id="run"></p></header>
 <section class="filters" aria-label="Auswahl"></section>
@@ -52,6 +59,7 @@ tbody .group-heading th{top:auto;z-index:1;text-align:left;color:#163f48}
   </div>
 </section>
 </main>
+<div id="tooltip" role="tooltip" hidden></div>
 <script type="application/json" id="cohort-data">
 __COHORT_DATA__
 </script>
@@ -73,9 +81,19 @@ const sourceNames = {regular: 'Regulär', broad_consent: 'Broad Consent'};
 const proportionFormat = new Intl.NumberFormat('de-DE', {
   minimumFractionDigits: 2, maximumFractionDigits: 2
 });
+const columnNotes = new Map([
+  ['Missing Information', 'Anzahl der Fälle ohne auswertbaren Wert für dieses Merkmal.'],
+  ['N', 'Anzahl der Fälle mit auswertbarem Wert für dieses Merkmal.'],
+  ['n', 'Bei Ja/Nein-Merkmalen: Anzahl der Fälle, auf die das Merkmal zutrifft.']
+]);
+
+function isProportion(value, header) {
+  return Boolean(value) && header.startsWith('Proportion (') && Number.isFinite(Number(value));
+}
+
 function formatCell(value, header) {
   if (!value) return '';
-  if (header.startsWith('Proportion (') && Number.isFinite(Number(value))) {
+  if (isProportion(value, header)) {
     return proportionFormat.format(Number(value));
   }
   return formatDates(value);
@@ -110,9 +128,55 @@ right.addEventListener('click', () => viewport.scrollBy(Math.max(160, viewport.c
 viewport.addEventListener('scroll', syncScrollControls, {passive: true});
 new ResizeObserver(syncScrollControls).observe(viewport);
 
+const tooltip = document.querySelector('#tooltip');
+let tooltipTarget;
+
+function setTooltip(element, text) {
+  element.classList.add('has-tooltip');
+  element.tabIndex = 0;
+  element.dataset.tooltip = text;
+}
+
+function hideTooltip() {
+  tooltipTarget?.removeAttribute('aria-describedby');
+  tooltipTarget = undefined;
+  tooltip.hidden = true;
+}
+
+function showTooltip(event) {
+  const target = event.target.closest('[data-tooltip]');
+  if (!target || target === tooltipTarget) return;
+  hideTooltip();
+  tooltipTarget = target;
+  tooltip.textContent = target.dataset.tooltip;
+  tooltip.hidden = false;
+  target.setAttribute('aria-describedby', tooltip.id);
+  const position = target.getBoundingClientRect();
+  const left = Math.max(12, Math.min(position.left, window.innerWidth - tooltip.offsetWidth - 12));
+  const below = position.bottom + 6;
+  const top = below + tooltip.offsetHeight <= window.innerHeight
+    ? below : Math.max(6, position.top - tooltip.offsetHeight - 6);
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+}
+
+viewport.addEventListener('pointerover', showTooltip);
+viewport.addEventListener('focusin', showTooltip);
+viewport.addEventListener('pointerout', event => {
+  if (tooltipTarget?.contains(event.target) && !tooltipTarget.contains(event.relatedTarget) &&
+      tooltipTarget !== document.activeElement) hideTooltip();
+});
+viewport.addEventListener('focusout', hideTooltip);
+window.addEventListener('scroll', hideTooltip, {capture: true, passive: true});
+window.addEventListener('resize', hideTooltip);
+viewport.addEventListener('keydown', event => {
+  if (event.key === 'Escape') hideTooltip();
+});
+
 let selectionVersion = 0;
 async function render(resetFrom = 0) {
   const version = ++selectionVersion;
+  hideTooltip();
   let matches = views;
   fields.forEach(([field], index) => {
     const select = controls[index];
@@ -135,6 +199,7 @@ async function render(resetFrom = 0) {
     const cell = document.createElement('th');
     cell.scope = 'col';
     cell.textContent = header;
+    if (columnNotes.has(header)) setTooltip(cell, columnNotes.get(header));
     heading.append(cell);
   }
   const body = document.querySelector('tbody');
@@ -171,7 +236,12 @@ async function render(resetFrom = 0) {
       continue;
     }
     values.forEach((value, index) => {
-      row.insertCell().textContent = formatCell(value, view.headers[index]);
+      const header = view.headers[index];
+      const cell = row.insertCell();
+      cell.textContent = formatCell(value, header);
+      if (isProportion(value, header)) {
+        setTooltip(cell, `Ungerundet: ${value.replace('.', ',')}`);
+      }
     });
   }
   syncScrollControls();
