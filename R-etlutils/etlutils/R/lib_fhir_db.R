@@ -18,9 +18,9 @@ resource_to_abbreviation <- list(
 #' Retrieve medication analyses from a front-end relation
 #'
 #' Reads each analysis once, retaining record_id, fall_meda_id, meda_id, meda_dat,
-#' medikationsanalyse_complete and meda_mrp_detekt. Technical version columns are
-#' discarded before deduplication, except redcap_repeat_instance, which preserves
-#' form creation order for tied clinical timestamps. No time filter is applied.
+#' medikationsanalyse_complete, meda_mrp_detekt and redcap_repeat_instance.
+#' The repeat instance preserves form creation order for tied clinical timestamps.
+#' No time filter is applied.
 #' Use v_medikationsanalyse_fe_last_version when current form states are required;
 #' this function does not select the latest version itself.
 #'
@@ -32,11 +32,10 @@ resource_to_abbreviation <- list(
 getMedikationsanalyseFeData <- function(lock_id, table_name) {
   query <- paste0(
     "SELECT record_id, fall_meda_id, meda_id, meda_dat, ",
-    "medikationsanalyse_complete, meda_mrp_detekt, last_processing_nr, redcap_repeat_instance FROM ",
+    "medikationsanalyse_complete, meda_mrp_detekt, redcap_repeat_instance FROM ",
     table_name, "\n"
   )
   result <- data.table::as.data.table(dbGetReadOnlyQuery(query, lock_id = lock_id))
-  result[, last_processing_nr := NULL]
   result <- unique(result)
   data.table::setorderv(result, c("record_id", "fall_meda_id", "meda_dat"), na.last = TRUE)
   if (!nrow(result)) warning("The medikationsanalyse_fe table is empty. Please check the data.")
