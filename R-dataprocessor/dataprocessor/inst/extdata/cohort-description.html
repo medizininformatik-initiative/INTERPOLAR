@@ -97,8 +97,22 @@ const femaleNotes = new Map([
   ['Proportion (upper bound 95% CI)', `Obere 95-%-Konfidenzgrenze: ${femaleProportion}`]
 ]);
 
+const diagnosisNotes = new Map([
+  ['Number of different diagnoses (different full-length ICD-10-GM) per case [during hospital stay]', {
+    'Missing Information': 'Fälle ohne Diagnose im Krankenhausaufenthalt mit prüfbarer Endständigkeit im ICD-10-GM-Jahreskatalog',
+    N: 'Fälle mit mindestens einer Diagnose im Krankenhausaufenthalt mit prüfbarer Endständigkeit',
+    Median: 'Median der Anzahl unterschiedlicher endständiger ICD-10-GM-Codes pro Fall'
+  }],
+  ['Number of different diagnoses (different 3-character-truncated ICD-10-GM) per case [during hospital stay]', {
+    'Missing Information': 'Fälle ohne auswertbaren ICD-10-GM-Code im Krankenhausaufenthalt',
+    N: 'Fälle mit mindestens einem auswertbaren ICD-10-GM-Code im Krankenhausaufenthalt',
+    Median: 'Median der Anzahl unterschiedlicher ICD-10-GM-Dreizeichenkategorien pro Fall'
+  }]
+]);
+
 function cellNote(label, section, header) {
   if (label === 'Female gender') return femaleNotes.get(header);
+  if (label === 'Overall' && diagnosisNotes.has(section)) return diagnosisNotes.get(section)[header];
   if (label === 'Overall' && section === 'Age at hospital admission, in years' && header === 'Median') {
     return 'Median des Alters bei Krankenhausaufnahme in Jahren';
   }
