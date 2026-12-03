@@ -38,4 +38,16 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   expect_identical(data$views[[1L]]$selection$title, "</script>")
   rows <- memDecompress(base64enc::base64decode(data$views[[1L]]$rows), type = "gzip", asChar = TRUE)
   expect_identical(jsonlite::fromJSON(rows)[1L, 2L], "<5")
+
+  extracted <- file.path(root, "extracted")
+  utils::unzip(archive, exdir = extracted)
+  script <- system.file("extdata", "render-cohort-html.R", package = "dataprocessor", mustWork = TRUE)
+  script_copy <- file.path(extracted, basename(script))
+  expect_true(file.copy(script, script_copy))
+  withr::with_dir(extracted, {
+    expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
+  })
+  standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
+  standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
+  expect_identical(standalone$views, data$views)
 })

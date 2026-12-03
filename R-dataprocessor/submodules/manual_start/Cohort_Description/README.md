@@ -96,3 +96,16 @@ could be the first IP stay of an otherwise linked case, that case is also exclud
 The log reports aggregate counts. Local details are written to
 `unavailable_hospital_cases.csv` and `unavailable_patients.csv` in the
 Broad Consent diagnostics folder.
+
+### Recreate the HTML from an extracted ZIP
+
+Copy `R-dataprocessor/dataprocessor/inst/extdata/render-cohort-html.R` into
+the directory containing `SHA256SUMS` and the extracted source directories.
+With R and the packages `data.table`, `jsonlite` and `base64enc` installed,
+run this command from that directory:
+
+```sh
+Rscript render-cohort-html.R
+```
+
+Open the resulting `Kohortenbeschreibung.html` in your browser.

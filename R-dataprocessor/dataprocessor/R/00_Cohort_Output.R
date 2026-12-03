@@ -11,29 +11,10 @@ archiveCohortManualOutput <- function(module_dirs, sources, output_context) {
     }
   }
 
-  views <- list()
-  members <- character()
-  for (directory in source_dirs) {
-    manifest_path <- file.path(directory, "cohort_manifest.csv")
-    manifest <- data.table::fread(manifest_path, colClasses = "character")
-    if (
-      !nrow(manifest) || anyNA(manifest$file) || anyDuplicated(manifest$file) ||
-      any(basename(manifest$file) != manifest$file | !endsWith(manifest$file, ".csv"))
-    ) {
-      stop("Invalid cohort manifest: ", manifest_path, call. = FALSE)
-    }
-    tables <- file.path(directory, manifest$file)
-    members <- c(members, manifest_path, tables, file.path(directory, "cohort_quality.csv"))
-    for (index in seq_len(nrow(manifest))) {
-      table <- data.table::fread(tables[index], colClasses = "character", na.strings = NULL)
-      rows <- jsonlite::toJSON(as.matrix(table), na = "null")
-      views[[length(views) + 1L]] <- list(
-        selection = as.list(manifest[index, .(source, ward, phase, fas, title, period, ward_description)]),
-        headers = names(table),
-        rows = base64enc::base64encode(memCompress(charToRaw(enc2utf8(rows)), type = "gzip"))
-      )
-    }
-  }
+  renderer <- new.env(parent = baseenv())
+  sys.source(system.file("extdata", "render-cohort-html.R", package = "dataprocessor", mustWork = TRUE), renderer)
+  cohort <- renderer$readCohortTables(source_dirs)
+  members <- cohort$members
   hashes <- vapply(members, function(path) digest::digest(file = path, algo = "sha256"), character(1))
   checksum_path <- file.path(cohort_dir, "SHA256SUMS")
   writeLines(paste(hashes, substring(members, nchar(cohort_dir) + 2L), sep = "  "), checksum_path)
@@ -43,15 +24,9 @@ archiveCohortManualOutput <- function(module_dirs, sources, output_context) {
   html_file <- paste0(name, "_", output_context, ".html")
   html_path <- file.path(local_dir, html_file)
   if (file.exists(html_path)) stop("Cohort HTML filename collision: ", html_path, call. = FALSE)
-  template <- system.file("extdata", "cohort-description.html", package = "dataprocessor", mustWork = TRUE)
-  html <- readLines(template, encoding = "UTF-8")
-  # Escape markup inside the JSON script element, including any closing script tag.
-  data <- jsonlite::toJSON(list(run = output_context, views = views), auto_unbox = TRUE)
-  data <- gsub("<", "\\\\u003c", data)
-  html[html == "__COHORT_DATA__"] <- data
   temporary_html <- tempfile(".cohort-", tmpdir = local_dir)
   on.exit(unlink(temporary_html), add = TRUE)
-  writeLines(enc2utf8(html), temporary_html, useBytes = TRUE)
+  renderer$writeCohortHTML(cohort$views, output_context, temporary_html)
 
   archiveManualOutputs(
     c(members, checksum_path), module_dirs, name, output_context, member_directory,
