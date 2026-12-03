@@ -42,12 +42,13 @@ test_that("database preparation feeds case features without per-row resource rea
   # This isolated environment supplies their boundary results, without changing globals.
   environment <- new.env(parent = environment(loadCohortAnalysisData))
   calls <- character()
-  environment$getResourcesFromDB <- function(resource_name, ...) {
+  environment$getResourcesFromDB <- function(resource_name, ..., additional_conditions = NULL) {
     calls <<- c(calls, resource_name)
     if (resource_name == "Patient") return(data.table::data.table(
       pat_id = "p",
       pat_birthdate = as.Date("1980-01-01"), pat_gender = "male"
     ))
+    expect_true("enc_status IN ('in-progress', 'onleave', 'finished')" %in% additional_conditions)
     data.table::data.table(
       enc_id = c("old", "case", "future"), enc_patient_ref = "Patient/p",
       enc_period_start = time + c(-100, 0, 100) * 86400
@@ -55,11 +56,11 @@ test_that("database preparation feeds case features without per-row resource rea
   }
   environment$getConditionsFromDB <- function(...) data.table::data.table(
     con_patient_ref = "Patient/p",
-    con_code_code = "Z00.0", con_code_version = "2025",
+    con_verificationstatus_code = "confirmed", con_code_code = "Z00.0", con_code_version = "2025",
     con_encounter_calculated_ref = "Encounter/case", start_datetime = time
   )
   environment$getMedicationRequestsFromDB <- function(..., status_exclusion) {
-    expect_false("stopped" %in% status_exclusion)
+    expect_setequal(status_exclusion, c("draft", "cancelled", "entered-in-error"))
     data.table::data.table(medreq_patient_ref = character(), atc_code = character(), start_datetime = time[FALSE])
   }
   environment$getATCMedicationsFromDB <- function(...) NULL
@@ -68,13 +69,13 @@ test_that("database preparation feeds case features without per-row resource rea
   environment$getLOINCMapping <- function(...) list(processed_content = NULL)
   environment$prepareCohortLaboratory <- function(...) data.table::data.table(
     patient_id = character(),
-    start_datetime = time[FALSE], code = character(), relevant = logical(), unit_ok = logical(),
+    start_datetime = time[FALSE], code = character(), relevant = logical(), value_status_ok = logical(), unit_ok = logical(),
     numeric_ok = logical(), abnormal = logical(), normal = logical(), egfr = logical(), value_reference = numeric()
   )
   environment$loadCohortProcedureData <- function(...) list(procedures = data.table::data.table(
-    patient_id = character(),
-    start_datetime = time[FALSE], proc_code_code = character(), ops_terminal = logical(),
-    ops_year_approximated = logical(), ops_catalogue_year = integer()
+    patient_id = "p", proc_encounter_calculated_ref = "Encounter/case",
+    start_datetime = time + 86400, proc_code_code = "5-450.3", proc_status = "completed",
+    ops_terminal = TRUE, ops_year_approximated = FALSE, ops_catalogue_year = 2025L
   ))
   run <- loadCohortAnalysisData
   environment(run) <- environment
@@ -83,6 +84,7 @@ test_that("database preparation feeds case features without per-row resource rea
   expect_equal(nrow(result$cases), 1L)
   expect_equal(result$cases$m360, 1L)
   expect_equal(result$cases$m339, 1L)
+  expect_false(result$cases$m359)
   expect_equal(result$cases$code_cutoff, time + 2 * 86400)
   expect_true(result$cases$has_qualifying_manual_mrp)
   expect_equal(result$cases$m76, 0)

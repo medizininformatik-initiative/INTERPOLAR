@@ -17,8 +17,10 @@ calculateCohortMedAFeatures <- function(cases, analyses, contacts, validations, 
   first_ip <- merge(selection$first_ip, cases[, c(key, "case_row"), with = FALSE], by = key)
   cases[, `:=`(
     has_completed_ip_meda = FALSE, has_qualifying_manual_mrp = FALSE,
+    first_meda_time = NA_real_,
     code_cutoff = ip_start + as.difftime(3, units = "days")
   )]
+  cases[first$case_row, first_meda_time := as.numeric(first$meda_dat)]
   cases[first_ip$case_row, `:=`(has_completed_ip_meda = TRUE, code_cutoff = first_ip$meda_dat)]
   cases[code_cutoff > hospital_end, code_cutoff := as.POSIXct(NA)]
   outcomes <- c(

@@ -596,7 +596,8 @@ getATCMedicationsFromDB <- function(
 #
 getObservationsFromDB <- function(
   patient_references,
-  lock_id = "getResourcesFromDB(Observation)"
+  lock_id = "getResourcesFromDB(Observation)",
+  include_status = FALSE
 ) {
   observations <- getResourcesFromDB(
     resource_name = "Observation",
@@ -617,7 +618,8 @@ getObservationsFromDB <- function(
       "obs_referencerange_high_code",
       "obs_referencerange_low_system",
       "obs_referencerange_high_system",
-      "obs_referencerange_type_code"
+      "obs_referencerange_type_code",
+      if (include_status) "obs_status"
     ),
     patient_references = patient_references,
     status_exclusion = c("on-hold", "registered", "cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
@@ -671,7 +673,8 @@ getProceduresFromDB <- function(
 #
 getConditionsFromDB <- function(
   patient_references,
-  lock_id = "getResourcesFromDB(Condition)"
+  lock_id = "getResourcesFromDB(Condition)",
+  include_status = FALSE
 ) {
   conditions <- getResourcesFromDB(
     resource_name = "Condition",
@@ -684,7 +687,8 @@ getConditionsFromDB <- function(
       "con_code_system",
       "con_code_display",
       "con_onsetperiod_start",
-      "con_recordeddate"
+      "con_recordeddate",
+      if (include_status) "con_verificationstatus_code"
     ),
     patient_references = patient_references,
     status_exclusion = NULL, # Status is considered in additional_conditions

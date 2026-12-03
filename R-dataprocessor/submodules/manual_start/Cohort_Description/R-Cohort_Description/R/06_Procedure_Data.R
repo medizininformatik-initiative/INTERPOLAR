@@ -9,13 +9,12 @@
 loadCohortProcedureData <- function(patient_ids, encounters, catalogue, timezone) {
   columns <- c(
     "proc_id", "proc_patient_ref", "proc_encounter_calculated_ref",
-    "proc_code_system", "proc_code_version", "proc_code_code",
+    "proc_code_system", "proc_code_version", "proc_code_code", "proc_status",
     "proc_performeddatetime", "proc_performedperiod_start"
   )
   patient_refs <- etlutils::fhirdataGetPatientReference(patient_ids)
   filter <- paste0(
     "WHERE proc_patient_ref IN ", etlutils::fhirdbGetQueryList(patient_refs),
-    " AND (proc_status IS NULL OR proc_status <> 'entered-in-error')",
     " AND proc_code_system IN ('http://fhir.de/CodeSystem/bfarm/ops',",
     " 'http://fhir.de/CodeSystem/dimdi/ops', 'https://terminologien.bfarm.de/fhir/CodeSystem/ops')"
   )
@@ -23,6 +22,7 @@ loadCohortProcedureData <- function(patient_ids, encounters, catalogue, timezone
     dataprocessor::getQueryToLoadResourcesLastVersionFromDB("Procedure", columns, filter),
     lock_id = "Cohort Description: patient OPS"
   ))
+  procedures <- retainCohortProcedureEvents(procedures)
   procedures[, start_datetime := pmin(proc_performeddatetime, proc_performedperiod_start, na.rm = TRUE)]
   encounters <- loadCohortOriginEncounters(procedures$proc_encounter_calculated_ref, encounters)
   list(
@@ -41,10 +41,38 @@ loadCohortOriginEncounters <- function(references, encounters) {
       lock_id_extension = "Cohort Description: coding origin encounters",
       column_names = c(
         "enc_id", "enc_patient_ref", "enc_main_encounter_calculated_ref",
-        "enc_class_code", "enc_period_start", "enc_period_end"
+        "enc_class_code", "enc_period_start", "enc_period_end", "enc_status"
       )
     )
-    encounters <- unique(data.table::rbindlist(list(encounters, more), use.names = TRUE, fill = TRUE))
+    if (nrow(more)) {
+      more <- more[enc_status %in% cohortEncounterStatuses()]
+      encounters <- unique(data.table::rbindlist(list(encounters, more), use.names = TRUE, fill = TRUE))
+    }
   }
   encounters
+}
+
+# FHIR R4 event statuses that indicate the main procedure has started.
+retainCohortProcedureEvents <- function(procedures) {
+  procedures[proc_status %in% c("in-progress", "on-hold", "stopped", "completed")]
+}
+
+# Compare the same case-level first completed MedA used by the MedA location rows.
+calculateCohortOperationTiming <- function(cases, procedures) {
+  operations <- procedures[
+    grepl("^5-[0-9][0-9a-z]", proc_code_code) & !grepl("^5-9[3-9]", proc_code_code),
+    .(
+      patient_id,
+      case_id = etlutils::fhirdataExtractIDs(proc_encounter_calculated_ref, unique = FALSE),
+      operation_time = as.numeric(start_datetime)
+    )
+  ]
+  operations <- operations[!is.na(case_id) & nzchar(case_id)]
+  # An undated operation may have preceded any dated operation in the same case.
+  data.table::setorderv(operations, "operation_time", na.last = FALSE)
+  first_operations <- operations[!duplicated(operations, by = c("patient_id", "case_id"))]
+  cases[, m359 := NA]
+  cases[first_operations, on = .(patient_id, case_id), m359 := first_meda_time <= i.operation_time]
+  cases[, first_meda_time := NULL]
+  cases
 }

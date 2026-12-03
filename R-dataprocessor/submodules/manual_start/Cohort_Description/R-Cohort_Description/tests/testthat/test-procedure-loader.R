@@ -9,10 +9,10 @@ test_that("OPS loader retrieves missing origins once and preserves source versio
     dbGetReadOnlyQuery = function(query, lock_id) {
       queries <<- c(queries, query)
       data.table::data.table(
-        proc_id = c("one", "two"), proc_patient_ref = "Patient/p",
-        proc_encounter_calculated_ref = c("Encounter/in", "Encounter/out"),
+        proc_id = c("one", "two", "invalid", "unknown"), proc_patient_ref = "Patient/p",
+        proc_encounter_calculated_ref = c("Encounter/in", "Encounter/out", "Encounter/ignored", "Encounter/ignored"),
         proc_code_system = "http://fhir.de/CodeSystem/bfarm/ops", proc_code_version = NA_character_,
-        proc_code_code = "8-016", proc_performeddatetime = time, proc_performedperiod_start = time
+        proc_code_code = "8-016", proc_status = c("completed", "stopped", "not-done", NA_character_), proc_performeddatetime = time, proc_performedperiod_start = time
       )
     },
     fhirdataGetAllEncounters = function(encounter_ids, lock_id_extension, column_names) {
@@ -20,13 +20,15 @@ test_that("OPS loader retrieves missing origins once and preserves source versio
       expect_true("enc_class_code" %in% column_names)
       data.table::data.table(
         enc_id = "out", enc_patient_ref = "Patient/p",
-        enc_class_code = "AMB", enc_period_start = time
+        enc_class_code = "AMB", enc_period_start = time, enc_status = "finished"
       )
     }, .package = "etlutils"
   )
   result <- loadCohortProcedureData("p", encounters, etlutils::loadOPSCatalogues(), "UTC")
   expect_length(queries, 1L)
   expect_match(queries[1], "proc_code_version")
+  expect_match(queries[1], "proc_status")
+  expect_equal(result$procedures$proc_status, c("completed", "stopped"))
   expect_equal(result$procedures$ops_catalogue_year, c(2023L, 2024L))
   expect_equal(nrow(result$encounters), 2L)
 })

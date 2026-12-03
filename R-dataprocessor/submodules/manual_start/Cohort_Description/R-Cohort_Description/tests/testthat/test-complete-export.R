@@ -31,6 +31,8 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(cells[address == "C7"]$value, 3)
   expect_equal(cells[address == "C28"]$value, 1)
   expect_equal(cells[address == "B28"]$value, 1)
+  expect_equal(cells[address %in% c("B2538", "C2538", "D2538")]$value, c(2, 1, 1))
+  expect_equal(cells[address %in% c("E2538", "F2538", "G2538")]$value, numeric())
   directory <- tempfile("cohort-export-")
   on.exit(unlink(directory, recursive = TRUE))
   manifest <- exportCohortDescription(fixture$cases, fixture$wards, "UTC", "test", directory)
@@ -87,10 +89,11 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   ops[, `:=`(proc_code_code = character(), ops_terminal = logical())]
   obs <- data.table::data.table(
     patient_id = "p", start_datetime = cases$hospital_start[1],
-    code = "12345-6", relevant = FALSE, unit_ok = TRUE, numeric_ok = TRUE,
+    code = "12345-6", relevant = FALSE, value_status_ok = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
     abnormal = FALSE, normal = TRUE, egfr = FALSE, value_reference = 1
   )
-  result <- calculateCohortCodeFeatures(cases, empty, empty, obs, ops)
+  diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
   expect_true(all(is.na(result$m162)))
   expect_true(all(is.na(result$m210)))
   expect_true(all(is.na(result$m198)))
@@ -142,10 +145,10 @@ test_that("bounded feature batches preserve metric values and case order", {
     hospital_start = time, hospital_end = time + 86400, code_cutoff = time + 3600
   )
   events <- data.table::data.table(patient_id = patients[seq(1L, 260L, 2L)], start_datetime = time)
-  diagnoses <- data.table::copy(events)[, `:=`(code = "E11.90", icd_terminal = TRUE)]
+  diagnoses <- data.table::copy(events)[, `:=`(code = "E11.90", con_verificationstatus_code = "confirmed", icd_terminal = TRUE)]
   medications <- data.table::copy(events)[, code := "A10BA02"]
   observations <- data.table::copy(events)[, `:=`(
-    code = "62238-1", relevant = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
+    code = "62238-1", relevant = TRUE, value_status_ok = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
     abnormal = TRUE, normal = FALSE, egfr = TRUE, value_reference = 80, compatible_unit = TRUE
   )]
   procedures <- data.table::copy(events)[, `:=`(proc_code_code = "8-853", ops_terminal = TRUE)]
@@ -153,4 +156,32 @@ test_that("bounded feature batches preserve metric values and case order", {
     calculateCohortCodeFeatures(cases, diagnoses, medications, observations, procedures),
     calculateCohortCodeFeatureBatch(cases, diagnoses, medications, observations, procedures)
   )
+})
+
+test_that("preliminary labs and provisional diagnoses count only for code presence", {
+  cases <- cohortFixture()$cases[1]
+  time <- cases$hospital_start
+  diagnoses <- data.table::data.table(
+    patient_id = "p", start_datetime = time, code = "E11.90", icd_terminal = TRUE,
+    con_verificationstatus_code = "provisional"
+  )
+  obs <- data.table::data.table(
+    patient_id = "p", start_datetime = time, code = "62238-1", relevant = TRUE,
+    unit_ok = TRUE, numeric_ok = TRUE, abnormal = TRUE, normal = FALSE, egfr = TRUE,
+    value_reference = 80, compatible_unit = TRUE, value_status_ok = FALSE
+  )
+  medications <- diagnoses[0, .(patient_id, start_datetime, code)]
+  procedures <- diagnoses[0, .(patient_id, start_datetime, proc_code_code = code, ops_terminal = logical())]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
+  expect_true(result$m65)
+  expect_true(is.na(result$m76))
+  expect_true(result$m162)
+  expect_true(is.na(result$m166))
+  expect_true(is.na(result$m274))
+  diagnoses[, con_verificationstatus_code := "confirmed"]
+  obs[, value_status_ok := TRUE]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
+  expect_false(is.na(result$m76))
+  expect_true(result$m166)
+  expect_true(result$m274)
 })

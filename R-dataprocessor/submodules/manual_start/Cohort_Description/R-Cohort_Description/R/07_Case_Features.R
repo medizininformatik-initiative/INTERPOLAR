@@ -44,11 +44,11 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
   # event input. Index each source once and materialize only the needed columns.
   case_batches <- split(seq_len(nrow(cases)), (match(cases$patient_id, patients) - 1L) %/% batch_size)
   event_columns <- list(
-    diagnoses = c("code", "icd_terminal"),
+    diagnoses = c("code", "icd_terminal", "con_verificationstatus_code"),
     medications = "code",
     observations = c(
       "code", "relevant", "unit_ok", "numeric_ok", "abnormal", "normal", "egfr",
-      "value_reference", "compatible_unit"
+      "value_reference", "compatible_unit", "value_status_ok"
     ),
     procedures = c("proc_code_code", "ops_terminal")
   )
@@ -95,11 +95,12 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   truncated[, code := substr(code, 1, 3)]
   put(69, any_diagnosis > 0)
   put(71, count(truncated, rep(TRUE, nrow(truncated))))
-  # Reuse the complete diagnoses for the established Charlson implementation.
+  # Only confirmed diagnoses contribute to the existing Charlson implementation.
+  confirmed <- icd[con_verificationstatus_code %in% "confirmed"]
   cci <- rep(NA_real_, nrow(cases))
-  if (nrow(icd)) {
-    etlutils::addCharlsonScore(icd, "case_row", "code", cciColumnName = "cci")
-    scores <- unique(icd[, .(case_row, cci)])
+  if (nrow(confirmed)) {
+    etlutils::addCharlsonScore(confirmed, "case_row", "code", cciColumnName = "cci")
+    scores <- unique(confirmed[, .(case_row, cci)])
     cci[scores$case_row] <- scores$cci
   }
   put(76, cci)
@@ -125,23 +126,25 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     if ("compatible_unit" %in% names(obs)) {
       obs[, `:=`(unit_ok = unit_ok & compatible_unit, numeric_ok = numeric_ok & is.finite(value_reference))]
     }
+    value_obs <- obs[value_status_ok == TRUE]
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(
-      rep(TRUE, nrow(obs)), obs$unit_ok, obs$numeric_ok,
-      obs$numeric_ok & obs$abnormal, obs$numeric_ok & obs$normal
+      rep(TRUE, nrow(obs)), value_obs$unit_ok, value_obs$numeric_ok,
+      value_obs$numeric_ok & value_obs$abnormal, value_obs$numeric_ok & value_obs$normal
     )
     rows <- c(0, 2, 4, 7, 9)
     for (i in seq_along(criteria)) {
       # Normality requires at least one assessable numeric reference range.
-      available <- if (i > 3) obs$numeric_ok & (!is.na(obs$abnormal) | !is.na(obs$normal)) else rep(TRUE, nrow(obs))
-      n <- count(obs, criteria[[i]], available)
+      events <- if (i == 1L) obs else value_obs
+      available <- if (i > 3) events$numeric_ok & (!is.na(events$abnormal) | !is.na(events$normal)) else rep(TRUE, nrow(events))
+      n <- count(events, criteria[[i]], available)
       # Both template blocks use the agreed INTERPOLAR-relevant scope.
       for (base in c(162L, 210L)) {
         put(base + offset + rows[i], n > 0)
         put(base + 24 + offset + rows[i], n)
       }
     }
-    renal <- obs[egfr == TRUE]
+    renal <- value_obs[egfr == TRUE]
     valid <- renal$numeric_ok & is.finite(renal$value_reference)
     base <- if (window == "hospital_end") 264L else 257L
     put(base, count(renal, valid) > 0)

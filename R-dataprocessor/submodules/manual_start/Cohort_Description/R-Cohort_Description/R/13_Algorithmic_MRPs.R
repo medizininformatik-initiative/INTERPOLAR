@@ -76,19 +76,3 @@ addCohortAlgorithmicMRPFlags <- function(cases, first, first_ip, evidence) {
   cases[unique(flags[relevant & !irrelevant, case_row]), has_relevant_algorithmic_mrp := TRUE]
   cases
 }
-
-writeCohortMRPByMedALocation <- function(populations, periods, directory) {
-  locations <- c("before_first_ip", "first_ip", "after_subsequent_ip", "after_non_ip")
-  grid <- periods[, .(first_meda_location = locations), by = .(ward_name, phase)]
-  counts <- populations[!is.na(first_meda_location), .(
-    cases_with_first_completed_meda = .N,
-    cases_with_algorithmic_mrp = sum(first_meda_mrps > 0L),
-    algorithmic_mrps = sum(first_meda_mrps)
-  ), by = .(ward_name, phase, first_meda_location)]
-  keys <- c("ward_name", "phase", "first_meda_location")
-  result <- counts[grid, on = keys]
-  count_columns <- setdiff(names(result), keys)
-  data.table::setnafill(result, fill = 0L, cols = count_columns)
-  result[, (count_columns) := lapply(.SD, maskCohortCounts), .SDcols = count_columns]
-  data.table::fwrite(result, file.path(directory, "algorithmic_mrps_by_first_meda_timing.csv"))
-}

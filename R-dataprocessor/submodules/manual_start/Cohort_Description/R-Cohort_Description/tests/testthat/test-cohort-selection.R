@@ -6,13 +6,13 @@ test_that("first contact uses clinical start then original registration, never F
     enc_main_encounter_calculated_ref = "Encounter/case", enc_period_start = time + c(0, 0, 60),
     enc_period_end = time + 86400, input_datetime = time + c(20, 10, 0), pids_per_ward_id = 1:3
   )
-  expect_equal(selectFirstCohortContacts(contacts)$ward_name, "first")
-  expect_equal(selectFirstCohortContacts(contacts[3:1, ])$ward_name, "first")
+  expect_equal(selectFirstCohortContacts(contacts, "UTC")$ward_name, "first")
+  expect_equal(selectFirstCohortContacts(contacts[3:1, ], "UTC")$ward_name, "first")
   contacts$input_datetime <- time
   contacts$pids_per_ward_id <- c(20L, 10L, 1L)
-  expect_equal(selectFirstCohortContacts(contacts)$ward_name, "first")
+  expect_equal(selectFirstCohortContacts(contacts, "UTC")$ward_name, "first")
   contacts$enc_period_start[1] <- NA
-  expect_error(selectFirstCohortContacts(contacts), "lack data")
+  expect_error(selectFirstCohortContacts(contacts, "UTC"), "lack data")
 })
 
 test_that("MedA selections distinguish the whole case from its first IP interval", {
@@ -115,7 +115,7 @@ test_that("invalid first contacts report aggregate causes without exposing ident
   # A second coding repeats the first invalid contact; the fifth contact is valid.
   contacts <- data.table::rbindlist(list(contacts, contacts[1]))
   before <- data.table::copy(contacts)
-  error <- tryCatch(selectFirstCohortContacts(contacts), error = identity)
+  error <- tryCatch(selectFirstCohortContacts(contacts, "UTC"), error = identity)
   expect_s3_class(error, "error")
   message <- conditionMessage(error)
   expect_match(message, "5 known IP assignment row(s)", fixed = TRUE)
@@ -125,7 +125,7 @@ test_that("invalid first contacts report aggregate causes without exposing ident
   expect_false(grepl("private-", message, fixed = TRUE))
   expect_equal(contacts, before)
   contacts[1, patient_id := NA_character_]
-  message <- conditionMessage(tryCatch(selectFirstCohortContacts(contacts), error = identity))
+  message <- conditionMessage(tryCatch(selectFirstCohortContacts(contacts, "UTC"), error = identity))
   expect_match(message, "rows without complete contact key: 1", fixed = TRUE)
 })
 
@@ -156,10 +156,10 @@ test_that("unlinked contacts are excluded with identifiers only in a local diagn
   expect_match(messages[1], "excluded 1")
   path <- file.path(directory, "unlinked_station_contacts.csv")
   expect_equal(data.table::fread(path)$encounter_id, "private-missing")
-  expect_equal(selectFirstCohortContacts(result)$encounter_id, "private-present")
+  expect_equal(selectFirstCohortContacts(result, "UTC")$encounter_id, "private-present")
   # Linked contacts with missing chronology still fail the existing validation.
   result[, enc_period_start := as.POSIXct(NA)]
-  expect_error(selectFirstCohortContacts(result), "lack data")
+  expect_error(selectFirstCohortContacts(result, "UTC"), "lack data")
   expect_message(retainLinkedCohortContacts(contacts[2], directory), "excluded 0")
   expect_equal(nrow(data.table::fread(path)), 0L)
   expect_message(empty <- retainLinkedCohortContacts(contacts[1], directory), "excluded 1")
@@ -172,7 +172,8 @@ test_that("BC drops unavailable cases without promoting a possible later IP cont
     patient_id = c("p", "p", "p", "q", "q"),
     encounter_id = c("orphan", "later", "other", "linked", "missing"),
     enc_main_encounter_calculated_ref = c(NA, "Encounter/a", "Encounter/b", "Encounter/c", "Encounter/d"),
-    enc_period_start = start + c(1, 2, 12, 4, 5) * 86400
+    enc_period_start = start + c(1, 2, 12, 4, 5) * 86400,
+    enc_period_end = start + c(2, 3, 13, 5, 6) * 86400
   )
   encounters <- data.table::data.table(
     enc_patient_ref = c("Patient/p", "Patient/p", "Patient/q"), enc_id = c("a", "b", "c"),
@@ -181,10 +182,48 @@ test_that("BC drops unavailable cases without promoting a possible later IP cont
   directory <- tempfile()
   on.exit(unlink(directory, recursive = TRUE))
   expect_message(
-    retained <- retainCohortContactsWithHospitalCase(contacts, encounters, directory),
+    retained <- retainCohortContactsWithHospitalCase(contacts, encounters, directory, "UTC"),
     "2 linked cases before eligibility"
   )
   expect_equal(retained$encounter_id, c("other", "linked"))
   excluded <- data.table::fread(file.path(directory, "unavailable_hospital_cases.csv"))
   expect_setequal(excluded$encounter_id, c("orphan", "later", "missing"))
+
+  # An unassigned same-day contact between a linked short stay and the first
+  # linked overnight stay cannot displace that overnight stay.
+  contacts <- data.table::rbindlist(list(
+    contacts,
+    contacts[encounter_id == "later"][, `:=`(
+      encounter_id = "short", enc_period_start = start, enc_period_end = start + 60
+    )]
+  ))
+  contacts[encounter_id == "orphan", enc_period_end := enc_period_start + 60]
+  expect_message(
+    retained <- retainCohortContactsWithHospitalCase(contacts, encounters, directory, "UTC"),
+    "0 cases with uncertain first overnight"
+  )
+  expect_setequal(retained$encounter_id, c("short", "later", "other", "linked"))
+  contacts[encounter_id == "orphan", enc_period_end := as.POSIXct(NA)]
+  expect_message(
+    retained <- retainCohortContactsWithHospitalCase(contacts, encounters, directory, "UTC"),
+    "1 cases with uncertain first overnight"
+  )
+  expect_setequal(retained$encounter_id, c("other", "linked"))
+})
+
+test_that("a short first contact does not displace the first overnight INTERPOLAR stay", {
+  time <- as.POSIXct("2026-01-01 10:00:00", tz = "UTC")
+  contacts <- data.table::data.table(
+    patient_id = c("p", "p", "p", "q", "r", "r"),
+    encounter_id = paste0("contact", 1:6),
+    ward_name = c("short", "overnight", "later", "only-short", "unknown", "overnight"),
+    encounter_found = TRUE,
+    enc_main_encounter_calculated_ref = paste0("Encounter/", c("p", "p", "p", "q", "r", "r")),
+    enc_period_start = time + c(0, 86400, 3 * 86400, 0, 0, 86400),
+    enc_period_end = time + c(60, 2 * 86400, 4 * 86400, 60, NA, 2 * 86400),
+    input_datetime = time, pids_per_ward_id = 1:6
+  )
+  result <- selectFirstCohortContacts(contacts, "UTC")
+  expect_identical(result$encounter_id, c("contact2", "contact6"))
+  expect_identical(result$m364, c(TRUE, NA))
 })

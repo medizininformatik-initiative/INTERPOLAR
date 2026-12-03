@@ -1,6 +1,34 @@
 # Enable data.table dispatch in the package without attaching it.
 .datatable.aware <- TRUE
 
+# Use the same inpatient statuses as the existing statistical reports.
+cohortEncounterStatuses <- function() c("in-progress", "onleave", "finished")
+
+filterCohortEncounterResources <- function(assignments, encounters) {
+  if (!nrow(encounters)) return(list(assignments = assignments, encounters = encounters))
+
+  excluded <- unique(encounters[!enc_status %in% cohortEncounterStatuses(), .(
+    patient_id = etlutils::fhirdataExtractIDs(enc_patient_ref, unique = FALSE),
+    encounter_id = enc_id
+  )])
+  retained <- encounters[enc_status %in% cohortEncounterStatuses()]
+  if (nrow(excluded)) {
+    # A known invalid case also invalidates its linked station assignments.
+    contacts <- retained[, .(
+      patient_id = etlutils::fhirdataExtractIDs(enc_patient_ref, unique = FALSE),
+      encounter_id = enc_id,
+      case_id = etlutils::fhirdataExtractIDs(enc_main_encounter_calculated_ref, unique = FALSE)
+    )]
+    invalid_contacts <- contacts[excluded, on = .(patient_id, case_id = encounter_id), nomatch = NULL, .(
+      patient_id,
+      encounter_id = x.encounter_id
+    )]
+    excluded <- unique(data.table::rbindlist(list(excluded, invalid_contacts)))
+    assignments <- data.table::as.data.table(assignments)[!excluded, on = .(patient_id, encounter_id)]
+  }
+  list(assignments = assignments, encounters = retained)
+}
+
 #' Link known station assignments to Encounter data
 #'
 #' @param pids_per_ward Station, patient and Encounter assignments.
@@ -45,12 +73,19 @@ linkCohortStationContacts <- function(pids_per_ward, encounters) {
   assignments
 }
 
+isCohortOvernightContact <- function(start, end, timezone) {
+  crosses_midnight <- as.Date(end, tz = timezone) > as.Date(start, tz = timezone)
+  crosses_midnight[which(end < start)] <- NA
+  crosses_midnight
+}
+
 #' Select the first known INTERPOLAR contact of each hospital case
 #'
 #' @param contacts Linked assignments including original registration metadata.
-#' @return One contact per patient/case. Invalid chronology raises an error rather
+#' @param timezone Time zone used to determine whether a stay crosses midnight.
+#' @return First overnight contact per patient/case. Invalid chronology raises an error rather
 #'   than silently selecting a later contact. Selection precedes phase/ward filters.
-selectFirstCohortContacts <- function(contacts) {
+selectFirstCohortContacts <- function(contacts, timezone) {
   contacts <- data.table::copy(data.table::as.data.table(contacts))
   required <- c(
     "patient_id", "encounter_id", "ward_name", "encounter_found",
@@ -115,7 +150,21 @@ selectFirstCohortContacts <- function(contacts) {
     contacts,
     c("patient_id", "case_id", "enc_period_start", "input_datetime", "pids_per_ward_id")
   )
-  contacts[!duplicated(contacts, by = c("patient_id", "case_id"))]
+  overnight <- isCohortOvernightContact(contacts$enc_period_start, contacts$enc_period_end, timezone)
+  contact_keys <- c("patient_id", "case_id")
+  first <- contacts[which(overnight)]
+  first <- first[!duplicated(first, by = contact_keys)]
+  # Reduce by case before joining so additional contacts do not multiply case rows.
+  earlier <- contacts[, .(patient_id, case_id, contact_start = enc_period_start)]
+  earlier[, short_contact := !overnight]
+  earlier <- earlier[first,
+    on = .(patient_id, case_id), nomatch = NULL,
+    .(patient_id, case_id, contact_start, first_start = i.enc_period_start, short_contact)
+  ]
+  flags <- earlier[contact_start < first_start, .(m364 = any(short_contact)), by = contact_keys]
+  first[, m364 := rep(FALSE, .N)]
+  first[flags, on = contact_keys, m364 := i.m364]
+  first
 }
 
 
@@ -140,9 +189,9 @@ retainLinkedCohortContacts <- function(contacts, directory) {
 }
 
 # Remove BC contacts that have no available hospital case. If an unassigned
-# contact could precede the first linked stay of another case, drop that case
+# contact could precede or tie the first linked overnight stay, drop that case
 # too: otherwise its station and first stay could be assigned incorrectly.
-retainCohortContactsWithHospitalCase <- function(contacts, encounters, directory) {
+retainCohortContactsWithHospitalCase <- function(contacts, encounters, directory, timezone) {
   contacts <- data.table::copy(contacts)
   contacts[, case_id := etlutils::fhirdataExtractIDs(enc_main_encounter_calculated_ref, unique = FALSE)]
   hospital <- unique(encounters[, .(
@@ -157,13 +206,18 @@ retainCohortContactsWithHospitalCase <- function(contacts, encounters, directory
   retained <- named[sort(unique(retained))]
 
   uncertain_cases <- retained[0L, ..keys]
-  if (nrow(missing_reference) && nrow(retained)) {
-    first_times <- retained[patient_id %in% missing_reference$patient_id,
+  possible_overnight <- missing_reference[
+    !isCohortOvernightContact(enc_period_start, enc_period_end, timezone) %in% FALSE
+  ]
+  if (nrow(possible_overnight) && nrow(retained)) {
+    first_times <- retained[
+      patient_id %in% possible_overnight$patient_id &
+        isCohortOvernightContact(enc_period_start, enc_period_end, timezone) %in% TRUE,
       .(first_start = min(enc_period_start)),
       by = keys
     ]
     windows <- merge(first_times, hospital, by = keys, allow.cartesian = TRUE)
-    starts <- unique(missing_reference[, .(patient_id, unknown_start = enc_period_start)])
+    starts <- unique(possible_overnight[, .(patient_id, unknown_start = enc_period_start)])
     candidates <- merge(windows, starts, by = "patient_id", allow.cartesian = TRUE)
     uncertain_cases <- unique(candidates[
       is.na(unknown_start) |
@@ -184,7 +238,7 @@ retainCohortContactsWithHospitalCase <- function(contacts, encounters, directory
     "Cohort Description: BC hospital links: ",
     data.table::uniqueN(missing_reference, by = c("patient_id", "encounter_id")), " contacts without a case reference; ",
     data.table::uniqueN(missing_hospital, by = keys), " cases without a hospital Encounter; ",
-    nrow(uncertain_cases), " cases with uncertain first IP contact; ",
+    nrow(uncertain_cases), " cases with uncertain first overnight IP contact; ",
     data.table::uniqueN(remaining, by = keys), " linked cases before eligibility."
   )
   remaining

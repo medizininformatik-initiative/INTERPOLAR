@@ -31,19 +31,9 @@ peak resident memory of the R process in KiB. `memory_scope` indicates that
 the peak covers the R process since it started, including preceding sources
 in the same run. `NA` means a metric is unavailable.
 
-## algorithmic_mrps_by_first_meda_timing.csv
+## Medication analyses in the workbooks
 
-One row per station (`ward_name`), study (`phase`) and time group
-(`first_meda_location`) in FAS 1. The time group refers to the first completed
-medication analysis (MedA) of the hospital case:
-
-- `before_first_ip`: Before the first known INTERPOLAR ward stay.
-- `first_ip`: During that stay.
-- `after_subsequent_ip`: After that stay, during a later known INTERPOLAR ward stay.
-- `after_non_ip`: After that stay, outside known INTERPOLAR ward stays.
-
-`cases_with_first_completed_meda` counts cases in the time group.
-`cases_with_algorithmic_mrp` counts those cases with at least one stored
-algorithmic MRP linked to that MedA. `algorithmic_mrps` counts the stored MRPs
-linked to those MedAs, including those without a completed review. Zero means
-no cases or MRPs met the corresponding condition.
+For each FAS, the medication analyses section gives the number of cases with an
+algorithmic MRP and the total number of those MRPs in each of four time groups.
+Both measures use stored MRPs linked to the first completed medication analysis
+of the hospital case, including MRPs without a completed review.

@@ -1,6 +1,6 @@
 test_that("laboratory conversion and overlapping normality use documented observations", {
   x <- data.table::data.table(
-    obs_patient_ref = "Patient/p", obs_code_code = "62238-1",
+    obs_patient_ref = "Patient/p", obs_status = "final", obs_code_code = "62238-1",
     start_datetime = as.POSIXct("2025-01-01", tz = "UTC"),
     obs_valuequantity_value = c(89, 130, 131, NA_real_),
     obs_valuequantity_code = "mL/min/{1.73_m2}", obs_valuequantity_unit = "mL/min/{1.73_m2}",
@@ -21,6 +21,10 @@ test_that("laboratory conversion and overlapping normality use documented observ
   expect_true(all(result$compatible_unit))
   expect_equal(result$numeric_ok, c(TRUE, TRUE, TRUE, FALSE))
   expect_equal(nrow(prepareCohortLaboratory(x[0], mapping)), 0L)
+  by_status <- data.table::copy(x)[, obs_status := c("preliminary", "amended", "unknown", NA_character_)]
+  result <- prepareCohortLaboratory(by_status, mapping)
+  expect_identical(result$obs_status, c("preliminary", "amended"))
+  expect_identical(result$value_status_ok, c(FALSE, TRUE))
   mapping[, `:=`(
     LOINC = "1234-5", LOINC_PRIMARY = "1234-5", UNIT = "mg/dL",
     CONVERSION_FACTOR = 18.0182, CONVERSION_UNIT = "mmol/L"

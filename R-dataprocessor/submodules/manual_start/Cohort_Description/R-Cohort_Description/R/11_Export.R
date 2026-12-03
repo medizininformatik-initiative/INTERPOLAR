@@ -29,6 +29,7 @@ calculateCohortCells <- function(cases, specification) {
     selected <- groups[[spec$age_group + 1L]]
     if (spec$gender_group > 0) selected <- selected & cases$gender %in% genders[spec$gender_group + 1L]
     values <- NULL
+    mrp_total <- row %in% 369:372
     if (row %in% c(6, 7)) {
       values <- rep(TRUE, nrow(cases))
       if (row == 7) selected <- !duplicated(cases$patient_id)
@@ -46,6 +47,11 @@ calculateCohortCells <- function(cases, specification) {
         selected <- cases$gender %in% genders[group + 1L]
         values <- cases$age
       } else if (part >= 2L) selected <- groups[[part]]
+    } else if (row %in% 365:372) {
+      locations <- c("before_first_ip", "first_ip", "after_subsequent_ip", "after_non_ip")
+      location <- locations[row - if (mrp_total) 368L else 364L]
+      values <- data.table::fifelse(cases$first_meda_location %in% location, cases$first_meda_mrps, 0L)
+      if (!mrp_total) values <- values > 0L
     } else {
       column <- paste0("m", row)
       if (!column %in% names(cases)) stop("No calculation for local specification row ", row)
@@ -53,6 +59,7 @@ calculateCohortCells <- function(cases, specification) {
     }
     selected <- which(selected %in% TRUE)
     summary <- summariseCohortValues(values[selected], cases$patient_id[selected], seed = 1260L)
+    if (mrp_total) summary[, n := sum(values[selected])]
     mask <- strsplit(spec$mask, "", fixed = TRUE)[[1]] == "1"
     if (length(mask) != 13L) stop("Invalid template result mask.")
     results[[i]] <- data.table::data.table(
@@ -195,7 +202,6 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
   published <- data.table::copy(result)
   published[, `:=`(cases = maskCohortCounts(cases), patients = maskCohortCounts(patients))]
   data.table::fwrite(published, file.path(directory, "cohort_manifest.csv"))
-  writeCohortMRPByMedALocation(populations, periods, directory)
   if (!file.copy(cohortAssetPath("open_questions.md"), file.path(directory, "open_questions.md"), overwrite = TRUE))
     stop("Could not write the cohort clarification notes.")
   result

@@ -83,11 +83,7 @@ test_that("BC export includes all seven FAS for both studies, including empty su
   capture.output(manifest <- exportCohortDescription(
     fixture$cases, fixture$wards, "UTC", "site", directory, "broad_consent"
   ))
-  summary <- data.table::fread(file.path(directory, "algorithmic_mrps_by_first_meda_timing.csv"))
-  expect_equal(nrow(summary), 8L)
-  expect_setequal(summary$phase, c("TRS", "RES"))
-  expect_equal(sort(summary$cases_with_first_completed_meda), sort(c("<5", rep("0", 7L))))
-  expect_true(all(summary$algorithmic_mrps == 0L))
+  expect_false(file.exists(file.path(directory, "algorithmic_mrps_by_first_meda_timing.csv")))
   expect_equal(nrow(manifest), 14L)
   expect_setequal(manifest$phase, c("TRS", "RES"))
   expect_setequal(manifest$fas, c("FAS 1", "FAS 2.1", "FAS 2.2", "FAS 3", "FAS 4", "FAS 4.1", "FAS 4.2"))
@@ -110,4 +106,27 @@ test_that("cohort entry rejects an incomplete full-source configuration before a
   env$manual_database_partial <- TRUE
   sys.source(script, env)
   expect_equal(called, "regular")
+})
+
+test_that("workbook counts cases and stored MRPs in each timing group", {
+  cases <- data.table::data.table(
+    patient_id = as.character(1:7), age = 50, gender = "male",
+    first_meda_location = c(
+      "before_first_ip", "before_first_ip", "first_ip",
+      "after_subsequent_ip", "after_non_ip", "after_non_ip", NA_character_
+    ),
+    first_meda_mrps = c(2L, 3L, 1L, 0L, 6L, 0L, 0L)
+  )
+  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
+  specification <- specification[metric_row %in% 365:372]
+  cells <- calculateCohortCells(cases, specification)
+  expect_equal(cells[startsWith(address, "D")]$value, c(2, 1, 0, 1, 5, 1, 0, 6))
+  expect_equal(cells[startsWith(address, "C")]$value, rep(7, 4))
+  expect_equal(cells[startsWith(address, "B")]$value, rep(0, 4))
+
+  # Each workbook uses its own FAS selection, including empty subsets.
+  subgroup <- calculateCohortCells(cases[3:5], specification)
+  expect_equal(subgroup[startsWith(address, "D")]$value, c(0, 1, 0, 1, 0, 1, 0, 6))
+  empty <- calculateCohortCells(cases[0], specification)
+  expect_equal(empty[startsWith(address, "D")]$value, rep(0, 8))
 })

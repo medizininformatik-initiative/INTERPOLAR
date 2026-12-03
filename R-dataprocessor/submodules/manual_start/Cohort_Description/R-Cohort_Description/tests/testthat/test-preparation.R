@@ -12,7 +12,7 @@ test_that("preparation reads known assignments through the shared read-only util
     enc_period_end = as.POSIXct("2026-01-10", tz = "UTC"),
     enc_type_system = "http://fhir.de/CodeSystem/Kontaktebene",
     enc_type_code = "versorgungsstellenkontakt",
-    enc_class_code = "IMP"
+    enc_class_code = "IMP", enc_status = c("finished", "onleave")
   )
   testthat::local_mocked_bindings(
     dbGetTableColumnTypes = function(...) data.frame(column_name = names(encounters)),
@@ -48,4 +48,17 @@ test_that("database errors propagate to the standard submodule error handling", 
     .package = "etlutils"
   )
   expect_error(prepareCohortDescription(), "missing database view")
+})
+
+test_that("invalid Encounter resources cannot select the ward or the hospital case", {
+  ids <- c("ward-ok", "ward-error", "ward-missing-status", "ward-invalid-case")
+  assignments <- data.table::data.table(patient_id = "p", encounter_id = c(ids, "not-in-source"))
+  encounters <- data.table::data.table(
+    enc_id = c(ids, "case-ok", "case-cancelled"), enc_patient_ref = "Patient/p",
+    enc_main_encounter_calculated_ref = paste0("Encounter/", c(rep("case-ok", 3), "case-cancelled", "case-ok", "case-cancelled")),
+    enc_status = c("in-progress", "entered-in-error", NA, "finished", "onleave", "cancelled")
+  )
+  result <- filterCohortEncounterResources(assignments, encounters)
+  expect_identical(result$assignments$encounter_id, c("ward-ok", "not-in-source"))
+  expect_identical(result$encounters$enc_id, c("ward-ok", "ward-invalid-case", "case-ok"))
 })

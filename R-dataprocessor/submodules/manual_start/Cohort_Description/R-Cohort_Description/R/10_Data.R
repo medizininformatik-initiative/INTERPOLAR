@@ -21,7 +21,7 @@ buildCohortCases <- function(first, contacts, encounters, patients, timezone) {
     stop("Conflicting hospital intervals or admission ages.")
   cases <- merge(
     first[, .(patient_id, case_id, ward_name, encounter_id,
-      ip_start = enc_period_start, ip_end = enc_period_end
+      ip_start = enc_period_start, ip_end = enc_period_end, m364
     )], hospital,
     by = c("patient_id", "case_id"), all.x = TRUE, sort = FALSE
   )
@@ -61,7 +61,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
   runCohortStep("Select first stays and prepare patient demographics", {
     contacts <- prepared$known_ip_contacts
     contacts[, case_id := etlutils::fhirdataExtractIDs(enc_main_encounter_calculated_ref, unique = FALSE)]
-    first <- selectFirstCohortContacts(contacts)
+    first <- selectFirstCohortContacts(contacts, timezone)
     patients <- getResourcesFromDB(
       "Patient", c("pat_id", "pat_birthdate", "pat_gender"),
       unique(first$patient_id)
@@ -112,7 +112,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     history <- getResourcesFromDB("Encounter", c("enc_id", "enc_patient_ref", "enc_period_start"),
       unique(cases$patient_id),
       additional_conditions = c(
-        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')"
+        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')",
+        paste0("enc_status IN ", etlutils::fhirdbGetQueryList(cohortEncounterStatuses()))
       )
     )
     history[, `:=`(
@@ -131,7 +132,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
   })
   patient_ids <- unique(cases$patient_id)
   runCohortStep("Load diagnoses and validate ICD catalogue membership", {
-    diagnoses <- getConditionsFromDB(patient_ids)
+    diagnoses <- getConditionsFromDB(patient_ids, include_status = TRUE)
     encounters <- loadCohortOriginEncounters(diagnoses$con_encounter_calculated_ref, prepared$encounters)
     diagnoses <- prepareCohortCoding(
       diagnoses, encounters, etlutils::loadICDCatalogues(), timezone, "con", "icd"
@@ -142,12 +143,12 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     )]
   })
   runCohortStep("Load medication requests and resolve ATC codes", {
-    requests <- getMedicationRequestsFromDB(patient_ids, status_exclusion = c("cancelled", "entered-in-error"))
+    requests <- getMedicationRequestsFromDB(patient_ids, status_exclusion = c("draft", "cancelled", "entered-in-error"))
     medications <- getATCMedicationsFromDB(requests, data.table::data.table(), data.table::data.table())
     medications <- appendATCColumns(requests, medications)
     medications[, `:=`(patient_id = etlutils::fhirdataExtractIDs(medreq_patient_ref, unique = FALSE), code = atc_code)]
   })
-  observations <- runCohortStep("Load laboratory observations", getObservationsFromDB(patient_ids))
+  observations <- runCohortStep("Load laboratory observations", getObservationsFromDB(patient_ids, include_status = TRUE))
   observations <- runCohortStep(
     "Prepare laboratory values and reference ranges",
     prepareCohortLaboratory(observations, getLOINCMapping()$processed_content)
@@ -156,6 +157,9 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     "Load procedures and validate OPS catalogue membership",
     loadCohortProcedureData(patient_ids, encounters, etlutils::loadOPSCatalogues(), timezone)
   )
+  cases <- runCohortStep("Compare first MedA with first operation start", {
+    calculateCohortOperationTiming(cases, ops$procedures)
+  })
   quality <- data.table::data.table(
     check = c(
       "known_ip_contacts", "cases_before_eligibility", "cases_missing_hospital_start",

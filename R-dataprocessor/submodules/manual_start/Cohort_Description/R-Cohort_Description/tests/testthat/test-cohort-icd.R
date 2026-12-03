@@ -44,12 +44,12 @@ test_that("full-length diagnoses use annual leaves while other ICD metrics retai
   time <- cases$hospital_start[1]
   diagnoses <- data.table::data.table(
     patient_id = c("p", "q"), start_datetime = time,
-    code = c("E11.9", "Z00.0"), icd_terminal = c(FALSE, NA)
+    code = c("E11.9", "Z00.0"), con_verificationstatus_code = "confirmed", icd_terminal = c(FALSE, NA)
   )
   empty <- data.table::data.table(patient_id = character(), start_datetime = time[FALSE], code = character())
   labs <- data.table::copy(empty)
   labs[, `:=`(
-    relevant = logical(), unit_ok = logical(), numeric_ok = logical(),
+    relevant = logical(), value_status_ok = logical(), unit_ok = logical(), numeric_ok = logical(),
     abnormal = logical(), normal = logical(), egfr = logical(), value_reference = numeric()
   )]
   ops <- data.table::copy(empty)

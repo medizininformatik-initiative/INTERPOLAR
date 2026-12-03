@@ -16,9 +16,24 @@ this section means the earliest completed MedA of that case.
 | Number of completed MedAs | All cases in the selected group. | Count distinct completed MedAs per case in the location in the row. | Zero. No matching MedA counts as zero. |
 | Days until the first completed MedA | Cases with a calculable interval. | Days from hospital admission or first known IP entry to the first completed MedA. The interval from IP entry can be negative. | Cases without a dated completed MedA in the hospital case or without the admission time named in the row. |
 | Days until the first completed MedA on the first INTERPOLAR ward | Cases with a calculable interval whose first completed MedA of the hospital case falls within the first known IP stay. | Days from the admission point named in the row to the first completed MedA of the hospital case. | Cases without a dated completed MedA, with their first completed MedA outside the first known IP stay, or without the admission time named in the row. |
+| First completed MedA before or at first operation start | Cases with a first completed MedA and an evaluable first operation start in the same hospital case. | Cases whose first completed MedA was before or at the first operation start. N minus n counts cases whose first completed MedA was after it. | Cases without an eligible operation or with no comparable first-event times. |
 
 A later known IP stay includes a return to the same ward. A MedA outside
 known IP stays after the first IP stay has no matching known IP interval.
+
+For operation timing, use the same first completed MedA as in the location
+rows. Select OPS chapter 5 procedures linked to the hospital case. Supplemental
+codes 5-93 to 5-99 do not provide a separate operation start. If an eligible
+operation has no recorded start time, the first operation time is unknown.
+
+## Encounter and Procedure status
+
+Use FHIR Encounter resources with status `in-progress`, `onleave` or
+`finished` for ward stays, hospital cases and previous admissions. Exclude ward
+assignments linked to an Encounter or hospital case with an ineligible status.
+
+Use FHIR Procedure resources with status `in-progress`, `on-hold`, `stopped`
+or `completed` for OPS counts and the first operation start.
 
 ## Multiple hospital admissions
 
@@ -26,3 +41,46 @@ N includes all cases in the selected group. For each case, count the
 patient's other available hospital admissions up to and including the
 first known IP entry. No other recorded admission counts as zero.
 Missing Information is zero.
+
+## Medication requests, laboratory results and diagnoses
+
+Exclude medication requests with status `draft`, `cancelled` or
+`entered-in-error` from historical ATC counts. Include valid orders that
+were later suspended or stopped.
+
+Use observations with status `preliminary`, `final`, `amended` or `corrected`
+for LOINC presence. For counts requiring units or values, reference-range
+comparisons and eGFR thresholds, use `final`, `amended` or `corrected`.
+
+Exclude diagnoses with verification status `refuted` or `entered-in-error`
+from descriptive ICD counts. Use only `confirmed` diagnoses for Charlson.
+
+## First overnight INTERPOLAR stay
+
+Within each hospital case, use the earliest known INTERPOLAR contact that
+crosses midnight in the configured time zone. The qualifying stay determines
+the ward and entry time. A case without an overnight INTERPOLAR stay is ineligible.
+
+Count cases with a known earlier INTERPOLAR contact that started and ended on
+the same local calendar date. N includes cases where the answer is known. If
+an earlier contact has an unknown or invalid end and no earlier same-day
+contact is documented, count the case as Missing Information.
+
+For Broad Consent, a contact with no hospital case reference can make the
+first overnight stay uncertain if it could belong to the case and started
+before or at the first linked overnight stay. A contact with a known start and
+end on the same local calendar date does not make the selection uncertain.
+
+## Algorithmic MRPs by first medication analysis timing
+
+In each cohort workbook, report cases with at least one stored algorithmic MRP
+and the total number of linked algorithmic MRPs in four time groups. Classify
+the first completed MedA of the hospital case relative to the first overnight
+INTERPOLAR stay and distinguish later contacts on and outside known
+INTERPOLAR wards.
+
+For case counts, N is all selected cases. A case without a matching first
+MedA or without a linked MRP counts as no. Missing Information is zero.
+For MRP totals, sum the linked MRPs across matching cases and display only
+the sum. Include MRPs without a completed review. Apply the count masking rule
+to both measures. Calculate the same measures for every FAS.

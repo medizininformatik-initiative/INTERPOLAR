@@ -22,16 +22,17 @@ prepareCohortDescription <- function() {
     lock_id_extension = "Cohort Description",
     column_names = c(
       "enc_id", "enc_patient_ref", "enc_main_encounter_calculated_ref",
-      "enc_period_start", "enc_period_end", "enc_type_system", "enc_type_code", "enc_class_code",
+      "enc_period_start", "enc_period_end", "enc_type_system", "enc_type_code", "enc_class_code", "enc_status",
       intersect("enc_age_at_admission", available_columns)
     )
   )
-  known_ip_contacts <- linkCohortStationContacts(pids_per_ward, encounters)
+  filtered <- filterCohortEncounterResources(pids_per_ward, encounters)
+  known_ip_contacts <- linkCohortStationContacts(filtered$assignments, filtered$encounters)
   message(
     "Cohort Description initialized: ", nrow(pids_per_ward),
     " distinct station/patient/Encounter assignments loaded and linked to Encounter data."
   )
-  invisible(list(known_ip_contacts = known_ip_contacts, encounters = encounters))
+  invisible(list(known_ip_contacts = known_ip_contacts, encounters = filtered$encounters))
 }
 
 #' Create complete expanded cohort descriptions for the configured site
@@ -75,7 +76,7 @@ createCohortDescription <- function(source = "regular") {
   if (source == "broad_consent") {
     prepared$diagnostic_dir <- diagnostic_dir
     prepared$known_ip_contacts <- retainCohortContactsWithHospitalCase(
-      prepared$known_ip_contacts, prepared$encounters, diagnostic_dir
+      prepared$known_ip_contacts, prepared$encounters, diagnostic_dir, timezone
     )
   }
   data <- loadCohortAnalysisData(prepared, timezone)

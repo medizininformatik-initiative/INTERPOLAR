@@ -4,6 +4,9 @@
 #' @return Normalised patient events, retaining original codes for distinct counts.
 prepareCohortLaboratory <- function(observations, mapping) {
   x <- data.table::copy(data.table::as.data.table(observations))
+  final_statuses <- c("final", "amended", "corrected")
+  x <- x[obs_status %in% c("preliminary", final_statuses)]
+  x[, value_status_ok := obs_status %in% final_statuses]
   mapping <- data.table::as.data.table(mapping)
   if (anyDuplicated(mapping$LOINC)) stop("LOINC mapping must contain unique source codes.")
   x[, `:=`(
