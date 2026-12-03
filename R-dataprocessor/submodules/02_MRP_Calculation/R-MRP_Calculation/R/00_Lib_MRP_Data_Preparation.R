@@ -622,7 +622,7 @@ getObservationsFromDB <- function(
       if (include_status) "obs_status"
     ),
     patient_references = patient_references,
-    status_exclusion = c("registered", "cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
+    status_exclusion = c("cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
     additional_conditions = c(
       "obs_category_code = 'laboratory'",
       "obs_code_system = 'http://loinc.org'"

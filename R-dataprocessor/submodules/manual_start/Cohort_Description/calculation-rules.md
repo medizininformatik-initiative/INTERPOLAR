@@ -50,7 +50,7 @@ Exclude medication requests with status `draft`, `cancelled` or
 were later suspended or stopped.
 
 The shared laboratory loader excludes observations with status
-`registered`, `cancelled` or `entered-in-error`. Use the remaining observations
+`cancelled` or `entered-in-error`. Use the remaining observations
 for LOINC presence, including observations with missing or unknown status.
 Counts that require units, numeric values or reference ranges still require
 those data to be usable.

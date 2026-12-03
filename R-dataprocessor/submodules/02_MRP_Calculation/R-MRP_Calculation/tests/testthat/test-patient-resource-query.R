@@ -49,7 +49,7 @@ test_that("statement and laboratory queries retain missing statuses and exclude 
   )
   expect_error(
     getObservationsFromDB("p"),
-    "obs_status IS NULL OR obs_status NOT IN ('registered', 'cancelled', 'entered-in-error')",
+    "obs_status IS NULL OR obs_status NOT IN ('cancelled', 'entered-in-error')",
     fixed = TRUE
   )
 })
