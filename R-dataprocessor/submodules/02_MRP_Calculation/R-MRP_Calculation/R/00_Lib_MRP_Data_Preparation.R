@@ -654,7 +654,7 @@ getProceduresFromDB <- function(
       "proc_performedperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
+    status_exclusion = c("not-done", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
     additional_conditions = "proc_code_system = 'http://fhir.de/CodeSystem/bfarm/ops'",
     lock_id = lock_id
   )
