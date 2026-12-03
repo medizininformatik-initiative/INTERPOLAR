@@ -109,3 +109,52 @@ test_that("MRP links to distinct contacts on the same ward are flagged", {
   expect_match(unresolved$processing_exclusion_reason, "ambiguous_mrp_ward_link")
   expect_setequal(stats::na.omit(result$enc_id), ward_rows$enc_id)
 })
+
+test_that("ward filtering cannot turn a different case into a medication analysis match", {
+  cases <- tibble::tibble(
+    record_id = "p1",
+    pat_id = "patient1",
+    fall_fhir_main_enc_id = c("case1", "case2"),
+    fall_id_cis = c("cis1", "cis2"),
+    fall_station = c("A", "B"),
+    enc_id = c("enc1", "enc2"),
+    enc_period_start = as.Date("2026-01-01"),
+    curated_enc_period_end = as.Date("2026-01-03"),
+    multiple_wards_per_main_encounter = FALSE,
+    processing_exclusion_reason = NA_character_
+  )
+  medas <- tibble::tibble(
+    record_id = "p1",
+    fall_meda_id = c("cis1", "cis2", NA_character_),
+    meda_id = c("excluded", "included", "missing"),
+    meda_dat = as.Date("2026-01-02")
+  )
+  mrps <- tibble::tibble(record_id = "p1", mrp_meda_id = "excluded", mrp_id = "mrp1")
+  retained <- cases |>
+    detectMultipleEntries(
+      grouping_vars = "pat_id",
+      variable_to_check = fall_fhir_main_enc_id,
+      result_variable_name = "multiple_main_encounters_per_patient"
+    ) |>
+    dplyr::filter(fall_station == "B")
+  result <- addMedaData(retained, medas) |>
+    addMRPDokuData(mrps)
+
+  expect_identical(dplyr::filter(result, meda_id == "included")$fall_station, "B")
+  expect_identical(dplyr::filter(result, meda_id == "excluded")$fall_station, NA_character_)
+  expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, NA_character_)
+  expect_identical(dplyr::filter(result, mrp_id == "mrp1")$fall_station, NA_character_)
+
+  # An explicit reference must still match when the patient had only one eligible case.
+  for (multiple_wards in c(FALSE, TRUE)) {
+    single_case <- retained |>
+      dplyr::mutate(
+        multiple_main_encounters_per_patient = FALSE,
+        multiple_wards_per_main_encounter = multiple_wards
+      )
+    result <- addMedaData(single_case, medas)
+    expect_identical(dplyr::filter(result, meda_id == "excluded")$fall_station, NA_character_)
+    expect_identical(dplyr::filter(result, meda_id == "included")$fall_station, "B")
+    expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, "B")
+  }
+})

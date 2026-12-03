@@ -1052,17 +1052,20 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #'
 #' \enumerate{
 #'   \item For patients with one main encounter and one ward, medication
-#'   analyses are linked using `record_id`.
+#'   analyses are linked using `record_id` and the case reference.
 #'   \item For patients with multiple main encounters but one ward,
 #'   medication analyses are linked using `record_id` and `fall_meda_id`.
 #'   \item For patients with one main encounter and multiple wards,
-#'   medication analyses are linked using `record_id` and the medication
-#'   analysis date within the corresponding ward stay period.
+#'   medication analyses are linked using `record_id`, the case reference,
+#'   and the medication analysis date within the corresponding ward stay period.
 #'   \item For patients with multiple main encounters and multiple wards,
 #'   medication analyses are linked using `record_id`, `fall_meda_id`,
 #'   and the medication analysis date within the corresponding ward stay
 #'   period.
 #' }
+#'
+#' A missing case reference can be inferred when there was one main encounter
+#' before ward filtering.
 #'
 #' Medication analyses with zero or multiple ward contacts are retained once
 #' without a ward assignment. Depending
@@ -1081,15 +1084,26 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     dplyr::filter(!is.na(meda_dat)) |>
     dplyr::distinct()
 
+  # Only infer a missing case reference when the patient had one case before ward filtering.
+  single_case_keys <- merged_fe_pat_fall_table_with_enc_id |>
+    dplyr::filter(
+      !multiple_main_encounters_per_patient, !is.na(record_id), !is.na(fall_fhir_main_enc_id)
+    ) |>
+    dplyr::distinct(record_id, fall_meda_id = fall_id_cis) |>
+    dplyr::filter(dplyr::n() == 1L, .by = record_id)
+  single_case_medas <- medikationsanalyse_fe_table |>
+    dplyr::filter(is.na(fall_meda_id)) |>
+    dplyr::select(-fall_meda_id) |>
+    dplyr::inner_join(single_case_keys, by = "record_id", na_matches = "never") |>
+    dplyr::bind_rows(dplyr::filter(medikationsanalyse_fe_table, !is.na(fall_meda_id))) |>
+    dplyr::distinct()
+
   one_encounter_one_ward <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(multiple_main_encounters_per_patient == FALSE &
       multiple_wards_per_main_encounter == FALSE) |>
-    # use assignment only depending on record_id
     dplyr::left_join(
-      medikationsanalyse_fe_table |>
-        dplyr::select(-fall_meda_id) |>
-        dplyr::distinct(),
-      by = c("record_id")
+      single_case_medas,
+      by = c("record_id", "fall_id_cis" = "fall_meda_id")
     ) |>
     dplyr::mutate(
       processing_exclusion_reason = dplyr::case_when(
@@ -1139,13 +1153,12 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
   one_encounter_multiple_wards <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(multiple_main_encounters_per_patient == FALSE &
       multiple_wards_per_main_encounter == TRUE) |>
-    # use assignment depending on record_id and linking medication analysis date to ward stay period
     dplyr::left_join(
-      meda_with_date |>
-        dplyr::select(-fall_meda_id) |>
-        dplyr::distinct(),
+      single_case_medas |>
+        dplyr::filter(!is.na(meda_dat)),
       by = dplyr::join_by(
         record_id == record_id,
+        fall_id_cis == fall_meda_id,
         dplyr::between(
           y$meda_dat,
           x$enc_period_start,
