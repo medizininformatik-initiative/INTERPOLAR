@@ -1,0 +1,82 @@
+test_that("the full cohort command checks both sources and runs one worker per source", {
+  root <- tempfile("cohort-cli-")
+  project <- file.path(root, "Cohort_Description")
+  dir.create(project, recursive = TRUE)
+  on.exit(unlink(root, recursive = TRUE))
+  writeLines(c(
+    "[sources.regular]", 'DB_NAME = "regular"',
+    "[sources.broad_consent]", 'DB_NAME = "bc"'
+  ), file.path(project, "database.toml"))
+  calls <- character()
+  failed_source <- ""
+  preflight_fails <- FALSE
+  archived_context <- NULL
+  testthat::local_mocked_bindings(
+    validateManualStartInvocation = function(...) project,
+    init = function() list(),
+    configureManualStartDatabase = function(config, args) {
+      calls <<- c(calls, "preflight")
+      if (preflight_fails) stop("Source not reachable")
+    },
+    runDataProcessorWorker = function(script_path, args, run_dir) {
+      expect_identical(run_dir, normalizePath(root))
+      source <- tail(args, 1L)
+      calls <<- c(calls, source)
+      if (source == failed_source) 137L else 0L
+    },
+    archiveCohortManualOutput = function(module_dirs, sources, output_context) {
+      expect_setequal(sources, c("regular", "broad_consent"))
+      calls <<- c(calls, "archive")
+      archived_context <<- output_context
+    },
+    processData = function(command_line_args) {
+      calls <<- c(calls, "direct")
+      0L
+    }
+  )
+  testthat::local_mocked_bindings(
+    getReleaseVersion = function() "2.2.2",
+    dbCloseAllConnections = function() calls <<- c(calls, "close"),
+    createDIRS = function(module_name) {
+      expect_identical(module_name, "dataprocessor")
+      calls <<- c(calls, "prepare")
+      list(local_dir = root)
+    },
+    .package = "etlutils"
+  )
+  run <- function(...) processDataCommandLine("StartDataProcessor.R", c("cohort-description", ...))
+  expect_equal(run(), 0L)
+  expect_identical(calls[1:3], c("preflight", "close", "prepare"))
+  expect_setequal(calls[4:5], c("database-source=regular", "database-source=broad_consent"))
+  expect_identical(calls[6], "archive")
+  expect_match(archived_context, "_pseudonymized_snapshot-unknown$")
+  expect_equal(run("--force"), 0L)
+  expect_match(archived_context, "_unknown$")
+  failed_source <- calls[4]
+  calls <- character()
+  expect_equal(run(), 137L)
+  expect_identical(calls, c("preflight", "close", "prepare", failed_source))
+  calls <- character()
+  expect_equal(run("database-source=regular"), 0L)
+  expect_identical(calls, "direct")
+  calls <- character()
+  preflight_fails <- TRUE
+  expect_error(run(), "Source not reachable")
+  expect_identical(calls, c("preflight", "close"))
+})
+
+test_that("the worker uses a separate R process and preserves its exit code", {
+  directory <- tempfile("cohort worker ")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  script <- file.path(directory, "test worker.R")
+  writeLines(c(
+    "args <- commandArgs(trailingOnly = TRUE)",
+    'stopifnot(identical(args[1], "two words"), Sys.getpid() != as.integer(args[2]))',
+    'stopifnot(identical(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR"), args[3]))',
+    'quit(status = 19L, save = "no")'
+  ), script)
+  expect_equal(runDataProcessorWorker(
+    script, c("two words", as.character(Sys.getpid()), directory), directory
+  ), 19L)
+})

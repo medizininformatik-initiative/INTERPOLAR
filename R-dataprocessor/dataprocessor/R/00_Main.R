@@ -67,7 +67,7 @@ resetLock <- function() {
 #' If a manual submodule should be started independently, it must be specified as a command-line argument for the dataprocessor
 #' using its name according to the manual_start subdirectory of the submodules directory.
 #'
-runSubmodules <- function(command_line_args = NULL) {
+runSubmodules <- function(command_line_args = NULL, database_source = NULL, database_sources = NULL) {
   # Get lists of submodule directories
   submodule_dirs <- list.dirs(DATAPROCESSOR_SUBMODULES_PATH, recursive = FALSE)
   manual_start_submodule_dirs <- list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE)
@@ -114,9 +114,11 @@ runSubmodules <- function(command_line_args = NULL) {
 
     # Capture only this manual run's reports; automatic module outputs keep their names.
     manual_output_context <- NULL
-    if (dir %in% manual_start_submodule_dirs) {
+    cohort_output <- identical(submodule_name, "Cohort_Description")
+    grouped_worker <- cohort_output && nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR"))
+    if (dir %in% manual_start_submodule_dirs && !grouped_worker) {
       manual_output_context <- getManualOutputContext()
-      previous_outputs <- getManualOutputFiles(MODULE_DIRS)
+      if (!cohort_output) previous_outputs <- getManualOutputFiles(MODULE_DIRS)
     }
 
     # Source all R scripts in the directory
@@ -133,13 +135,28 @@ runSubmodules <- function(command_line_args = NULL) {
       # Check for Start.R and source it if exists
       start_script <- file.path(dir, "Start.R")
       if (file.exists(start_script)) {
-        source(start_script)
+        if (is.null(database_source)) {
+          source(start_script)
+        } else {
+          source(start_script, local = list2env(
+            list(
+              manual_database_source = database_source,
+              manual_database_sources = database_sources,
+              manual_database_partial = any(startsWith(command_line_args, "database-source="))
+            ),
+            parent = .GlobalEnv
+          ))
+        }
       }
     })
 
     if (!is.null(manual_output_context)) {
-      named_outputs <- nameManualOutputs(previous_outputs, MODULE_DIRS, manual_output_context)
-      archiveManualOutputs(named_outputs, MODULE_DIRS, submodule_name, manual_output_context)
+      if (cohort_output) {
+        archiveCohortManualOutput(MODULE_DIRS, database_source, manual_output_context)
+      } else {
+        named_outputs <- nameManualOutputs(previous_outputs, MODULE_DIRS, manual_output_context)
+        archiveManualOutputs(named_outputs, MODULE_DIRS, submodule_name, manual_output_context)
+      }
     }
 
     etlutils::removeSubmoduleName()
@@ -151,8 +168,23 @@ startDataprocessorModule <- function(
   command_line_args = NULL
 ) {
   config <- init(validate_config)
-  configureManualStartDatabase(config, command_line_args)
-  etlutils::startModule(config)
+  database <- configureManualStartDatabase(config, command_line_args)
+  sources <- attr(database, "sources")
+  run_dir <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR")
+  if (nzchar(run_dir)) {
+    run_dirs <- etlutils::getModuleDirNames("dataprocessor")
+    if (
+      !dir.exists(run_dirs$global_dir) || !dir.exists(run_dirs$local_dir) ||
+      !identical(normalizePath(run_dirs$local_dir, mustWork = TRUE), run_dir) ||
+      length(sources) != 1L
+    ) {
+      stop("Invalid prepared Data Processor run directory or worker source.")
+    }
+    etlutils::startModule(config, prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", names(sources)))
+  } else {
+    etlutils::startModule(config)
+  }
+  attr(config, "manual_sources") <- sources
   config
 }
 
@@ -194,18 +226,26 @@ processData <- function(
   command_line_args = NULL
 ) {
   # Initialize and start module
-  startDataprocessorModule(validate_config, command_line_args)
+  config <- startDataprocessorModule(validate_config, command_line_args)
   manual_start <- length(getCalledManualStartSubmoduleDirs(command_line_args)) > 0L
 
   try(etlutils::runLevel1("Run Dataprocessor", {
-    sourceDataprocessorSubmodules(
-      ignore_newer_db_version,
-      allow_older_db_version = manual_start
-    )
-
-    etlutils::runLevel2("Run dataprocessor submodules", {
-      runSubmodules(command_line_args)
-    })
+    databases <- attr(config, "manual_sources")
+    source_names <- if (is.null(databases)) "default" else names(databases)
+    for (source_name in source_names) {
+      if (!is.null(databases)) {
+        etlutils::dbCloseAllConnections()
+        setManualStartDatabaseContext(databases[[source_name]])
+      }
+      sourceDataprocessorSubmodules(
+        ignore_newer_db_version,
+        allow_older_db_version = manual_start
+      )
+      etlutils::runLevel2("Run dataprocessor submodules", {
+        if (is.null(databases)) runSubmodules(command_line_args)
+        else runSubmodules(command_line_args, database_source = source_name, database_sources = source_names)
+      })
+    }
   }))
 
   # Reset lock and close all database connections. Do not surround this with runLevelX!

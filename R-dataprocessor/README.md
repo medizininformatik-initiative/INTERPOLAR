@@ -84,7 +84,8 @@ Pro Submodullauf gibt es je ein ZIP für die tatsächlich erzeugten
 globalen und lokalen Ergebnisse im jeweiligen Ordner `reports`. Der Archivname
 folgt dem Schema `<Submodul>_<Herkunftszusatz>.zip`. Nach erfolgreicher
 ZIP-Prüfung werden die Einzeldateien entfernt. Im ZIP liegen sie direkt auf der
-obersten Ebene.
+obersten Ebene. Die Kohortenbeschreibung verwendet ein gemeinsames Archiv,
+das die Quellordner und ihre Dateinamen beibehält.
 
 Die endgültigen Pfade werden nach dem Umbenennen im Laufprotokoll ausgegeben.
 

@@ -99,9 +99,9 @@
 #' and processing exclusions.
 #'
 #' @seealso
-#' [getPatientData()], [getEncounterData()], [getPidsPerWardData()],
+#' [getPatientData()], [getEncounterData()], [etlutils::getPidsPerWardData()],
 #' [getPatientFeData()], [getFallFeData()],
-#' [getMedikationsanalyseFeData()],
+#' [etlutils::getMedikationsanalyseFeData()],
 #' [getMRPDokumentationValidierungFeData()],
 #' [getRetrolektiveMRPBewertungFeData()], [getConsentData()],
 #' [mergePatEnc()], [restrictToDefinedWards()],
@@ -164,7 +164,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     CheckEncountersWithoutCalculatedMainEncounterRef()
   # --> this table can have multiple rows per encounter
 
-  pids_per_ward_table <- getPidsPerWardData(
+  pids_per_ward_table <- etlutils::getPidsPerWardData(
     lock_id = "statistical reports[3]",
     table_name = "v_pids_per_ward"
   )
@@ -188,11 +188,13 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
   # --> this table shows the trajectory of each case in the front-end system
   #     (multiple rows per case possible, if the case was treated on different INTERPOLAR wards)
 
-  medikationsanalyse_fe_table <- getMedikationsanalyseFeData(
+  medikationsanalyse_fe_table <- etlutils::getMedikationsanalyseFeData(
     lock_id = "statistical reports[6]",
     # table_name = "v_medikationsanalyse_fe"
     table_name = "v_medikationsanalyse_fe_last_version"
   ) |>
+    dplyr::select(-redcap_repeat_instance) |>
+    dplyr::distinct() |>
     CheckMissingFallMedaId() |>
     CheckMissingMedaDat()
   # --> this table should show only the last version of each medikationsanalyse_fe entry
@@ -325,6 +327,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     first_ward_stay_and_meda_filter = TRUE
   )
 
+  # Before reactivating this F1 path, supply the required exclusion level and type
+  # in prepareF1data()'s addMultipleRowsProcessingExclusionReason() call. Otherwise,
+  # multiple rows with the same main encounter and contact start cause an error.
   # statistical_report_data <- prepareF1data(
   #   full_analysis_set_1, REPORT_PERIOD_START,
   #   REPORT_PERIOD_END
