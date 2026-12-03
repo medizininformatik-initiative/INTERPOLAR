@@ -264,6 +264,11 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ExpandProcessingExclusionReasonToAllEncounterLevels()
 
   frontend_table <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
+    detectMultipleEntries(
+      grouping_vars = c("pat_id"),
+      variable_to_check = fall_fhir_main_enc_id,
+      result_variable_name = "multiple_main_encounters_per_patient"
+    ) |>
     restrictToDefinedWards() |>
     calculateAge(
       main_enc_period_start = fall_aufn_dat,
@@ -271,11 +276,6 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       age_at_admission = "fall_age_at_admission"
     ) |>
     CheckMultipleRowsPerMainEncAndWardInMergedPatFallFe() |>
-    detectMultipleEntries(
-      grouping_vars = c("pat_id"),
-      variable_to_check = fall_fhir_main_enc_id,
-      result_variable_name = "multiple_main_encounters_per_patient"
-    ) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id", "fall_fhir_main_enc_id"),
       variable_to_check = fall_station,
