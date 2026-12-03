@@ -352,7 +352,7 @@ addMedicationIdColumn <- function(medication_resources) {
 getMedicationRequestsFromDB <- function(
   patient_references,
   lock_id = "getResourcesFromDB(MedicationRequest)",
-  status_exclusion = c("on-hold", "cancelled", "entered-in-error", "stopped")
+  status_exclusion = c("draft", "on-hold", "cancelled", "entered-in-error", "stopped")
 ) {
   medication_requests <- getResourcesFromDB(
     resource_name = "MedicationRequest",
@@ -474,7 +474,7 @@ getMedicationStatementsFromDB <- function(patient_references) {
       "medstat_effectiveperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("entered-in-error") # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834331
+    status_exclusion = c("not-taken", "entered-in-error") # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834331
   )
   medication_statements <- addMedicationIdColumn(medication_statements)
   medication_statements[, start_datetime := pmin(medstat_effectivedatetime, medstat_effectiveperiod_start, na.rm = TRUE)]
@@ -622,7 +622,7 @@ getObservationsFromDB <- function(
       if (include_status) "obs_status"
     ),
     patient_references = patient_references,
-    status_exclusion = c("on-hold", "registered", "cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
+    status_exclusion = c("cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
     additional_conditions = c(
       "obs_category_code = 'laboratory'",
       "obs_code_system = 'http://loinc.org'"
@@ -654,7 +654,7 @@ getProceduresFromDB <- function(
       "proc_performedperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
+    status_exclusion = c("not-done", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
     additional_conditions = "proc_code_system = 'http://fhir.de/CodeSystem/bfarm/ops'",
     lock_id = lock_id
   )

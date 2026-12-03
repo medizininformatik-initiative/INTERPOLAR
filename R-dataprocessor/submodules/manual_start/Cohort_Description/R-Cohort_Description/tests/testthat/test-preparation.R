@@ -51,14 +51,14 @@ test_that("database errors propagate to the standard submodule error handling", 
 })
 
 test_that("invalid Encounter resources cannot select the ward or the hospital case", {
-  ids <- c("ward-ok", "ward-error", "ward-missing-status", "ward-invalid-case")
+  ids <- c("ward-ok", "ward-error", "ward-missing-status", "ward-invalid-case", "ward-unknown-status", "ward-triaged")
   assignments <- data.table::data.table(patient_id = "p", encounter_id = c(ids, "not-in-source"))
   encounters <- data.table::data.table(
     enc_id = c(ids, "case-ok", "case-cancelled"), enc_patient_ref = "Patient/p",
-    enc_main_encounter_calculated_ref = paste0("Encounter/", c(rep("case-ok", 3), "case-cancelled", "case-ok", "case-cancelled")),
-    enc_status = c("in-progress", "entered-in-error", NA, "finished", "onleave", "cancelled")
+    enc_main_encounter_calculated_ref = paste0("Encounter/", c(rep("case-ok", 3), "case-cancelled", rep("case-ok", 3), "case-cancelled")),
+    enc_status = c("in-progress", "entered-in-error", NA, "finished", "unknown", "triaged", NA, "cancelled")
   )
   result <- filterCohortEncounterResources(assignments, encounters)
-  expect_identical(result$assignments$encounter_id, c("ward-ok", "not-in-source"))
-  expect_identical(result$encounters$enc_id, c("ward-ok", "ward-invalid-case", "case-ok"))
+  expect_identical(result$assignments$encounter_id, c("ward-ok", "ward-missing-status", "ward-unknown-status", "ward-triaged", "not-in-source"))
+  expect_identical(result$encounters$enc_id, c("ward-ok", "ward-missing-status", "ward-invalid-case", "ward-unknown-status", "ward-triaged", "case-ok"))
 })

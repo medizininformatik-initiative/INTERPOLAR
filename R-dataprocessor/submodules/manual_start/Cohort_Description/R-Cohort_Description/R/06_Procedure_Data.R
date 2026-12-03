@@ -45,16 +45,16 @@ loadCohortOriginEncounters <- function(references, encounters) {
       )
     )
     if (nrow(more)) {
-      more <- more[enc_status %in% cohortEncounterStatuses()]
+      more <- more[!enc_status %in% cohortExcludedEncounterStatuses()]
       encounters <- unique(data.table::rbindlist(list(encounters, more), use.names = TRUE, fill = TRUE))
     }
   }
   encounters
 }
 
-# FHIR R4 event statuses that indicate the main procedure has started.
+# Exclude procedures explicitly not performed or recorded in error.
 retainCohortProcedureEvents <- function(procedures) {
-  procedures[proc_status %in% c("in-progress", "on-hold", "stopped", "completed")]
+  procedures[!proc_status %in% c("preparation", "not-done", "entered-in-error")]
 }
 
 # Compare the same case-level first completed MedA used by the MedA location rows.

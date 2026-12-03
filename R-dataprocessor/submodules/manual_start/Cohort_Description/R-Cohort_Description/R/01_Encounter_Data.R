@@ -1,17 +1,16 @@
 # Enable data.table dispatch in the package without attaching it.
 .datatable.aware <- TRUE
 
-# Use the same inpatient statuses as the existing statistical reports.
-cohortEncounterStatuses <- function() c("in-progress", "onleave", "finished")
+cohortExcludedEncounterStatuses <- function() c("planned", "cancelled", "entered-in-error")
 
 filterCohortEncounterResources <- function(assignments, encounters) {
   if (!nrow(encounters)) return(list(assignments = assignments, encounters = encounters))
 
-  excluded <- unique(encounters[!enc_status %in% cohortEncounterStatuses(), .(
+  excluded <- unique(encounters[enc_status %in% cohortExcludedEncounterStatuses(), .(
     patient_id = etlutils::fhirdataExtractIDs(enc_patient_ref, unique = FALSE),
     encounter_id = enc_id
   )])
-  retained <- encounters[enc_status %in% cohortEncounterStatuses()]
+  retained <- encounters[!enc_status %in% cohortExcludedEncounterStatuses()]
   if (nrow(excluded)) {
     # A known invalid case also invalidates its linked station assignments.
     contacts <- retained[, .(

@@ -30,7 +30,7 @@ cohortFixture <- function() {
   )
   observations <- data.table::data.table(
     patient_id = "p", start_datetime = time + c(1, 1, 8) * 86400,
-    code = c("62238-1", "62238-1", "62238-1"), relevant = TRUE, value_status_ok = TRUE, unit_ok = TRUE,
+    code = c("62238-1", "62238-1", "62238-1"), relevant = TRUE, unit_ok = TRUE,
     numeric_ok = TRUE, abnormal = c(TRUE, FALSE, FALSE), normal = c(FALSE, TRUE, TRUE),
     egfr = TRUE, value_reference = c(89, 130, 131)
   )

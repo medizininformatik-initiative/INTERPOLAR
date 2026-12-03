@@ -1,17 +1,43 @@
-# Archive the completed cohort reports together, keeping manifest paths relative to each source.
+# Publish the completed sources together, with manifest paths relative to each source.
 archiveCohortManualOutput <- function(module_dirs, sources, output_context) {
   member_directory <- file.path("reports", "cohort_description")
   cohort_dir <- file.path(module_dirs$global_dir, member_directory)
+  local_dir <- file.path(module_dirs$local_dir, member_directory)
   source_dirs <- file.path(cohort_dir, sources)
-  for (directory in source_dirs) {
-    metrics <- file.path(directory, "cohort_run_metrics.csv")
+  for (source in sources) {
+    metrics <- file.path(module_dirs$local_dir, "diagnostics", "cohort_description", source, "cohort_run_metrics.csv")
     if (!file.exists(metrics) || !identical(data.table::fread(metrics, select = "status")$status, "completed")) {
-      stop("Cannot archive an incomplete cohort source: ", basename(directory), call. = FALSE)
+      stop("Cannot archive an incomplete cohort source: ", source, call. = FALSE)
     }
   }
-  files <- c(file.path(cohort_dir, "README.md"), list.files(source_dirs, full.names = TRUE))
+
+  renderer <- new.env(parent = baseenv())
+  sys.source(system.file("extdata", "render-cohort-html.R", package = "dataprocessor", mustWork = TRUE), renderer)
+  cohort <- renderer$readCohortTables(source_dirs)
+  members <- cohort$members
+  hashes <- vapply(members, function(path) digest::digest(file = path, algo = "sha256"), character(1))
+  checksum_path <- file.path(cohort_dir, "SHA256SUMS")
+  writeLines(paste(hashes, substring(members, nchar(cohort_dir) + 2L), sep = "  "), checksum_path)
+
+  name <- paste0("Cohort_Description_", if (length(sources) > 1L) "both" else sources)
+  dir.create(local_dir, recursive = TRUE, showWarnings = FALSE)
+  html_file <- paste0(name, "_", output_context, ".html")
+  html_path <- file.path(local_dir, html_file)
+  if (file.exists(html_path)) stop("Cohort HTML filename collision: ", html_path, call. = FALSE)
+  temporary_html <- tempfile(".cohort-", tmpdir = local_dir)
+  on.exit(unlink(temporary_html), add = TRUE)
+  renderer$writeCohortHTML(cohort$views, output_context, temporary_html)
+
   archiveManualOutputs(
-    files, module_dirs, paste0("Cohort_Description_", if (length(sources) > 1L) "both" else sources),
-    output_context, member_directory
+    c(members, checksum_path), module_dirs, name, output_context, member_directory,
+    keep_files = TRUE
   )
+  if (!file.rename(temporary_html, html_path)) {
+    stop("Could not publish the local cohort HTML: ", html_path, call. = FALSE)
+  }
+  writeLines(
+    paste("Lokale HTML-Ansicht im DIZ unter", file.path("outputLocal", "dataprocessor", member_directory, html_file)),
+    file.path(cohort_dir, "Kohortenbeschreibung.txt")
+  )
+  invisible(html_path)
 }

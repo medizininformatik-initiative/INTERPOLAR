@@ -67,22 +67,19 @@ it shows file x of y for the current source, station, study and FAS.
 
 ## Results
 
-The shared report folder contains a `README.md` describing the CSV files and columns.
+A successful run creates one `Cohort_Description_*.zip` in
+`outputGlobal/dataprocessor/reports/`. The ZIP contains the aggregate CSV tables,
+a manifest and quality summary for each source, and `SHA256SUMS` for the CSVs.
+A full run contains both `regular/` and `broad_consent/`. A partial run contains
+the selected source. Extract the ZIP and run `shasum -a 256 -c SHA256SUMS` from
+the extracted directory to check the CSVs.
+
+Open the HTML file in `outputLocal/dataprocessor/reports/cohort_description/`
+to view the same cohort tables locally. Select the data source, station, study
+and FAS. The HTML opens directly in a browser. `NA` denotes an unavailable
+statistic.
 
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
-
-A successful run creates one `Cohort_Description_*.zip` in
-`outputGlobal/dataprocessor/reports/`. A full run includes both `regular/` and
-`broad_consent/` inside the archive. A partial run includes its selected source.
-Each source directory contains the expanded Excel workbooks, `cohort_manifest.csv`,
-`cohort_quality.csv`, `cohort_run_metrics.csv` and `open_questions.md`.
-The manifest records the source and population sizes.
-`NA` denotes an unavailable statistic.
-
-The metrics record source, status, elapsed seconds and peak R-process memory in KiB.
-A successfully finished source has status `completed`; `failed` indicates a handled
-failure and `running` means completion has not been recorded. For a full run, check
-both sources from that invocation. Return the completed source directories.
 
 Local ID diagnostics are written to
 `outputLocal/dataprocessor/diagnostics/cohort_description/<source>/unlinked_station_contacts.csv`.
@@ -99,3 +96,21 @@ could be the first IP stay of an otherwise linked case, that case is also exclud
 The log reports aggregate counts. Local details are written to
 `unavailable_hospital_cases.csv` and `unavailable_patients.csv` in the
 Broad Consent diagnostics folder.
+
+### Recreate the HTML from an extracted ZIP
+
+Copy `R-dataprocessor/dataprocessor/inst/extdata/render-cohort-html.R` into
+the directory containing `SHA256SUMS` and the extracted source directories.
+With R and the packages `data.table`, `jsonlite`, `base64enc` and `digest` installed,
+run this command from that directory:
+
+```sh
+Rscript render-cohort-html.R
+```
+
+Open the resulting `Kohortenbeschreibung.html` in your browser.
+
+The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
+visible with a warning above it. The file check summary lists paths for
+changed and missing files. The checksum list records the SHA-256 digest
+and relative path for each exported CSV.

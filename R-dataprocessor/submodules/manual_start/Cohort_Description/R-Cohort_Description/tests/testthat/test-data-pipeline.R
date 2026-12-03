@@ -42,13 +42,13 @@ test_that("database preparation feeds case features without per-row resource rea
   # This isolated environment supplies their boundary results, without changing globals.
   environment <- new.env(parent = environment(loadCohortAnalysisData))
   calls <- character()
-  environment$getResourcesFromDB <- function(resource_name, ..., additional_conditions = NULL) {
+  environment$getResourcesFromDB <- function(resource_name, ..., additional_conditions = NULL, status_exclusion = NULL) {
     calls <<- c(calls, resource_name)
     if (resource_name == "Patient") return(data.table::data.table(
       pat_id = "p",
       pat_birthdate = as.Date("1980-01-01"), pat_gender = "male"
     ))
-    expect_true("enc_status IN ('in-progress', 'onleave', 'finished')" %in% additional_conditions)
+    expect_setequal(status_exclusion, c("planned", "cancelled", "entered-in-error"))
     data.table::data.table(
       enc_id = c("old", "case", "future"), enc_patient_ref = "Patient/p",
       enc_period_start = time + c(-100, 0, 100) * 86400
@@ -69,7 +69,7 @@ test_that("database preparation feeds case features without per-row resource rea
   environment$getLOINCMapping <- function(...) list(processed_content = NULL)
   environment$prepareCohortLaboratory <- function(...) data.table::data.table(
     patient_id = character(),
-    start_datetime = time[FALSE], code = character(), relevant = logical(), value_status_ok = logical(), unit_ok = logical(),
+    start_datetime = time[FALSE], code = character(), relevant = logical(), unit_ok = logical(),
     numeric_ok = logical(), abnormal = logical(), normal = logical(), egfr = logical(), value_reference = numeric()
   )
   environment$loadCohortProcedureData <- function(...) list(procedures = data.table::data.table(

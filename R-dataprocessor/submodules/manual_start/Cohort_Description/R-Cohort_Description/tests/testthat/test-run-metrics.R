@@ -4,7 +4,7 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
   global_dir <- file.path(directory, "outputGlobal", "dataprocessor")
   local_dir <- file.path(directory, "outputLocal", "dataprocessor")
   report_dir <- file.path(global_dir, "reports", "cohort_description", "regular")
-  output <- file.path(report_dir, "cohort_run_metrics.csv")
+  output <- file.path(local_dir, "diagnostics", "cohort_description", "regular", "cohort_run_metrics.csv")
   values <- list(
     ward_name = "A", phase_a_start = "2025-01-01", phase_b_start = "2025-03-01",
     phase_b_end = "2025-06-01", ward_type = "internistic", department = "0100"
@@ -36,7 +36,7 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
     },
     exportCohortDescription = function(cases, wards, timezone, site, directory, source) {
       expect_identical(directory, report_dir)
-      data.table::data.table(file = "example.xlsx")
+      data.table::data.table(file = "example.csv")
     },
     .package = "CohortDescription"
   )
@@ -45,10 +45,8 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
   expect_identical(metrics$status, "completed")
   expect_gte(metrics$elapsed_seconds, 0)
   expect_equal(metrics$max_rss_kib, 2048)
-  expect_equal(result$file, "example.xlsx")
+  expect_equal(result$file, "example.csv")
   expect_true(file.exists(file.path(report_dir, "cohort_quality.csv")))
-  readme <- readLines(file.path(dirname(report_dir), "README.md"))
-  expect_true(any(grepl("Medication analyses in the workbooks", readme, fixed = TRUE)))
   diagnostic <- file.path(local_dir, "diagnostics", "cohort_description", "regular", "unlinked_station_contacts.csv")
   expect_identical(data.table::fread(diagnostic)$encounter_id, "missing")
   expect_false(dir.exists(file.path(local_dir, "reports")))

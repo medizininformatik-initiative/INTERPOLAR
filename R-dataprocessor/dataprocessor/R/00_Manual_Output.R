@@ -114,7 +114,8 @@ nameManualOutputs <- function(previous_outputs, module_dirs, output_context) {
 }
 
 #' Bundle each audience's reports
-archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_context, member_directory = NULL) {
+archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_context, member_directory = NULL,
+                                 keep_files = FALSE) {
   if (!length(paths)) {
     return(invisible(NULL))
   }
@@ -150,7 +151,7 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
       stop("Could not create manual output archive: ", destination, call. = FALSE)
     }
     # ZIP has passed its integrity test and is in place before removing the inputs.
-    if (!all(file.remove(file.path(member_root, members)))) {
+    if (!keep_files && !all(file.remove(file.path(member_root, members)))) {
       stop("Could not remove all files included in ", destination, call. = FALSE)
     }
     message("Manual output archive: ", destination)

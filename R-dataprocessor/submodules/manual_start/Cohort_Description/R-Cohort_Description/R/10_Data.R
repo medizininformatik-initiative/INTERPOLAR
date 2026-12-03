@@ -111,9 +111,9 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     # Historical hospital admissions are fetched once for all patients, not once per case.
     history <- getResourcesFromDB("Encounter", c("enc_id", "enc_patient_ref", "enc_period_start"),
       unique(cases$patient_id),
+      status_exclusion = cohortExcludedEncounterStatuses(),
       additional_conditions = c(
-        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')",
-        paste0("enc_status IN ", etlutils::fhirdbGetQueryList(cohortEncounterStatuses()))
+        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')"
       )
     )
     history[, `:=`(
@@ -132,7 +132,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
   })
   patient_ids <- unique(cases$patient_id)
   runCohortStep("Load diagnoses and validate ICD catalogue membership", {
-    diagnoses <- getConditionsFromDB(patient_ids, include_status = TRUE)
+    diagnoses <- getConditionsFromDB(patient_ids)
     encounters <- loadCohortOriginEncounters(diagnoses$con_encounter_calculated_ref, prepared$encounters)
     diagnoses <- prepareCohortCoding(
       diagnoses, encounters, etlutils::loadICDCatalogues(), timezone, "con", "icd"
@@ -148,7 +148,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     medications <- appendATCColumns(requests, medications)
     medications[, `:=`(patient_id = etlutils::fhirdataExtractIDs(medreq_patient_ref, unique = FALSE), code = atc_code)]
   })
-  observations <- runCohortStep("Load laboratory observations", getObservationsFromDB(patient_ids, include_status = TRUE))
+  observations <- runCohortStep("Load laboratory observations", getObservationsFromDB(patient_ids))
   observations <- runCohortStep(
     "Prepare laboratory values and reference ranges",
     prepareCohortLaboratory(observations, getLOINCMapping()$processed_content)

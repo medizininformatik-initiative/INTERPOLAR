@@ -17,7 +17,7 @@ test_that("step progress preserves values, caller assignments and error conditio
   expect_false(any(grepl("completed", output)))
 })
 
-test_that("export reports every workbook with a site-wide counter and population labels", {
+test_that("export reports every CSV table with a site-wide counter and population labels", {
   fixture <- cohortFixture()
   wards <- data.table::rbindlist(list(fixture$wards, data.table::copy(fixture$wards)[, ward_name := "B"]))
   directory <- tempfile("cohort-progress-")
@@ -26,7 +26,7 @@ test_that("export reports every workbook with a site-wide counter and population
   writes <- 0L
   testthat::local_mocked_bindings(
     calculateCohortCells = function(...) data.table::data.table(),
-    writeCohortWorkbook = function(...) {
+    writeCohortCsv = function(...) {
       writes <<- writes + 1L
     },
     .package = "CohortDescription"

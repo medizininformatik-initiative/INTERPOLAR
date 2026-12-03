@@ -49,7 +49,7 @@ test_that("full-length diagnoses use annual leaves while other ICD metrics retai
   empty <- data.table::data.table(patient_id = character(), start_datetime = time[FALSE], code = character())
   labs <- data.table::copy(empty)
   labs[, `:=`(
-    relevant = logical(), value_status_ok = logical(), unit_ok = logical(), numeric_ok = logical(),
+    relevant = logical(), unit_ok = logical(), numeric_ok = logical(),
     abnormal = logical(), normal = logical(), egfr = logical(), value_reference = numeric()
   )]
   ops <- data.table::copy(empty)
