@@ -110,7 +110,7 @@ test_that("bounded feature batches preserve metric values and case order", {
   )
 })
 
-test_that("preliminary labs and provisional diagnoses count only for code presence", {
+test_that("Charlson uses loaded diagnoses and preliminary labs count for code presence", {
   cases <- cohortFixture()$cases[1]
   time <- cases$hospital_start
   diagnoses <- data.table::data.table(
@@ -126,11 +126,11 @@ test_that("preliminary labs and provisional diagnoses count only for code presen
   procedures <- diagnoses[0, .(patient_id, start_datetime, proc_code_code = code, ops_terminal = logical())]
   result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
   expect_true(result$m65)
-  expect_true(is.na(result$m76))
+  expect_false(is.na(result$m76))
   expect_true(result$m162)
   expect_true(is.na(result$m166))
   expect_true(is.na(result$m274))
-  diagnoses[, con_verificationstatus_code := "confirmed"]
+  diagnoses[, con_verificationstatus_code := NULL]
   obs[, value_status_ok := TRUE]
   result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
   expect_false(is.na(result$m76))

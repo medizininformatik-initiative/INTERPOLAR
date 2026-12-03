@@ -53,7 +53,8 @@ for LOINC presence. For counts requiring units or values, reference-range
 comparisons and eGFR thresholds, use `final`, `amended` or `corrected`.
 
 Exclude diagnoses with verification status `refuted` or `entered-in-error`
-from descriptive ICD counts. Use only `confirmed` diagnoses for Charlson.
+from the diagnosis load. Use all remaining interpretable ICD-10-GM diagnoses
+for Charlson, including diagnoses without a recorded verification status.
 
 ## First overnight INTERPOLAR stay
 

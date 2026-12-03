@@ -44,7 +44,7 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
   # event input. Index each source once and materialize only the needed columns.
   case_batches <- split(seq_len(nrow(cases)), (match(cases$patient_id, patients) - 1L) %/% batch_size)
   event_columns <- list(
-    diagnoses = c("code", "icd_terminal", "con_verificationstatus_code"),
+    diagnoses = c("code", "icd_terminal"),
     medications = "code",
     observations = c(
       "code", "relevant", "unit_ok", "numeric_ok", "abnormal", "normal", "egfr",
@@ -95,12 +95,11 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   truncated[, code := substr(code, 1, 3)]
   put(69, any_diagnosis > 0)
   put(71, count(truncated, rep(TRUE, nrow(truncated))))
-  # Only confirmed diagnoses contribute to the existing Charlson implementation.
-  confirmed <- icd[con_verificationstatus_code %in% "confirmed"]
+  # The shared diagnosis loader already excludes refuted and erroneous diagnoses.
   cci <- rep(NA_real_, nrow(cases))
-  if (nrow(confirmed)) {
-    etlutils::addCharlsonScore(confirmed, "case_row", "code", cciColumnName = "cci")
-    scores <- unique(confirmed[, .(case_row, cci)])
+  if (nrow(icd)) {
+    etlutils::addCharlsonScore(icd, "case_row", "code", cciColumnName = "cci")
+    scores <- unique(icd[, .(case_row, cci)])
     cci[scores$case_row] <- scores$cci
   }
   put(76, cci)

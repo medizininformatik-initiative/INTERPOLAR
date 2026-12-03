@@ -132,7 +132,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
   })
   patient_ids <- unique(cases$patient_id)
   runCohortStep("Load diagnoses and validate ICD catalogue membership", {
-    diagnoses <- getConditionsFromDB(patient_ids, include_status = TRUE)
+    diagnoses <- getConditionsFromDB(patient_ids)
     encounters <- loadCohortOriginEncounters(diagnoses$con_encounter_calculated_ref, prepared$encounters)
     diagnoses <- prepareCohortCoding(
       diagnoses, encounters, etlutils::loadICDCatalogues(), timezone, "con", "icd"
