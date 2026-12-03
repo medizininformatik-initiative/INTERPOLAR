@@ -54,7 +54,7 @@ loadCohortOriginEncounters <- function(references, encounters) {
 
 # Exclude procedures explicitly not performed or recorded in error.
 retainCohortProcedureEvents <- function(procedures) {
-  procedures[!proc_status %in% c("preparation", "not-done", "cancelled", "entered-in-error")]
+  procedures[!proc_status %in% c("preparation", "not-done", "entered-in-error")]
 }
 
 # Compare the same case-level first completed MedA used by the MedA location rows.

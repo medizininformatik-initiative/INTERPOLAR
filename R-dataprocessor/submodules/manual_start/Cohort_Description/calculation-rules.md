@@ -32,7 +32,7 @@ Exclude Encounters with status `planned`, `cancelled` or `entered-in-error`
 from ward stays, hospital cases and previous admissions. Exclude ward assignments
 linked to an excluded Encounter or hospital case.
 
-Exclude Procedures with status `preparation`, `not-done`, `cancelled` or
+Exclude Procedures with status `preparation`, `not-done` or
 `entered-in-error` from OPS counts and operation timing. Both resource types
 remain eligible when their status is missing or unknown.
 
@@ -49,7 +49,7 @@ Exclude medication requests with status `draft`, `cancelled` or
 `entered-in-error` from historical ATC counts. Include valid orders that
 were later suspended or stopped.
 
-The shared laboratory loader excludes observations with status `on-hold`,
+The shared laboratory loader excludes observations with status
 `registered`, `cancelled` or `entered-in-error`. Use the remaining observations
 for LOINC presence, including observations with missing or unknown status.
 Counts that require units, numeric values or reference ranges still require

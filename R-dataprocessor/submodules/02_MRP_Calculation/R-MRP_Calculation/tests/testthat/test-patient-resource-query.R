@@ -36,3 +36,20 @@ test_that("MRP procedure queries exclude not-done and retain missing statuses", 
   )
   expect_equal(getProceduresFromDB("p")$start_datetime, time)
 })
+
+test_that("statement and laboratory queries retain missing statuses and exclude the specified codes", {
+  testthat::local_mocked_bindings(
+    dbGetReadOnlyQuery = function(query, lock_id) stop(query, call. = FALSE),
+    .package = "etlutils"
+  )
+  expect_error(
+    getMedicationStatementsFromDB("p"),
+    "medstat_status IS NULL OR medstat_status NOT IN ('not-taken', 'entered-in-error')",
+    fixed = TRUE
+  )
+  expect_error(
+    getObservationsFromDB("p"),
+    "obs_status IS NULL OR obs_status NOT IN ('registered', 'cancelled', 'entered-in-error')",
+    fixed = TRUE
+  )
+})
