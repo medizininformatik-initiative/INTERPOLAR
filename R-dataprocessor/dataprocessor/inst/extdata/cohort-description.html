@@ -41,7 +41,7 @@ tbody .group-heading th{top:auto;z-index:1;text-align:left;color:#163f48}
 #tooltip{
   position:fixed;z-index:5;max-width:min(24rem,calc(100vw - 24px));padding:8px 12px;
   background:#163f48;color:white;border-radius:6px;pointer-events:none;
-  font-size:.875rem;overflow-wrap:anywhere
+  font-size:.875rem;overflow-wrap:anywhere;white-space:pre-line
 }
 </style>
 <main><header><h1>Kohortenbeschreibung</h1><p id="run"></p></header>
@@ -83,9 +83,32 @@ const proportionFormat = new Intl.NumberFormat('de-DE', {
 });
 const columnNotes = new Map([
   ['Missing Information', 'Anzahl der Fälle ohne auswertbaren Wert für dieses Merkmal.'],
-  ['N', 'Anzahl der Fälle mit auswertbarem Wert für dieses Merkmal.'],
-  ['n', 'Bei Ja/Nein-Merkmalen: Anzahl der Fälle, auf die das Merkmal zutrifft.']
+  ['N', 'In der Regel Fälle mit auswertbarem Wert. Bei der Patientenzahl: eindeutige Patient:innen.'],
+  ['n', 'Bei Ja/Nein-Merkmalen: Fälle mit dem Merkmal. Bei MRP-Gesamtzahlen: Anzahl der Medikationsprobleme.']
 ]);
+
+const femaleProportion = 'Anteil weiblicher Fälle unter den Fällen mit auswertbarem Geschlecht';
+const femaleNotes = new Map([
+  ['Missing Information', 'Fälle ohne auswertbares Geschlecht'],
+  ['N', 'Fälle mit auswertbarem Geschlecht'],
+  ['n', 'Fälle mit dokumentiertem weiblichem Geschlecht'],
+  ['Proportion (estimate)', femaleProportion],
+  ['Proportion (lower bound 95% CI)', `Untere 95-%-Konfidenzgrenze: ${femaleProportion}`],
+  ['Proportion (upper bound 95% CI)', `Obere 95-%-Konfidenzgrenze: ${femaleProportion}`]
+]);
+
+function cellNote(label, section, header) {
+  if (label === 'Female gender') return femaleNotes.get(header);
+  if (label === 'Overall' && section === 'Age at hospital admission, in years' && header === 'Median') {
+    return 'Median des Alters bei Krankenhausaufnahme in Jahren';
+  }
+  if (label === 'Number of patients' && header === 'N') {
+    return 'Eindeutige Patient:innen in der ausgewählten Kohorte';
+  }
+  if (label.startsWith('Total algorithmic MRPs at the first completed MedA') && header === 'n') {
+    return 'Summe gespeicherter algorithmischer MRP der ersten abgeschlossenen MedA in dieser Zeitkategorie, einschließlich MRP ohne abgeschlossene Prüfung';
+  }
+}
 
 function isProportion(value, header) {
   return Boolean(value) && header.startsWith('Proportion (') && Number.isFinite(Number(value));
@@ -222,11 +245,13 @@ async function render(resetFrom = 0) {
     return;
   }
   if (version !== selectionVersion) return;
+  let section = "";
   for (const values of rows) {
     if (values.every(value => !value)) continue;
     const row = body.insertRow();
     const [label, ...statistics] = values;
     if (label && statistics.every(value => !value)) {
+      section = label;
       row.className = 'group-heading';
       const heading = document.createElement('th');
       heading.scope = 'row';
@@ -239,9 +264,10 @@ async function render(resetFrom = 0) {
       const header = view.headers[index];
       const cell = row.insertCell();
       cell.textContent = formatCell(value, header);
-      if (isProportion(value, header)) {
-        setTooltip(cell, `Ungerundet: ${value.replace('.', ',')}`);
-      }
+      const note = value && cellNote(label, section, header);
+      const unrounded = isProportion(value, header) ? `Ungerundet: ${value.replace('.', ',')}` : '';
+      const description = [note, unrounded].filter(Boolean).join('\n');
+      if (description) setTooltip(cell, description);
     });
   }
   syncScrollControls();
