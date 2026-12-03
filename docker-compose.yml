@@ -171,8 +171,6 @@ services:
       #- <CHAIN.pem>:/etc/ssl/certs/<CHAIN.pem>
     depends_on:
       - cds_hub
-      - redcap
-      - redcap_db
     networks:
       - internal
     command: ["/bin/true"]
