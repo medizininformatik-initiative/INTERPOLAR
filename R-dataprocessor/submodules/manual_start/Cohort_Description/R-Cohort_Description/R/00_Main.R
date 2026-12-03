@@ -40,13 +40,16 @@ prepareCohortDescription <- function() {
 #' Uses the standard manual-submodule configuration, shared resource loaders and
 #' output directory. All station/phase/FAS files contain aggregate results only.
 #' @param source Named database source, regular or broad_consent.
-#' @return Invisibly, an aggregate manifest of generated workbooks.
+#' @return Invisibly, an aggregate manifest of generated CSV files.
 #' @export
 createCohortDescription <- function(source = "regular") {
   if (!source %in% c("regular", "broad_consent")) stop("Unknown cohort data source.")
   started <- proc.time()[["elapsed"]]
-  directory <- file.path(etlutils::getModuleDirNames(NULL)$global_dir, "reports", "cohort_description", source)
+  module_dirs <- etlutils::getModuleDirNames(NULL)
+  directory <- file.path(module_dirs$global_dir, "reports", "cohort_description", source)
   dir.create(directory, recursive = TRUE, showWarnings = FALSE)
+  metrics_dir <- file.path(module_dirs$local_dir, "diagnostics", "cohort_description", source)
+  dir.create(metrics_dir, recursive = TRUE, showWarnings = FALSE)
   # Write an initial status so a hard-killed run is never mistaken for a completed one.
   write_metrics <- function(status) {
     data.table::fwrite(data.table::data.table(
@@ -54,7 +57,7 @@ createCohortDescription <- function(source = "regular") {
       elapsed_seconds = if (status == "running") NA_real_ else proc.time()[["elapsed"]] - started,
       max_rss_kib = if (status == "running") NA_real_ else etlutils::getProcessPeakMemoryKiB(),
       memory_scope = "R process since start"
-    ), file.path(directory, "cohort_run_metrics.csv"), na = "NA")
+    ), file.path(metrics_dir, "cohort_run_metrics.csv"), na = "NA")
   }
   write_metrics("running")
   status <- "failed"
@@ -69,9 +72,7 @@ createCohortDescription <- function(source = "regular") {
   # Validate dates before loading clinical data.
   buildCohortPeriods(wards, source, timezone)
   prepared <- runCohortStep("Link known INTERPOLAR contacts", prepareCohortDescription())
-  diagnostic_dir <- file.path(
-    etlutils::getModuleDirNames(NULL)$local_dir, "diagnostics", "cohort_description", source
-  )
+  diagnostic_dir <- metrics_dir
   prepared$known_ip_contacts <- retainLinkedCohortContacts(prepared$known_ip_contacts, diagnostic_dir)
   if (source == "broad_consent") {
     prepared$diagnostic_dir <- diagnostic_dir
@@ -80,7 +81,7 @@ createCohortDescription <- function(source = "regular") {
     )
   }
   data <- loadCohortAnalysisData(prepared, timezone)
-  manifest <- runCohortStep("Export expanded workbooks", exportCohortDescription(
+  manifest <- runCohortStep("Export expanded CSV tables", exportCohortDescription(
     data$cases, wards, timezone,
     etlutils::getVarByNameOrDefaultIfMissing("SITE_CODE"), directory,
     source = source
@@ -89,10 +90,7 @@ createCohortDescription <- function(source = "regular") {
     data$quality[, .(check, count = maskCohortCounts(count))],
     file.path(directory, "cohort_quality.csv")
   )
-  if (!file.copy(cohortAssetPath("report_readme.md"), file.path(dirname(directory), "README.md"), overwrite = TRUE)) {
-    stop("Could not write the cohort report README.")
-  }
-  message("Cohort Description completed: ", nrow(manifest), " expanded workbooks in ", directory)
+  message("Cohort Description completed: ", nrow(manifest), " CSV tables in ", directory)
   status <- "completed"
   invisible(manifest)
 }

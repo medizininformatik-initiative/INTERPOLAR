@@ -76,7 +76,7 @@ test_that("BC export includes all seven FAS for both studies, including empty su
   dir.create(directory)
   on.exit(unlink(directory, recursive = TRUE), add = TRUE)
   testthat::local_mocked_bindings(
-    writeCohortWorkbook = function(...) NULL,
+    writeCohortCsv = function(...) NULL,
     calculateCohortCells = function(...) data.table::data.table(),
     .package = "CohortDescription"
   )

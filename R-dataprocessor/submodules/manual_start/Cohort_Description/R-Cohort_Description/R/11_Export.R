@@ -77,60 +77,31 @@ maskCohortCounts <- function(counts) {
   result
 }
 
-#' Fill existing template cells without changing formatting or worksheet structure
-#' @param template Single-sheet expanded workbook.
-#' @param cells Aggregate cell addresses and numeric values.
-#' @param headers Three text header values for B1:B3.
-#' @param destination Output workbook path.
-#' @param timezone Time zone for displaying date statistics.
-#' @return Output path. Missing statistics are written as NA text, never as zero.
-writeCohortWorkbook <- function(template, cells, headers, destination, timezone) {
-  directory <- tempfile("cohort-xlsx-")
-  dir.create(directory)
-  on.exit(unlink(directory, recursive = TRUE), add = TRUE)
-  utils::unzip(template, exdir = directory)
-  sheet_path <- file.path(directory, "xl", "worksheets", "sheet2.xml")
-  sheet <- xml2::read_xml(sheet_path)
-  nodes <- xml2::xml_find_all(sheet, "//*[local-name()='sheetData']/*/*[local-name()='c']")
-  addresses <- xml2::xml_attr(nodes, "r")
-  updates <- c(setNames(as.list(cells$value), cells$address), setNames(as.list(headers), paste0("B", 1:3)))
-  if (anyDuplicated(names(updates)) || any(!names(updates) %in% addresses))
-    stop("Cohort results do not match existing template cells.")
-  positions <- match(names(updates), addresses)
-  for (i in seq_along(updates)) {
-    node <- nodes[[positions[i]]]
-    xml2::xml_remove(xml2::xml_children(node))
-    value <- updates[[i]]
-    if (
-      grepl("^[BCD][0-9]+$", names(updates)[i]) &&
-      is.numeric(value) && is.finite(value) && value >= 1 && value < 5
-    ) {
-      value <- maskCohortCounts(value)
-    }
-    # Template date cells have General format. ISO text preserves full timestamps
-    # without changing the maintained cell formats; SD remains a number of days.
-    if (grepl("^[HIJKMN](9|10|12|13)$", names(updates)[i]) && is.finite(value)) {
-      value <- format(as.POSIXct((value - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),
-        "%Y-%m-%d %H:%M:%S",
-        tz = timezone
-      )
-    }
-    if (is.numeric(value) && length(value) == 1L && is.finite(value)) {
-      xml2::xml_attr(node, "t") <- NULL
-      xml2::xml_add_child(node, "v", format(value, digits = 16, scientific = FALSE, trim = TRUE))
-    } else {
-      xml2::xml_attr(node, "t") <- "inlineStr"
-      text <- if (is.na(value)) "NA" else as.character(value)
-      child <- xml2::xml_add_child(node, "is")
-      xml2::xml_add_child(child, "t", text)
-    }
-  }
-  xml2::write_xml(sheet, sheet_path)
-  dir.create(dirname(destination), recursive = TRUE, showWarnings = FALSE)
-  # zipr changes its working directory to root; resolve the output directory first.
-  archive_path <- file.path(normalizePath(dirname(destination), mustWork = TRUE), basename(destination))
-  zip::zipr(archive_path, list.files(directory, all.files = TRUE, no.. = TRUE), root = directory)
-  destination
+# Format the published table using the existing worksheet labels and statistics.
+writeCohortCsv <- function(labels, cells, destination, timezone) {
+  rows <- as.integer(sub("^[A-Z]+", "", cells$address))
+  columns <- match(substr(cells$address, 1L, 1L), LETTERS[2:14])
+  values <- as.character(cells$value)
+  counts <- columns <= 3L
+  values[counts] <- maskCohortCounts(cells$value[counts])
+  dates <- rows %in% c(9L, 10L, 12L, 13L) & columns %in% c(7:10, 12:13) & is.finite(cells$value)
+  values[dates] <- format(
+    as.POSIXct((cells$value[dates] - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),
+    "%Y-%m-%d %H:%M:%S",
+    tz = timezone
+  )
+  statistics <- matrix("", length(labels), 13L)
+  statistics[cbind(rows, columns)] <- ifelse(is.na(values), "NA", values)
+  result <- data.table::as.data.table(cbind(
+    Characteristic = labels[-seq_len(4L)],
+    statistics[-seq_len(4L), , drop = FALSE]
+  ))
+  data.table::setnames(result, c(
+    "Characteristic", "Missing Information", "N", "n", "Proportion (estimate)",
+    "Proportion (lower bound 95% CI)", "Proportion (upper bound 95% CI)",
+    "Median", "Q1", "Q3", "Mean", "SD", "Minimum", "Maximum"
+  ))
+  data.table::fwrite(result, destination)
 }
 
 #' Export the complete expanded sheet for every station, period and FAS
@@ -147,6 +118,8 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
   periods <- buildCohortPeriods(wards, source, timezone)
   populations <- assignCohortPopulations(cases, periods, timezone)
   specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
+  labels <- data.table::fread(cohortAssetPath("cohort_labels.csv"), colClasses = "character")$characteristic
+  dir.create(directory, recursive = TRUE, showWarnings = FALSE)
   fas <- c(
     "FAS 1" = "fas1", "FAS 2.1" = "fas21", "FAS 2.2" = "fas22", "FAS 3" = "fas3",
     "FAS 4" = "fas4", "FAS 4.1" = "fas41", "FAS 4.2" = "fas42"
@@ -174,7 +147,7 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
         filename <- paste0(sprintf("%02d", i), "_", gsub(
           "[^[:alnum:]_-]", "_",
           paste(period$ward_name, period$phase, name, sep = "_")
-        ), ".xlsx")
+        ), ".csv")
         admission_only <- is.na(period$period_start)
         headers <- c(
           paste(period$phase, site, period$ward_name, name, sep = " - "),
@@ -185,13 +158,11 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
           ),
           paste("Ward type:", ward$ward_type, "-", ward$department)
         )
-        writeCohortWorkbook(
-          cohortAssetPath("cohort_template.xlsx"), cells, headers,
-          file.path(directory, filename), timezone
-        )
+        writeCohortCsv(labels, cells, file.path(directory, filename), timezone)
         manifest[[length(manifest) + 1L]] <- data.table::data.table(
           file = filename,
           source = source, ward = period$ward_name, phase = period$phase, fas = name,
+          title = headers[1L], period = headers[2L], ward_description = headers[3L],
           definition_status = "agreed",
           cases = nrow(selected), patients = data.table::uniqueN(selected$patient_id)
         )
@@ -202,7 +173,5 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
   published <- data.table::copy(result)
   published[, `:=`(cases = maskCohortCounts(cases), patients = maskCohortCounts(patients))]
   data.table::fwrite(published, file.path(directory, "cohort_manifest.csv"))
-  if (!file.copy(cohortAssetPath("open_questions.md"), file.path(directory, "open_questions.md"), overwrite = TRUE))
-    stop("Could not write the cohort clarification notes.")
   result
 }

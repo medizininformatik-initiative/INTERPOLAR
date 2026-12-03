@@ -40,36 +40,17 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_true(all(file.exists(file.path(directory, manifest$file))))
   expect_equal(manifest[phase == "BS"]$cases, c(3L, 3L, 1L, 1L, 0L, 0L, 0L))
   expect_true(all(manifest[phase != "BS"]$cases == 0))
-  template <- utils::unzip(cohortAssetPath("cohort_template.xlsx"), list = TRUE)$Name
-  original <- tempfile()
-  output <- tempfile()
-  dir.create(original)
-  dir.create(output)
-  on.exit(unlink(c(original, output), recursive = TRUE), add = TRUE)
-  utils::unzip(cohortAssetPath("cohort_template.xlsx"), exdir = original)
-  utils::unzip(file.path(directory, manifest$file[1]), exdir = output)
-  expect_equal(
-    readBin(file.path(original, "xl/styles.xml"), "raw", 1e7),
-    readBin(file.path(output, "xl/styles.xml"), "raw", 1e7)
-  )
-  document <- xml2::read_xml(file.path(output, "xl/worksheets/sheet2.xml"))
-  nodes <- xml2::xml_find_all(document, "//*[local-name()='c']")
-  expect_false(any(xml2::xml_text(nodes) == "x"))
-  workbook <- xml2::read_xml(file.path(output, "xl/workbook.xml"))
-  expect_length(xml2::xml_find_all(workbook, "//*[local-name()='sheet']"), 1L)
-  expect_false(any(xml2::xml_text(nodes) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
-  cell_text <- function(address) {
-    xml2::xml_text(xml2::xml_find_first(document, paste0("//*[local-name()='c'][@r='", address, "']")))
-  }
-  expect_equal(cell_text("B9"), "0")
-  expect_equal(cell_text("C6"), "<5")
-  expect_equal(cell_text("D6"), "<5")
+  report <- data.table::fread(file.path(directory, manifest$file[1]), colClasses = "character")
+  expect_equal(report[2L, Characteristic], "Number of cases")
+  expect_equal(report[5L, get("Missing Information")], "0")
+  expect_equal(report[2L, N], "<5")
+  expect_equal(report[2L, n], "<5")
+  expect_false(any(unlist(report) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
   published <- data.table::fread(file.path(directory, "cohort_manifest.csv"))
   expect_equal(published[phase == "BS"]$cases, c(rep("<5", 4L), rep("0", 3L)))
   expect_equal(published[phase == "BS"]$patients, published[phase == "BS"]$cases)
   expect_equal(maskCohortCounts(c(0:6, NA_integer_)), c("0", rep("<5", 4L), "5", "6", NA_character_))
-  date_cell <- xml2::xml_find_first(document, "//*[local-name()='c'][@r='H9']")
-  expect_equal(xml2::xml_text(date_cell), "2025-01-01 00:00:00")
+  expect_equal(report[5L, Median], "2025-01-01 00:00:00")
 })
 
 test_that("an IP stay must cross midnight in the configured time zone", {
@@ -106,35 +87,6 @@ test_that("date SD is based on elapsed time across daylight-saving changes", {
   specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))[metric_row == 9]
   result <- calculateCohortCells(cases, specification)
   expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
-})
-
-test_that("workbooks can be written to relative output paths and overwritten", {
-  template <- normalizePath(cohortAssetPath("cohort_template.xlsx"), mustWork = TRUE)
-  directory <- tempfile("cohort-relative-")
-  dir.create(directory)
-  previous <- setwd(directory)
-  on.exit(
-    {
-      setwd(previous)
-      unlink(directory, recursive = TRUE)
-    },
-    add = TRUE
-  )
-  destination <- file.path("outputGlobal", "dataprocessor", "reports", "cohort_description", "example.xlsx")
-  for (header in c("first run", "second run")) {
-    result <- writeCohortWorkbook(
-      template,
-      data.table::data.table(address = character(), value = numeric()),
-      c(header, "period", "ward"), destination, "UTC"
-    )
-    expect_identical(result, destination)
-    expect_true(file.exists(destination))
-    expect_identical(getwd(), normalizePath(directory))
-    xml <- utils::unzip(destination, files = "xl/worksheets/sheet2.xml", exdir = tempfile("read-xlsx-"))
-    document <- xml2::read_xml(xml)
-    expect_equal(xml2::xml_text(xml2::xml_find_first(document, "//*[local-name()='c'][@r='B1']")), header)
-    unlink(dirname(dirname(dirname(xml))), recursive = TRUE)
-  }
 })
 
 test_that("bounded feature batches preserve metric values and case order", {

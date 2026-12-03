@@ -36,6 +36,12 @@ behavior.
   Prefer documented example files such as `*_config_example.toml` when adding
   reusable configuration guidance.
 
+## Output Directories
+
+- `outputGlobal` is for artifacts approved for external transfer. Check the contents of archives and all files they include against the applicable disclosure rules before placing them there.
+- `outputLocal` is for on-site use at the DIZ, including local review artifacts and diagnostics. It may contain sensitive data. Place artifacts intended only for local review here.
+- Use `etlutils::getModuleDirNames()` and the existing module output paths when assigning new artifacts to these directories.
+
 ## Existing Code First
 
 - Before adding new helper functions, scripts, generators, or workflow code,
