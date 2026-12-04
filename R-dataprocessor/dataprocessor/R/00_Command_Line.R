@@ -20,12 +20,16 @@ processDataCommandLine <- function(
 
   # Validate both connections before any worker can write results.
   config <- init()
-  tryCatch(
+  database <- tryCatch(
     configureManualStartDatabase(config, args),
     finally = etlutils::dbCloseAllConnections()
   )
-  content_type <- if ("--force" %in% args) "unknown" else "pseudonymized_snapshot"
-  output_context <- buildManualOutputContext("", content_type, etlutils::getReleaseVersion(), Sys.time())
+  sources <- c("regular", "broad_consent")
+  configured <- attr(database, "sources")[sources]
+  output_context <- buildManualOutputContext(
+    vapply(configured, "[[", character(1), "DB_NAME"),
+    attr(database, "content_types")[sources], etlutils::getReleaseVersion(), Sys.time()
+  )
   run_dirs <- etlutils::createDIRS("dataprocessor")
   run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)
   for (source in sources) {

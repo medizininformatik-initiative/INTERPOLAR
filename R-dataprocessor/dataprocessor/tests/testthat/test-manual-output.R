@@ -1,34 +1,17 @@
-test_that("manual filenames distinguish live, snapshot types and UTC run time", {
+test_that("manual filenames use local run time and the selected source names", {
   run_time <- as.POSIXct("2026-11-12 12:30:00", tz = "Europe/Berlin")
   context <- function(database, type = NA_character_) {
     buildManualOutputContext(database, type, "2.1.0-rc.1", run_time)
   }
-  expect_identical(
-    context("cds_hub_db"),
-    "2026-11-12_11-30-00Z_toolchain-2.1.0-rc.1_live"
-  )
+  expect_identical(context("cds_hub_db"), "2026-11-12_12-30-00_toolchain-2.1.0-rc.1_live")
+  expect_match(context("renamed_live", "live"), "_live$")
+  expect_match(context("ip_snapshot_20260903"), "_snapshot_20260903$")
+  expect_match(context("custom_snapshot", "pseudonymized_snapshot"), "_custom_snapshot$")
   expect_match(
-    context("ip_snapshot_20260903"),
-    "_snapshot-2026-09-03$"
+    context(c("ip_snap01_20260903_pseud", "ip_snap01_20260903_pseud_broad_consent")),
+    "_snap01_20260903_pseud_snap01_20260903_pseud_broad_consent$"
   )
-  expect_match(
-    context("ip_snapshot_20260903_pseud"),
-    "_pseudonymized_snapshot-2026-09-03$"
-  )
-  expect_match(
-    context("ip_snapshot_20260903_pseud_broad_consent"),
-    "_pseudonymized_snapshot-2026-09-03$"
-  )
-  expect_match(
-    context("custom_snapshot", "pseudonymized_snapshot"),
-    "_pseudonymized_snapshot-unknown$"
-  )
-  expect_match(context("custom_database"), "_unknown$")
-  expect_match(context("ip_snapshot_20260230_pseud"), "_pseudonymized_snapshot-unknown$")
-  expect_match(
-    context("ip_snapshot_20260903_pseud", "unpseudonymized_snapshot"),
-    "_snapshot-2026-09-03$"
-  )
+  expect_error(context("../escape"), "Database name cannot be used")
   expect_error(
     buildManualOutputContext("cds_hub_db", NA_character_, "../secret", run_time),
     "Invalid toolchain release version"
@@ -156,7 +139,7 @@ test_that("provenance reads the selected database and the executing code version
   )
   expect_match(
     getManualOutputContext(),
-    "_toolchain-2.2.0_pseudonymized_snapshot-2026-09-03$"
+    "_toolchain-2.2.0_example_20260903_pseud$"
   )
 })
 

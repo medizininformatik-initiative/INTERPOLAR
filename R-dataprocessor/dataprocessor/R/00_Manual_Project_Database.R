@@ -366,10 +366,13 @@ configureManualStartDatabase <- function(
   identities <- vapply(databases, function(db) paste(db$DB_HOST, db$DB_PORT, db$DB_NAME, sep = "/"), character(1))
   if (anyDuplicated(identities)) stop("Named database sources must select distinct databases.", call. = FALSE)
   force_database <- "--force" %in% command_line_args
-  for (db_config in databases) {
+  content_types <- character(length(databases))
+  for (index in seq_along(databases)) {
+    db_config <- databases[[index]]
     setManualStartDatabaseContext(db_config)
     validateManualStartDatabaseConnection(db_config, project_name)
     database_content_type <- getManualStartDatabaseContentType()
+    content_types[index] <- database_content_type
     if (!identical(database_content_type, "pseudonymized_snapshot") && !force_database) {
       stop(
         "Manual Data Processor projects must run on a pseudonymized snapshot database by default. ",
@@ -381,6 +384,9 @@ configureManualStartDatabase <- function(
   }
   if (length(databases) > 1L) setManualStartDatabaseContext(databases[[1]])
   result <- databases[[1]]
-  if (!is.null(source_sections)) attr(result, "sources") <- databases
+  if (!is.null(source_sections)) {
+    attr(result, "sources") <- databases
+    attr(result, "content_types") <- setNames(content_types, source_names)
+  }
   invisible(result)
 }

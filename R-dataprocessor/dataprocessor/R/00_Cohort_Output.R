@@ -19,7 +19,7 @@ archiveCohortManualOutput <- function(module_dirs, sources, output_context) {
   checksum_path <- file.path(cohort_dir, "SHA256SUMS")
   writeLines(paste(hashes, substring(members, nchar(cohort_dir) + 2L), sep = "  "), checksum_path)
 
-  name <- paste0("Cohort_Description_", if (length(sources) > 1L) "both" else sources)
+  name <- "Cohort_Description"
   dir.create(local_dir, recursive = TRUE, showWarnings = FALSE)
   html_file <- paste0(name, "_", output_context, ".html")
   html_path <- file.path(local_dir, html_file)

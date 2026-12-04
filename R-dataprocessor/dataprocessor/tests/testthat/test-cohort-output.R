@@ -22,7 +22,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   expect_error(archiveCohortManualOutput(module_dirs, sources, "context"), "incomplete")
   writeLines(c("status", "completed"), metrics)
   html <- archiveCohortManualOutput(module_dirs, sources, "context")
-  archive <- file.path(module_dirs$global_dir, "reports", "Cohort_Description_both_context.zip")
+  archive <- file.path(module_dirs$global_dir, "reports", "Cohort_Description_context.zip")
   members <- as.vector(outer(sources, c("example.csv", "cohort_manifest.csv", "cohort_quality.csv"), file.path))
   expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "SHA256SUMS"))
   expect_true(all(file.exists(file.path(cohort_dir, members))))

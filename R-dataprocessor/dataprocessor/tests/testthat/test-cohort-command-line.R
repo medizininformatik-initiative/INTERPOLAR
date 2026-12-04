@@ -17,6 +17,14 @@ test_that("the full cohort command checks both sources and runs one worker per s
     configureManualStartDatabase = function(config, args) {
       calls <<- c(calls, "preflight")
       if (preflight_fails) stop("Source not reachable")
+      structure(
+        list(DB_NAME = "ip_snap01_20260903_pseud"),
+        sources = list(
+          regular = list(DB_NAME = "ip_snap01_20260903_pseud"),
+          broad_consent = list(DB_NAME = "ip_snap01_20260903_pseud_broad_consent")
+        ),
+        content_types = c(regular = "pseudonymized_snapshot", broad_consent = "pseudonymized_snapshot")
+      )
     },
     runDataProcessorWorker = function(script_path, args, run_dir) {
       expect_identical(run_dir, normalizePath(root))
@@ -49,9 +57,9 @@ test_that("the full cohort command checks both sources and runs one worker per s
   expect_identical(calls[1:3], c("preflight", "close", "prepare"))
   expect_setequal(calls[4:5], c("database-source=regular", "database-source=broad_consent"))
   expect_identical(calls[6], "archive")
-  expect_match(archived_context, "_pseudonymized_snapshot-unknown$")
+  expect_match(archived_context, "_snap01_20260903_pseud_snap01_20260903_pseud_broad_consent$")
   expect_equal(run("--force"), 0L)
-  expect_match(archived_context, "_unknown$")
+  expect_match(archived_context, "_snap01_20260903_pseud_snap01_20260903_pseud_broad_consent$")
   failed_source <- calls[4]
   calls <- character()
   expect_equal(run(), 137L)
