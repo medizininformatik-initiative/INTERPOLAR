@@ -21,10 +21,30 @@ getCalledManualStartSubmoduleDirs <- function(
   ]
 }
 
+# Keep database names as text; the generic CLI helper converts dates and numbers.
+getManualStartDatabaseName <- function(command_line_args) {
+  database_arguments <- command_line_args[
+    grepl("^db-name($|=)", command_line_args)
+  ]
+  if (!length(database_arguments)) return(NULL)
+  if (
+    length(database_arguments) != 1L ||
+    !startsWith(database_arguments, "db-name=") ||
+    !nzchar(trimws(sub("^db-name=", "", database_arguments)))
+  ) {
+    stop(
+      "Specify db-name=<database_name> exactly once with a non-empty value.",
+      call. = FALSE
+    )
+  }
+  sub("^db-name=", "", database_arguments)
+}
+
 validateManualStartInvocation <- function(
   command_line_args,
   manual_start_submodule_dirs
 ) {
+  database_name <- getManualStartDatabaseName(command_line_args)
   called_submodule_dirs <- getCalledManualStartSubmoduleDirs(
     command_line_args,
     manual_start_submodule_dirs
@@ -41,6 +61,12 @@ validateManualStartInvocation <- function(
     return(called_submodule_dirs)
   }
 
+  if (!is.null(database_name)) {
+    stop(
+      "db-name is only valid when starting a manual Data Processor project.",
+      call. = FALSE
+    )
+  }
   positional_arguments <- command_line_args[
     !startsWith(command_line_args, "-") &
       !grepl("=", command_line_args, fixed = TRUE)
@@ -100,7 +126,7 @@ validateManualStartDatabaseConfig <- function(db_config, project_name) {
       "' is incomplete. Missing or empty parameter",
       if (length(invalid_parameters) > 1L) "s" else "",
       ": ", paste(invalid_parameters, collapse = ", "), ". ",
-      "Set DB_NAME in the project's database.toml; configure the remaining ",
+      "Set DB_NAME in the project's database.toml or pass db-name=<database_name>; configure the remaining ",
       "connection values in the normal database configuration.",
       call. = FALSE
     )
@@ -291,13 +317,17 @@ setManualStartDatabaseContext <- function(db_config) {
   )
 }
 
-readManualStartDatabaseConfig <- function(base_config_path, project_config_path, source = NULL) {
-  etlutils::dbReadConfigWithOverrides(
+readManualStartDatabaseConfig <- function(
+  base_config_path, project_config_path, source = NULL, database_name = NULL
+) {
+  db_config <- etlutils::dbReadConfigWithOverrides(
     path_to_db_toml = base_config_path,
     path_to_override_toml = project_config_path,
-    mandatory_override_parameters = "DB_NAME",
+    mandatory_override_parameters = if (is.null(database_name)) "DB_NAME" else character(),
     override_section = if (is.null(source)) NULL else c("sources", source)
   )
+  if (!is.null(database_name)) db_config[["DB_NAME"]] <- database_name
+  db_config
 }
 
 configureManualStartDatabase <- function(
@@ -353,9 +383,22 @@ configureManualStartDatabase <- function(
       source_names <- selected
     }
   }
+  database_name <- getManualStartDatabaseName(command_line_args)
+  if (!is.null(database_name) && length(source_names) > 1L) {
+    stop(
+      "Use database-source=<name> with db-name when multiple sources are configured.",
+      call. = FALSE
+    )
+  }
   # Resolve and validate every selected configuration before connecting or analysing.
   databases <- setNames(lapply(source_names, function(source) {
-    db_config <- if (is.null(source_sections)) {
+    db_config <- if (!is.null(database_name)) {
+      readManualStartDatabaseConfig(
+        config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path,
+        source = if (is.null(source_sections)) NULL else source,
+        database_name = database_name
+      )
+    } else if (is.null(source_sections)) {
       readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path)
     } else {
       readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path, source)
