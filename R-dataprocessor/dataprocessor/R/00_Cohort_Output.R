@@ -35,9 +35,25 @@ archiveCohortManualOutput <- function(module_dirs, sources, output_context) {
   if (!file.rename(temporary_html, html_path)) {
     stop("Could not publish the local cohort HTML: ", html_path, call. = FALSE)
   }
-  writeLines(
-    paste("Lokale HTML-Ansicht im DIZ unter", file.path("outputLocal", "dataprocessor", member_directory, html_file)),
-    file.path(cohort_dir, "Kohortenbeschreibung.txt")
-  )
+  obsolete_hint <- file.path(cohort_dir, "Kohortenbeschreibung.txt")
+  loose_files <- c(members, checksum_path, obsolete_hint[file.exists(obsolete_hint)])
+  if (!all(file.remove(loose_files))) {
+    stop("Could not remove the loose cohort output files.", call. = FALSE)
+  }
+
+  # Only descend into real directories of the current run.
+  removeEmptyChildren <- function(directory) {
+    for (child in list.dirs(directory, full.names = TRUE, recursive = FALSE)) {
+      if (!identical(Sys.readlink(child), "")) next
+      removeEmptyChildren(child)
+      if (
+        !length(list.files(child, all.files = TRUE, no.. = TRUE)) &&
+        unlink(child, recursive = TRUE) != 0L
+      ) {
+        stop("Could not remove empty cohort output directory: ", child, call. = FALSE)
+      }
+    }
+  }
+  removeEmptyChildren(module_dirs$global_dir)
   invisible(html_path)
 }
