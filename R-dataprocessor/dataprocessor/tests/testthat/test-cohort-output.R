@@ -17,19 +17,30 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
     ), file.path(directory, "cohort_manifest.csv"))
     writeLines(c("status", "completed"), file.path(diagnostics, "cohort_run_metrics.csv"))
   }
+  empty_tables <- file.path(module_dirs$global_dir, "tables", "empty")
+  dir.create(empty_tables, recursive = TRUE)
+  unrelated <- file.path(module_dirs$global_dir, "data", "other.txt")
+  dir.create(dirname(unrelated))
+  writeLines("keep", unrelated)
+  writeLines("obsolete", file.path(cohort_dir, "Kohortenbeschreibung.txt"))
   metrics <- file.path(module_dirs$local_dir, "diagnostics", "cohort_description", "regular", "cohort_run_metrics.csv")
   writeLines(c("status", "running"), metrics)
   expect_error(archiveCohortManualOutput(module_dirs, sources, "context"), "incomplete")
   writeLines(c("status", "completed"), metrics)
   html <- archiveCohortManualOutput(module_dirs, sources, "context")
-  archive <- file.path(module_dirs$global_dir, "reports", "Cohort_Description_both_context.zip")
+  archive <- file.path(module_dirs$global_dir, "reports", "Cohort_Description_context.zip")
   members <- as.vector(outer(sources, c("example.csv", "cohort_manifest.csv", "cohort_quality.csv"), file.path))
   expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "SHA256SUMS"))
-  expect_true(all(file.exists(file.path(cohort_dir, members))))
-  sums <- readLines(file.path(cohort_dir, "SHA256SUMS"))
+  expect_true(file.exists(html))
+  expect_false(dir.exists(cohort_dir))
+  expect_false(dir.exists(dirname(empty_tables)))
+  expect_true(file.exists(unrelated))
+  extracted <- file.path(root, "extracted")
+  utils::unzip(archive, exdir = extracted)
+  sums <- readLines(file.path(extracted, "SHA256SUMS"))
   expect_setequal(substring(sums, 67L), members)
   expect_identical(substr(sums[1L], 1L, 64L), digest::digest(
-    file = file.path(cohort_dir, substring(sums[1L], 67L)),
+    file = file.path(extracted, substring(sums[1L], 67L)),
     algo = "sha256"
   ))
   data <- readLines(html, encoding = "UTF-8")
@@ -39,8 +50,6 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   rows <- memDecompress(base64enc::base64decode(data$views[[1L]]$rows), type = "gzip", asChar = TRUE)
   expect_identical(jsonlite::fromJSON(rows)[1L, 2L], "<5")
 
-  extracted <- file.path(root, "extracted")
-  utils::unzip(archive, exdir = extracted)
   script <- system.file("extdata", "render-cohort-html.R", package = "dataprocessor", mustWork = TRUE)
   script_copy <- file.path(extracted, basename(script))
   expect_true(file.copy(script, script_copy))

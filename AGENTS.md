@@ -136,6 +136,14 @@ behavior.
 - Include `refs #<ticket-number>` in commit messages for ticket-related work,
   and push branches with that ticket reference preserved in the committed
   history.
+- Submit changes to `develop` through a pull request. Push the ticket branch,
+  prepare the pull request for review, and verify CI. A human maintainer
+  reviews and merges the pull request. Agents must never merge it or push
+  directly to `develop`.
+- Group related changes into cohesive commits. Consolidate iterative edits
+  for the same change before the first push rather than publishing a series
+  of intermediate commits. Rewrite published history only with explicit
+  approval.
 
 ## Repository Metadata
 

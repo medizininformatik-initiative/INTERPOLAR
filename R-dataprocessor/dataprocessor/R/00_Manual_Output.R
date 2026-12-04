@@ -1,7 +1,7 @@
 #' Read provenance for a manual analysis run
 #'
 #' Uses the running toolchain version, rather than the source database version.
-#' Snapshot types follow ip-snapshot.sh's database-name convention.
+#' Snapshot names follow ip-snapshot.sh's activated database-name convention.
 getManualOutputContext <- function() {
   metadata <- etlutils::dbGetReadOnlyQuery(
     paste0(
@@ -19,51 +19,24 @@ getManualOutputContext <- function() {
   )
 }
 
-#' Build filename-safe provenance without exporting a site-specific database name
-#'
-#' Explicit metadata takes precedence over the conventional database-name suffix.
-#' Old or custom databases retain unknown fields rather than being labelled live.
-buildManualOutputContext <- function(database_name, database_content_type,
-                                     release_version, run_time) {
-  snapshot_pattern <- "^ip_.+_([0-9]{8})(_pseud)?(_broad_consent)?(_build)?$"
-  snapshot_name <- grepl(snapshot_pattern, database_name)
-  content_type <- database_content_type
-  if (is.null(content_type) || is.na(content_type) || !nzchar(content_type)) {
-    content_type <- if (identical(database_name, "cds_hub_db")) {
-      "live"
-    } else if (snapshot_name) {
-      if (grepl("_pseud(_broad_consent)?(_build)?$", database_name)) {
-        "pseudonymized_snapshot"
-      } else {
-        "unpseudonymized_snapshot"
-      }
-    } else {
-      "unknown"
-    }
-  }
-  if (!content_type %in% c("live", "pseudonymized_snapshot", "unpseudonymized_snapshot")) {
-    content_type <- "unknown"
-  }
-  if (identical(content_type, "unpseudonymized_snapshot")) {
-    content_type <- "snapshot"
-  }
-  if (content_type %in% c("snapshot", "pseudonymized_snapshot")) {
-    snapshot_date <- "unknown"
-    if (snapshot_name) {
-      date_text <- sub(snapshot_pattern, "\\1", database_name)
-      parsed_date <- as.Date(date_text, format = "%Y%m%d")
-      if (!is.na(parsed_date) && identical(format(parsed_date, "%Y%m%d"), date_text)) {
-        snapshot_date <- format(parsed_date, "%Y-%m-%d")
-      }
-    }
-    content_type <- paste(content_type, snapshot_date, sep = "-")
-  }
+#' Build a common filename context for one or more data sources
+buildManualOutputContext <- function(database_name, database_content_type, release_version, run_time,
+                                     timezone = etlutils::GLOBAL_TIMEZONE) {
   if (!grepl("^[[:alnum:]][[:alnum:].+-]*$", release_version)) {
     stop("Invalid toolchain release version for output naming.", call. = FALSE)
   }
-  paste0(
-    format(run_time, "%Y-%m-%d_%H-%M-%SZ", tz = "UTC"),
-    "_toolchain-", release_version, "_", content_type
+  live <- database_content_type %in% "live" |
+    ((is.na(database_content_type) | !nzchar(database_content_type)) & database_name == "cds_hub_db")
+  snapshot_names <- sub("^ip_", "", database_name)
+  snapshot_names[live] <- "live"
+  if (anyNA(snapshot_names) || any(!grepl("^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$", snapshot_names))) {
+    stop("Database name cannot be used in a manual output filename.", call. = FALSE)
+  }
+  paste(
+    format(run_time, "%Y-%m-%d_%H-%M-%S", tz = timezone),
+    paste0("toolchain-", release_version),
+    paste(snapshot_names, collapse = "_"),
+    sep = "_"
   )
 }
 

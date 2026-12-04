@@ -62,19 +62,14 @@ Nach einem erfolgreichen manuellen Modullauf erhalten die neu geschriebenen oder
 Ausgaben, damit zusammengehörige Dateien zugeordnet werden können. Beispiel:
 
 ```text
-<Berichtsname>_2026-11-12_11-30-00Z_toolchain-2.1.0_pseudonymized_snapshot-2026-09-03.xlsx
+<Berichtsname>_2026-11-12_12-30-00_toolchain-2.1.0_snap01_20260903_pseud.xlsx
 ```
 
-Der Zeitstempel bezeichnet den Start des manuellen Submoduls in UTC (`Z`). `toolchain` ist die
-Version des ausführenden Codes aus `release-version.txt`, auch bei älteren
-Datenbanken. Die Datenherkunft ist `live` (laufende Datenbank),
-`pseudonymized_snapshot` oder `snapshot` (nicht pseudonymisierter Snapshot). Der Eintrag `database_content_type` in
-`v_db_parameter` hat Vorrang. Ohne diesen Eintrag wird die reguläre Live-Datenbank
-`cds_hub_db` beziehungsweise die Snapshot-Namenskonvention von `ip-snapshot.sh`
-(`ip_<Name>_YYYYMMDD`, gegebenenfalls mit `_pseud` und `_broad_consent`) verwendet.
-Bei Snapshots folgt das Datum aus dem Datenbanknamen. Nicht bestimmbare
-Angaben erscheinen ausdrücklich als `unknown`; benutzerdefinierte Datenbanknamen
-werden nicht in Dateinamen übernommen.
+Der Zeitstempel bezeichnet den Lauf in der INTERPOLAR-Zeitzone. Die Toolchain-Version
+stammt aus `release-version.txt`. Bei einem Snapshot folgt der Snapshot-Name
+entsprechend `ip-snapshot.sh list`. Bei einem Lauf auf der Live-Datenbank steht
+`live` an dieser Stelle. Die gemeinsame Kohortenbeschreibung hängt beide
+Snapshot-Namen an, zuerst Regulär und dann Broad Consent.
 
 Die bisherigen Berichtsnamen bleiben als Präfix erhalten. CSV-Namen innerhalb
 von ZIP-Archiven bleiben erhalten. Unveränderte Dateien früherer Läufe und
