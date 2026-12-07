@@ -209,7 +209,8 @@ function downloadComments() {
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'Kohortenkommentare_' + report.run.replace(/[^\p{L}\p{N}_.-]/gu, '_') + '.csv';
+  const filename = decodeURIComponent(window.location.pathname.split('/').pop());
+  link.download = filename.replace(/\.html?$/i, '') + '_comments.csv';
   document.body.append(link);
   link.click();
   link.remove();
