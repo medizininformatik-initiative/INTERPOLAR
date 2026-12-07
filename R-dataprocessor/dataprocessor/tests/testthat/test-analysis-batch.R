@@ -29,14 +29,15 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
     'reports <- file.path("outputLocal", "dataprocessor", ".work", job, "staging")',
     "dir.create(reports, recursive = TRUE)",
     "setwd(reports)",
-    'writeLines("count", "result.csv")',
+    'writeLines(commandArgs(trailingOnly = TRUE)[-1L], "result.csv")',
     'seconds <- as.numeric(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_TIME"))',
     'time <- format(as.POSIXct(seconds, origin = "1970-01-01"), "%Y-%m-%d_%H-%M-%S", tz = "Europe/Berlin")',
     'utils::zip(paste0(analysis, "_", time, ".zip"), "result.csv", flags = "-qT")',
     'quit(status = if (analysis == "statistical-reports") 1L else 0L)'
   ), "worker.R")
 
-  expect_identical(processDataCommandLine("worker.R", "batch"), 1L)
+  batch_args <- c("batch", "db-name=ip_regular_cli", "broad-consent-db-name=ip_bc_cli")
+  expect_identical(processDataCommandLine("worker.R", batch_args), 1L)
   global <- "outputGlobal/dataprocessor"
   archives <- list.files(global, pattern = "[.]zip$")
   expect_length(archives, 3L)
@@ -44,6 +45,13 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   failed_archive <- grep("^Statistical_Reports_", archives, value = TRUE)
   success <- setdiff(archives, failed_archive)
   expect_setequal(sub("_.*", "", success), c("cohort-description", "database-quality-analysis"))
+  for (analysis in c("cohort-description", "database-quality-analysis")) {
+    archive <- file.path(global, grep(paste0("^", analysis, "_"), success, value = TRUE))
+    utils::unzip(archive, exdir = analysis)
+    expected <- "db-name=ip_regular_cli"
+    if (analysis == "cohort-description") expected <- c(expected, "broad-consent-db-name=ip_bc_cli")
+    expect_identical(readLines(file.path(analysis, "result.csv")), expected)
+  }
   expect_length(unique(regmatches(archives, regexpr("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9-]{8}", archives))), 1L)
   expect_length(list.files(
     "outputLocal/dataprocessor/.work/statistical-reports/staging",

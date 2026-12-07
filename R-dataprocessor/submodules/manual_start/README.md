@@ -12,6 +12,15 @@ Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
 docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
 ```
 
+Mit `db-name=` lässt sich die reguläre Datenbank für den Batch angeben.
+`broad-consent-db-name=` wählt zusätzlich die Broad-Consent-Datenbank für die
+Kohortenbeschreibung. Die Verbindungsparameter stehen weiterhin in der
+Datenbankkonfiguration.
+
+```sh
+docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch db-name=ip_regular_pseud broad-consent-db-name=ip_bc_pseud
+```
+
 Die ZIPs liegen direkt unter `outputGlobal/dataprocessor/` und teilen
 sich den Zeitstempel des Batch-Aufrufs. Jedes ZIP enthält `run_summary.csv`
 mit freigegebenen Schrittzeiten und einer Gesamtlaufzeile sowie

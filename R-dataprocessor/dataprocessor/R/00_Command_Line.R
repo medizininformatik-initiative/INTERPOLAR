@@ -14,8 +14,11 @@ processDataCommandLine <- function(
   args = commandArgs(trailingOnly = TRUE)
 ) {
   if ("batch" %in% args) {
-    if (!identical(args, "batch")) stop("Usage: StartDataProcessor.R batch", call. = FALSE)
-    return(runAnalysisBatch(script_path))
+    batch_args <- args[args != "batch"]
+    if (sum(args == "batch") != 1L || any(!grepl("^(db-name|broad-consent-db-name)($|=)", batch_args))) {
+      stop("Usage: StartDataProcessor.R batch [db-name=<database>] [broad-consent-db-name=<database>]", call. = FALSE)
+    }
+    return(runAnalysisBatch(script_path, args = batch_args))
   }
   project <- validateManualStartInvocation(args, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
   if (length(project) && !nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB"))) {
@@ -45,7 +48,11 @@ runManualSources <- function(script_path, args, sources, publish) {
   run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)
   for (source in sources) {
     message("Manual submodule: starting ", source, " in a fresh R process.")
-    status <- runDataProcessorWorker(script_path, c(args, paste0("database-source=", source)), run_dir)
+    worker_args <- args[!grepl("^(db-name|broad-consent-db-name)=", args)]
+    if (length(worker_args) != length(args)) {
+      worker_args <- c(worker_args, paste0("db-name=", configured[[source]]$DB_NAME))
+    }
+    status <- runDataProcessorWorker(script_path, c(worker_args, paste0("database-source=", source)), run_dir)
     if (status != 0L) {
       message("Manual submodule: ", source, " failed with exit code ", status, ".")
       return(status)

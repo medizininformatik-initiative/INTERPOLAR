@@ -14,10 +14,19 @@ readBatchAnalyses <- function(config_path, submodule_dirs) {
 
 runAnalysisBatch <- function(
   script_path,
+  args = character(),
   config_path = file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml")
 ) {
   analyses <- readBatchAnalyses(config_path, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
-  commands <- setNames(as.list(analyses), analyses)
+  getManualStartDatabaseName(args)
+  broad_consent_name <- getManualStartDatabaseName(args, "broad-consent-db-name")
+  if (!is.null(broad_consent_name) && !"cohort-description" %in% analyses) {
+    stop("broad-consent-db-name requires cohort-description in the batch.", call. = FALSE)
+  }
+  regular_args <- args[!startsWith(args, "broad-consent-db-name=")]
+  commands <- setNames(lapply(analyses, function(analysis) {
+    c(analysis, if (analysis == "cohort-description") args else regular_args)
+  }), analyses)
   runManualAnalyses(script_path, commands)
 }
 

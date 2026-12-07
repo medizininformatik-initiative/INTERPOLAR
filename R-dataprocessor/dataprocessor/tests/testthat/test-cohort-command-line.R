@@ -28,6 +28,13 @@ test_that("the full cohort command checks both sources and runs one worker per s
     },
     runDataProcessorWorker = function(script_path, args, run_dir) {
       expect_identical(run_dir, normalizePath(root))
+      if (any(startsWith(args, "db-name="))) {
+        expect_false(any(startsWith(args, "broad-consent-db-name=")))
+        expected <- if ("database-source=regular" %in% args) "ip_snap01_20260903_pseud" else {
+          "ip_snap01_20260903_pseud_broad_consent"
+        }
+        expect_identical(getManualStartDatabaseName(args), expected)
+      }
       source <- tail(args, 1L)
       calls <<- c(calls, source)
       if (source == failed_source) 137L else 0L
@@ -65,6 +72,10 @@ test_that("the full cohort command checks both sources and runs one worker per s
   expect_match(archived_context, "_snap01_20260903_pseud_snap01_20260903_pseud_broad_consent$")
   expect_equal(run("--force"), 0L)
   expect_match(archived_context, "_snap01_20260903_pseud_snap01_20260903_pseud_broad_consent$")
+  expect_equal(run(
+    "db-name=ip_snap01_20260903_pseud",
+    "broad-consent-db-name=ip_snap01_20260903_pseud_broad_consent"
+  ), 0L)
   failed_source <- calls[4]
   calls <- character()
   expect_equal(run(), 137L)
