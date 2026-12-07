@@ -37,7 +37,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   expect_false(dir.exists(cohort_dir))
   expect_false(dir.exists(dirname(empty_tables)))
   expect_true(file.exists(unrelated))
-  extracted <- file.path(root, "extracted")
+  extracted <- file.path(root, tools::file_path_sans_ext(basename(archive)))
   utils::unzip(archive, exdir = extracted)
   sums <- readLines(file.path(extracted, "SHA256SUMS"))
   expect_setequal(substring(sums, 67L), c(members, "run_summary.csv"))
@@ -60,6 +60,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   })
   standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
+  expect_identical(standalone$run, data$run)
   expect_identical(standalone$views, data$views)
 
   writeLines(c("Characteristic,N", "Cases,999"), file.path(extracted, "regular", "example.csv"))

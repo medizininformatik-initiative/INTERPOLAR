@@ -79,6 +79,10 @@ to view the same cohort tables locally. Select the data source, station, study
 and FAS. The HTML opens directly in a browser. `NA` denotes an unavailable
 statistic.
 
+Click or right-click a cell and choose **Kommentar hinzufügen** to open the
+comment editor. **Kommentare prüfen** shows comments from all selections in the
+run. Review them there and download the separate CSV before closing the page.
+
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
 
 Local ID diagnostics are written to
@@ -108,7 +112,9 @@ run this command from that directory:
 Rscript render-cohort-html.R
 ```
 
-Open the resulting `Kohortenbeschreibung.html` in your browser.
+Open the resulting `Kohortenbeschreibung.html` in your browser. To retain the run
+name in the comments CSV, use the ZIP filename without `.zip` as the extraction
+directory name.
 
 The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
 visible with a warning above it. The file check summary lists paths for

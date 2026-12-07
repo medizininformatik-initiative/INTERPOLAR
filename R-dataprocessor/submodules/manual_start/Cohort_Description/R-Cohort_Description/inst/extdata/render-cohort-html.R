@@ -59,6 +59,204 @@ writeCohortHTML <- function(views, output_context, path, checks = NULL) {
   writeLines(enc2utf8(html), path, useBytes = TRUE)
 }
 
+cohortCommentsScript <- r"---(
+const comments = new Map();
+const commentTargets = new WeakMap();
+const commentMenu = document.querySelector('#comment-menu');
+const commentEditor = document.querySelector('#comment-editor');
+const commentOverview = document.querySelector('#comment-overview');
+const commentInput = document.querySelector('#comment-text');
+const openOverview = document.querySelector('#open-comment-overview');
+let menuCell;
+let editedTarget;
+let editedCell;
+
+function commentKey(target) {
+  return JSON.stringify([report.run, ...fields.map(([field]) => target.selection[field]),
+    target.type, target.row, target.column]);
+}
+
+function markComment(cell, target) {
+  const hasComment = comments.has(commentKey(target));
+  cell.classList.toggle('has-comment', hasComment);
+  cell.querySelector('.comment-marker')?.remove();
+  if (hasComment) {
+    const marker = document.createElement('span');
+    marker.className = 'comment-marker';
+    marker.textContent = '◆';
+    marker.setAttribute('aria-label', 'Kommentiert');
+    cell.append(marker);
+  }
+}
+
+function commentable(cell, view, type, row, column) {
+  const target = {selection: view.selection, type, row, column};
+  cell.tabIndex = 0;
+  cell.setAttribute('aria-haspopup', 'true');
+  commentTargets.set(cell, target);
+  markComment(cell, target);
+}
+
+function closeCommentMenu() {
+  commentMenu.hidden = true;
+  menuCell = undefined;
+}
+
+function openCommentMenu(event, cell) {
+  if (!commentTargets.has(cell)) return;
+  event.preventDefault();
+  hideTooltip();
+  menuCell = cell;
+  const target = commentTargets.get(cell);
+  commentMenu.textContent = comments.has(commentKey(target)) ? 'Kommentar bearbeiten …' : 'Kommentar hinzufügen …';
+  const position = cell.getBoundingClientRect();
+  const x = event.clientX || position.left;
+  const y = event.clientY || position.bottom;
+  commentMenu.hidden = false;
+  commentMenu.style.left = Math.max(4, Math.min(x, innerWidth - commentMenu.offsetWidth - 4)) + 'px';
+  commentMenu.style.top = Math.max(4, Math.min(y, innerHeight - commentMenu.offsetHeight - 4)) + 'px';
+  commentMenu.focus({preventScroll: true});
+}
+
+function commentLocation(target) {
+  const selection = target.selection;
+  return [sourceNames[selection.source] ?? selection.source, selection.ward, selection.phase, selection.fas,
+    target.type, target.row === '' ? '' : 'Excel-Zeile ' + target.row, target.column].filter(Boolean).join(' · ');
+}
+
+function editComment(cell) {
+  editedTarget = commentTargets.get(cell);
+  const existing = comments.get(commentKey(editedTarget));
+  document.querySelector('#comment-location').textContent = commentLocation(editedTarget);
+  commentInput.value = existing?.text ?? '';
+  commentInput.setCustomValidity('');
+  document.querySelector('#delete-comment').hidden = !existing;
+  editedCell = cell;
+  commentEditor.showModal();
+  commentInput.focus();
+}
+
+function updateCommentOverviewButton() {
+  openOverview.textContent = 'Kommentare prüfen (' + comments.size + ')';
+}
+
+function storeComment(text) {
+  const target = editedTarget;
+  const key = commentKey(target);
+  if (text === null) comments.delete(key);
+  else comments.set(key, {target, text});
+  markComment(editedCell, target);
+  updateCommentOverviewButton();
+  commentEditor.close();
+}
+
+function csvField(value) {
+  value = String(value);
+  // CSV quoting alone does not stop spreadsheets from evaluating formulas.
+  if (/^\s*[=+@-]|^[\t\r\n]/.test(value)) value = "'" + value;
+  return '"' + value.replaceAll('"', '""') + '"';
+}
+
+function downloadComments() {
+  const rows = [['Lauf', 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Kommentar']];
+  for (const {target, text} of comments.values()) {
+    rows.push([report.run, ...fields.map(([field]) => target.selection[field]),
+      target.type, target.row, target.column, text]);
+  }
+  const csv = rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Kohortenkommentare_' + report.run.replace(/[^\p{L}\p{N}_.-]/gu, '_') + '.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function goToComment(target) {
+  commentOverview.close();
+  if (!fields.every(([field], index) => controls[index].value === target.selection[field])) {
+    await render(0, target.selection);
+  }
+  const key = commentKey(target);
+  const cell = Array.from(viewport.querySelectorAll('th, td')).find(element => {
+    const location = commentTargets.get(element);
+    return location && commentKey(location) === key;
+  });
+  if (cell) {
+    cell.scrollIntoView({block: 'center', inline: 'nearest'});
+    editComment(cell);
+  }
+}
+
+function showCommentOverview() {
+  const list = document.querySelector('#comment-list');
+  list.replaceChildren();
+  document.querySelector('#comment-summary').textContent = comments.size
+    ? report.run + ' · ' + comments.size + (comments.size === 1 ? ' Kommentar' : ' Kommentare')
+    : 'Für diesen Lauf wurden noch keine Kommentare erfasst.';
+  document.querySelector('#download-comments').disabled = comments.size === 0;
+  for (const {target, text} of comments.values()) {
+    const item = document.createElement('li');
+    const location = document.createElement('strong');
+    const message = document.createElement('p');
+    const edit = document.createElement('button');
+    location.textContent = commentLocation(target);
+    message.textContent = text;
+    edit.textContent = 'Zellkommentar öffnen';
+    edit.addEventListener('click', () => goToComment(target));
+    item.append(location, message, edit);
+    list.append(item);
+  }
+  commentOverview.showModal();
+}
+
+viewport.addEventListener('contextmenu', event => openCommentMenu(event, event.target.closest('th, td')));
+viewport.addEventListener('click', event => {
+  if (!window.getSelection()?.toString()) openCommentMenu(event, event.target.closest('th, td'));
+});
+viewport.addEventListener('keydown', event => {
+  if (['Enter', ' ', 'ContextMenu'].includes(event.key) || (event.shiftKey && event.key === 'F10')) {
+    openCommentMenu(event, event.target.closest('th, td'));
+  }
+});
+viewport.addEventListener('scroll', closeCommentMenu, {passive: true});
+window.addEventListener('resize', closeCommentMenu);
+document.addEventListener('pointerdown', event => {
+  if (event.target !== commentMenu) closeCommentMenu();
+});
+commentMenu.addEventListener('blur', closeCommentMenu);
+commentMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    const cell = menuCell;
+    closeCommentMenu();
+    cell?.focus({preventScroll: true});
+  }
+});
+commentMenu.addEventListener('click', () => {
+  const cell = menuCell;
+  closeCommentMenu();
+  if (cell) editComment(cell);
+});
+document.querySelector('#comment-editor form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!commentInput.value.trim()) {
+    commentInput.setCustomValidity('Bitte einen Kommentar eingeben.');
+    commentInput.reportValidity();
+    return;
+  }
+  storeComment(commentInput.value);
+});
+commentInput.addEventListener('input', () => commentInput.setCustomValidity(''));
+document.querySelector('#delete-comment').addEventListener('click', () => storeComment(null));
+document.querySelector('#cancel-comment').addEventListener('click', () => commentEditor.close());
+commentEditor.addEventListener('close', () => editedCell?.focus({preventScroll: true}));
+openOverview.addEventListener('click', showCommentOverview);
+document.querySelector('#close-comment-overview').addEventListener('click', () => commentOverview.close());
+document.querySelector('#download-comments').addEventListener('click', downloadComments);
+)---"
+
 # Keep the template in the script so it can be copied as a single file.
 cohortHTMLTemplate <- c(
   "<!doctype html>",
@@ -111,11 +309,29 @@ cohortHTMLTemplate <- c(
   "  background:#163f48;color:white;border-radius:6px;pointer-events:none;",
   "  font-size:.875rem;overflow-wrap:anywhere;white-space:pre-line",
   "}",
+  ".result-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;",
+  "  position:sticky;top:0;z-index:4;background:white}",
+  ".comment-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}",
+  ".comment-button,#comment-menu,.comment-dialog button{font:inherit;color:inherit;padding:6px 10px}",
+  "#comment-menu{position:fixed;z-index:6;background:white;border:1px solid #6b969e;border-radius:6px;box-shadow:0 3px 12px #163f4840}",
+  "[aria-haspopup]:focus-visible{outline:2px solid #28616d;outline-offset:-2px}",
+  ".comment-marker{color:#006173;font-size:.8em;margin-inline-start:.35em}",
+  ".comment-dialog{color:#142d34;background:white;border:1px solid #a9c5ca;border-radius:10px;padding:20px;overflow:auto;overflow-wrap:anywhere}",
+  ".comment-dialog::backdrop{background:#142d3440}",
+  "#comment-editor{margin:auto 0 auto auto;width:min(27rem,100%);max-width:100%;max-height:100dvh}",
+  "#comment-text{display:block;width:100%;min-height:8rem;margin-top:6px;font:inherit;resize:vertical}",
+  "#comment-overview{width:min(44rem,calc(100% - 24px));max-height:calc(100dvh - 24px)}",
+  "#comment-list{list-style:none;padding:0;margin:0}",
+  "#comment-list li{border-top:1px solid #d5e0e2;padding:12px 0}",
+  "#comment-list p{white-space:pre-wrap}",
   "</style>",
   "<main><header><h1>Kohortenbeschreibung</h1><p id=\"run\"></p></header>",
   "<section class=\"filters\" aria-label=\"Auswahl\"></section>",
   "<section class=\"results\">",
-  "  <h2 id=\"selection\">Ergebnisse</h2>",
+  "  <div class=\"result-heading\">",
+  "    <h2 id=\"selection\">Ergebnisse</h2>",
+  "    <button type=\"button\" class=\"comment-button\" id=\"open-comment-overview\">Kommentare prüfen (0)</button>",
+  "  </div>",
   "  <details id=\"integrity-details\" hidden><summary></summary><ul></ul></details>",
   "  <p id=\"file-integrity\" hidden></p>",
   "  <p id=\"period\"></p><p id=\"ward\"></p><p id=\"status\" role=\"status\"></p>",
@@ -129,6 +345,30 @@ cohortHTMLTemplate <- c(
   "  </div>",
   "</section>",
   "</main>",
+  "<button type=\"button\" id=\"comment-menu\" hidden></button>",
+  "<dialog id=\"comment-editor\" class=\"comment-dialog\" aria-labelledby=\"comment-editor-title\">",
+  "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
+  "  <p id=\"comment-location\"></p>",
+  "  <form>",
+  "    <label for=\"comment-text\">Kommentar</label>",
+  "    <textarea id=\"comment-text\" required autofocus></textarea>",
+  "    <div class=\"comment-actions\">",
+  "      <button type=\"submit\">Kommentar übernehmen</button>",
+  "      <button type=\"button\" id=\"delete-comment\">Löschen</button>",
+  "      <button type=\"button\" id=\"cancel-comment\">Abbrechen</button>",
+  "    </div>",
+  "  </form>",
+  "</dialog>",
+  "<dialog id=\"comment-overview\" class=\"comment-dialog\" aria-labelledby=\"comment-overview-title\">",
+  "  <h2 id=\"comment-overview-title\">Kommentare des gesamten Laufs</h2>",
+  "  <p id=\"comment-summary\"></p>",
+  "  <p>Die CSV enthält alle unten aufgeführten Kommentare mit ihrer Zuordnung.</p>",
+  "  <div class=\"comment-actions\">",
+  "    <button type=\"button\" id=\"close-comment-overview\" autofocus>Schließen</button>",
+  "    <button type=\"button\" id=\"download-comments\">CSV herunterladen</button>",
+  "  </div>",
+  "  <ul id=\"comment-list\"></ul>",
+  "</dialog>",
   "<div id=\"tooltip\" role=\"tooltip\" hidden></div>",
   "<script type=\"application/json\" id=\"cohort-data\">",
   "__COHORT_DATA__",
@@ -351,14 +591,15 @@ cohortHTMLTemplate <- c(
   "}",
   "",
   "let selectionVersion = 0;",
-  "async function render(resetFrom = 0) {",
+  "async function render(resetFrom = 0, selection) {",
   "  const version = ++selectionVersion;",
+  "  closeCommentMenu();",
   "  hideTooltip();",
   "  let matches = views;",
   "  fields.forEach(([field], index) => {",
   "    const select = controls[index];",
   "    if (index >= resetFrom) {",
-  "      const current = select.value;",
+  "      const current = selection?.[field] ?? select.value;",
   "      const options = [...new Set(matches.map(view => view.selection[field]))];",
   "      select.replaceChildren(...options.map(value => new Option(field === \"source\" ? sourceNames[value] : value, value)));",
   "      if (options.includes(current)) select.value = current;",
@@ -383,6 +624,7 @@ cohortHTMLTemplate <- c(
   "    cell.textContent = header;",
   "    if (header === 'Characteristic') cell.textContent = 'Excel-Zeile / ' + header;",
   "    setTooltip(cell, header, columnNotes.get(header));",
+  "    commentable(cell, view, 'Spaltenkopf', '', header);",
   "    heading.append(cell);",
   "  }",
   "  const body = document.querySelector('tbody');",
@@ -422,9 +664,12 @@ cohortHTMLTemplate <- c(
   "      heading.append(rowNumber(excelRow), label);",
   "      setTooltip(heading, formatDates(label));",
   "      row.append(heading);",
-  "      const spacer = row.insertCell();",
-  "      spacer.colSpan = statistics.length;",
-  "      spacer.setAttribute('aria-hidden', 'true');",
+  "      commentable(heading, view, 'Abschnitt', excelRow, view.headers[0]);",
+  "      for (const header of view.headers.slice(1)) {",
+  "        const cell = row.insertCell();",
+  "        cell.setAttribute('aria-label', header + ', Excel-Zeile ' + excelRow);",
+  "        commentable(cell, view, 'Datenzelle', excelRow, header);",
+  "      }",
   "      continue;",
   "    }",
   "    values.forEach((value, index) => {",
@@ -444,10 +689,12 @@ cohortHTMLTemplate <- c(
   "      const unrounded = isProportion(value, header) ? `Ungerundet: ${value.replace('.', ',')}` : '';",
   "      const description = [value ? note : '', availability, unrounded].filter(Boolean).join('\\n');",
   "      setTooltip(cell, heading, description);",
+  "      commentable(cell, view, 'Datenzelle', excelRow, header);",
   "    });",
   "  }",
   "  syncScrollControls();",
   "}",
+  cohortCommentsScript,
   "render();",
   "</script>",
   "</html>"
@@ -466,11 +713,12 @@ if (sys.nframe() == 0L) {
   checks <- checkCohortFiles(result_dir)
   cohort <- readCohortTables(source_dirs, allow_missing = TRUE)
   if (!length(cohort$views)) stop("No readable cohort manifests", call. = FALSE)
+  output_context <- sub("^Cohort_Description_", "", basename(result_dir))
   html_path <- file.path(result_dir, "Kohortenbeschreibung.html")
   temporary_html <- tempfile(".cohort-", tmpdir = result_dir)
   tryCatch(
     {
-      writeCohortHTML(cohort$views, basename(result_dir), temporary_html, checks)
+      writeCohortHTML(cohort$views, output_context, temporary_html, checks)
       if (!file.rename(temporary_html, html_path)) stop("Could not publish ", html_path, call. = FALSE)
     },
     finally = unlink(temporary_html)
