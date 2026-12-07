@@ -1,3 +1,8 @@
+manualRunTime <- function() {
+  seconds <- suppressWarnings(as.numeric(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_TIME")))
+  if (is.finite(seconds)) as.POSIXct(seconds, origin = "1970-01-01", tz = "UTC") else Sys.time()
+}
+
 #' Read provenance for a manual analysis run
 #'
 #' Uses the running toolchain version, rather than the source database version.
@@ -15,7 +20,7 @@ getManualOutputContext <- function() {
     database_name = metadata$database_name[[1]],
     database_content_type = metadata$database_content_type[[1]],
     release_version = etlutils::getReleaseVersion(),
-    run_time = Sys.time()
+    run_time = manualRunTime()
   )
 }
 

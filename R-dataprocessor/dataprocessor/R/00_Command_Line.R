@@ -13,6 +13,10 @@ processDataCommandLine <- function(
   script_path,
   args = commandArgs(trailingOnly = TRUE)
 ) {
+  if ("batch" %in% args) {
+    if (!identical(args, "batch")) stop("Usage: StartDataProcessor.R batch", call. = FALSE)
+    return(runAnalysisBatch(script_path))
+  }
   project <- validateManualStartInvocation(args, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
   hooks <- loadManualSubmodule(project)
   if (is.function(hooks$run)) return(hooks$run(script_path, args))
@@ -29,7 +33,7 @@ runManualSources <- function(script_path, args, sources, publish) {
   configured <- attr(database, "sources")[sources]
   output_context <- buildManualOutputContext(
     vapply(configured, "[[", character(1), "DB_NAME"),
-    attr(database, "content_types")[sources], etlutils::getReleaseVersion(), Sys.time()
+    attr(database, "content_types")[sources], etlutils::getReleaseVersion(), manualRunTime()
   )
   run_dirs <- etlutils::createDIRS("dataprocessor")
   run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)

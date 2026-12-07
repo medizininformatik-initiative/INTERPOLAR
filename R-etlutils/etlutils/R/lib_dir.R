@@ -23,8 +23,19 @@ getModuleDirNames <- function(module_name) {
   global_dir <- fhircrackr::pastep(global_dir, module_name)
   local_dir <- fhircrackr::pastep(local_dir, module_name)
 
+  cache_root <- local_dir
+  batch_job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")
+  if (identical(module_name, "dataprocessor") && nzchar(batch_job)) {
+    if (!grepl("^[a-z][a-z0-9-]*$", batch_job)) {
+      stop("Invalid Data Processor batch job.", call. = FALSE)
+    }
+    batch_dir <- file.path(local_dir, ".work", batch_job)
+    global_dir <- file.path(batch_dir, "staging")
+    local_dir <- file.path(batch_dir, "local")
+  }
+
   local_cache_dir_name <- "cache" # will be copied from last run to current run
-  local_full_cache_dir_name <- paste0(local_dir, "/", local_cache_dir_name)
+  local_full_cache_dir_name <- file.path(cache_root, local_cache_dir_name)
   namedListByParam(
     module_name,
     global_dir,

@@ -125,3 +125,14 @@ test_that("workers share prepared module directories and the next standalone run
   expect_false(any(file.exists(file.path(archived$global_dir, reports))))
   expect_true(file.exists(file.path(archived$local_dir, "log", "dataprocessor-log.txt")))
 })
+
+test_that("batch workers isolate Data Processor output from single analysis runs", {
+  withr::local_envvar(c(INTERPOLAR_DATAPROCESSOR_BATCH_JOB = "cohort-description"))
+  dirs <- getModuleDirNames("dataprocessor")
+  expect_identical(dirs$global_dir, file.path(
+    "outputLocal", "dataprocessor", ".work", "cohort-description", "staging"
+  ))
+  expect_identical(dirs$local_dir, file.path(dirname(dirs$global_dir), "local"))
+  expect_identical(dirs$local_full_cache_dir_name, file.path("outputLocal", "dataprocessor", "cache"))
+  expect_identical(getModuleDirNames("cds2db")$global_dir, file.path("outputGlobal", "cds2db"))
+})
