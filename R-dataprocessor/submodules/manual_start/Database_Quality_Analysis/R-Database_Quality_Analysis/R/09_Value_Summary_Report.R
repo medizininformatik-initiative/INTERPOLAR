@@ -1,4 +1,3 @@
-DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_SUFFIX <- "Value_Summary"
 DATABASE_QUALITY_ANALYSIS_TEXT_VALUE_MIN_COUNT <- 5L
 DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_COLUMNS <- c(
   "COLUMN_NAME",
@@ -49,10 +48,10 @@ formatValueCounts <- function(values, counts, min_count = DATABASE_QUALITY_ANALY
   if (length(common_indexes)) {
     common_order <- order(-counts[common_indexes], values[common_indexes])
     common_indexes <- common_indexes[common_order]
-    parts <- paste0(formatValueCountLabel(values[common_indexes]), ": ", counts[common_indexes])
+    parts <- paste0(formatValueCountLabel(values[common_indexes]), ": ", formatGlobalCount(counts[common_indexes]))
   }
   if (rare_count > 0L) {
-    parts <- c(parts, paste0("Other (count < ", min_count, "): ", rare_count))
+    parts <- c(parts, paste0("Other (count < ", min_count, "): ", formatGlobalCount(rare_count)))
   }
   paste(parts, collapse = "; ")
 }
@@ -241,120 +240,52 @@ buildTextValueSummaryQuery <- function(table_metadata, data_columns, resource_id
     return(NA_character_)
   }
 
-  table_alias <- "source_row"
-  value_alias <- "value_summary"
-  filled_alias <- "filled_resources"
-  resource_values_alias <- "resource_values"
   table_ref <- quoteTable(
     table_metadata$VIEW_SCHEMA[[1]],
     table_metadata$VIEW_NAME[[1]]
   )
-  resource_id_ref <- quoteQualifiedIdentifier(table_alias, resource_id_column)
-  value_rows <- vapply(data_columns, function(column_name) {
-    column_ref <- quoteQualifiedIdentifier(table_alias, column_name)
+  resource_id_ref <- quoteQualifiedIdentifier("s", resource_id_column)
+  value_aliases <- paste0("value_", seq_along(data_columns))
+  source_projections <- vapply(seq_along(data_columns), function(index) {
     paste0(
-      "(",
-      quoteSqlString(column_name),
-      ", CASE WHEN ",
-      column_ref,
-      " IS NULL OR ",
-      column_ref,
-      "::text = '' THEN NULL ELSE ",
-      column_ref,
-      "::text END)"
+      quoteQualifiedIdentifier("s", data_columns[[index]]), "::text AS ",
+      quoteIdentifier(value_aliases[[index]])
     )
   }, character(1))
+  value_rows <- vapply(seq_along(data_columns), function(index) {
+    paste0("(", index, ", NULLIF(", quoteQualifiedIdentifier("s", value_aliases[[index]]), ", ''))")
+  }, character(1))
+  column_rows <- vapply(seq_along(data_columns), function(index) {
+    paste0("(", index, ", ", quoteSqlString(data_columns[[index]]), ")")
+  }, character(1))
 
+  # Rank resource IDs once so the expanded value stream sorts compact integer
+  # keys instead of repeating long IDs and column names. NULL IDs stay uncounted;
+  # NULLS LAST makes the largest non-NULL rank equal the distinct resource count.
+  # The second grouping set counts filled resources independently of their values,
+  # preserving resources that contain both empty and filled rows for a field.
   paste0(
-    "WITH ",
-    quoteIdentifier(resource_values_alias),
-    " AS (\n  SELECT\n    ",
-    resource_id_ref,
-    " AS ",
-    quoteIdentifier("resource_id"),
-    ",\n    ",
-    quoteQualifiedIdentifier(value_alias, "column_name"),
-    " AS ",
-    quoteIdentifier("column_name"),
-    ",\n    ",
-    quoteQualifiedIdentifier(value_alias, "value"),
-    " AS ",
-    quoteIdentifier("value"),
-    "\n  FROM ",
-    table_ref,
-    " ",
-    quoteIdentifier(table_alias),
-    "\n  CROSS JOIN LATERAL (\n    VALUES\n      ",
-    paste(value_rows, collapse = ",\n      "),
-    "\n  ) AS ",
-    quoteIdentifier(value_alias),
-    "(",
-    paste(vapply(c("column_name", "value"), quoteIdentifier, character(1)), collapse = ", "),
-    ")\n  GROUP BY ",
-    resource_id_ref,
-    ", ",
-    quoteQualifiedIdentifier(value_alias, "column_name"),
-    ", ",
-    quoteQualifiedIdentifier(value_alias, "value"),
-    "\n), ",
-    quoteIdentifier(filled_alias),
-    " AS (\n  SELECT DISTINCT ",
-    quoteIdentifier("resource_id"),
-    ", ",
-    quoteIdentifier("column_name"),
-    "\n  FROM ",
-    quoteIdentifier(resource_values_alias),
-    "\n  WHERE ",
-    quoteIdentifier("value"),
-    " IS NOT NULL\n)\nSELECT\n  ",
-    quoteSqlString(table_metadata$TABLE_FAMILY[[1]]),
-    " AS ",
-    quoteIdentifier("TABLE_FAMILY"),
-    ",\n  ",
-    quoteSqlString(table_metadata$TABLE_NAME[[1]]),
-    " AS ",
-    quoteIdentifier("TABLE_NAME"),
-    ",\n  ",
-    quoteQualifiedIdentifier(resource_values_alias, "column_name"),
-    " AS ",
-    quoteIdentifier("COLUMN_NAME"),
-    ",\n  ",
-    quoteQualifiedIdentifier(resource_values_alias, "value"),
-    " AS ",
-    quoteIdentifier("VALUE"),
-    ",\n  CASE WHEN ",
-    quoteQualifiedIdentifier(resource_values_alias, "value"),
-    " IS NULL THEN\n    COUNT(DISTINCT ",
-    quoteQualifiedIdentifier(resource_values_alias, "resource_id"),
-    ") FILTER (WHERE ",
-    quoteQualifiedIdentifier(filled_alias, "resource_id"),
-    " IS NULL)::integer\n  ELSE\n    COUNT(DISTINCT ",
-    quoteQualifiedIdentifier(resource_values_alias, "resource_id"),
-    ")::integer\n  END AS ",
-    quoteIdentifier("COUNT"),
-    "\nFROM ",
-    quoteIdentifier(resource_values_alias),
-    "\nLEFT JOIN ",
-    quoteIdentifier(filled_alias),
-    " ON ",
-    quoteQualifiedIdentifier(filled_alias, "resource_id"),
-    " = ",
-    quoteQualifiedIdentifier(resource_values_alias, "resource_id"),
-    " AND ",
-    quoteQualifiedIdentifier(filled_alias, "column_name"),
-    " = ",
-    quoteQualifiedIdentifier(resource_values_alias, "column_name"),
-    "\nGROUP BY ",
-    quoteQualifiedIdentifier(resource_values_alias, "column_name"),
-    ", ",
-    quoteQualifiedIdentifier(resource_values_alias, "value"),
-    "\nORDER BY ",
-    quoteQualifiedIdentifier(resource_values_alias, "column_name"),
-    " ASC, COUNT(DISTINCT ",
-    quoteQualifiedIdentifier(resource_values_alias, "resource_id"),
-    ") DESC, ",
-    quoteQualifiedIdentifier(resource_values_alias, "value"),
-    " ASC"
+    "WITH source_rows AS MATERIALIZED (SELECT CASE WHEN ", resource_id_ref,
+    " IS NOT NULL THEN DENSE_RANK() OVER (ORDER BY ", resource_id_ref,
+    " NULLS LAST) END AS resource_key, ", paste(source_projections, collapse = ", "),
+    " FROM ", table_ref, " s), ",
+    "resource_total AS (SELECT COALESCE(MAX(resource_key), 0) AS total FROM source_rows), ",
+    "value_counts AS MATERIALIZED (SELECT v.column_id, v.value, ",
+    "COUNT(DISTINCT s.resource_key) AS count, GROUPING(v.value) AS is_total ",
+    "FROM source_rows s CROSS JOIN LATERAL (VALUES ", paste(value_rows, collapse = ", "),
+    ") v(column_id, value) WHERE v.value IS NOT NULL ",
+    "GROUP BY GROUPING SETS ((v.column_id, v.value), (v.column_id))), ",
+    "counts AS (SELECT column_id, value, count FROM value_counts WHERE is_total = 0 ",
+    "UNION ALL SELECT c.column_id, NULL::text, t.total - COALESCE(v.count, 0) ",
+    "FROM (VALUES ", paste(column_rows, collapse = ", "), ") c(column_id, column_name) ",
+    "CROSS JOIN resource_total t LEFT JOIN value_counts v ",
+    "ON c.column_id = v.column_id AND v.is_total = 1) SELECT ",
+    quoteSqlString(table_metadata$TABLE_FAMILY[[1]]), " AS ", quoteIdentifier("TABLE_FAMILY"), ", ",
+    quoteSqlString(table_metadata$TABLE_NAME[[1]]), " AS ", quoteIdentifier("TABLE_NAME"), ", ",
+    "c.column_name AS ", quoteIdentifier("COLUMN_NAME"), ", value AS ", quoteIdentifier("VALUE"), ", ",
+    "count::integer AS ", quoteIdentifier("COUNT"), " FROM counts JOIN (VALUES ",
+    paste(column_rows, collapse = ", "), ") c(column_id, column_name) USING (column_id) ",
+    "ORDER BY column_name, count DESC, value"
   )
 }
 
@@ -642,7 +573,9 @@ createValueSummaryReports <- function(
   value_summary_table_families <- getValueSummaryTableFamilies(config)
   metadata <- metadata[TABLE_FAMILY %in% value_summary_table_families]
   table_names <- unique(metadata$TABLE_NAME)
-  count_batch_size <- if (is.null(config$count_batch_size)) 100L else config$count_batch_size
+  count_batch_size <- config$value_summary_column_batch_size
+  if (is.null(count_batch_size)) count_batch_size <- if (is.null(config$count_batch_size)) 100L else config$count_batch_size
+  count_batch_size <- validatePositiveIntegerConfig(count_batch_size, "VALUE_SUMMARY_COLUMN_BATCH_SIZE")
   result <- list()
 
   for (table_name in table_names) {
@@ -706,8 +639,10 @@ createValueSummaryReports <- function(
             suppressed_columns,
             resource_id_column
           )
-          suppressed_result <- query_fun(
+          suppressed_result <- runLoggedQuery(
             suppressed_query$query,
+            query_fun = query_fun, config = config,
+            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "suppressed text"),
             lock_id = getDatabaseQualityAnalysisLockId(
               config,
               paste0(
@@ -734,8 +669,10 @@ createValueSummaryReports <- function(
             text_columns,
             resource_id_column
           )
-          text_counts <- query_fun(
+          text_counts <- runLoggedQuery(
             text_query,
+            query_fun = query_fun, config = config,
+            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "text"),
             lock_id = getDatabaseQualityAnalysisLockId(
               config,
               paste0(
@@ -765,8 +702,10 @@ createValueSummaryReports <- function(
             value_type,
             resource_id_column
           )
-          statistic_result <- query_fun(
+          statistic_result <- runLoggedQuery(
             statistic_query$query,
+            query_fun = query_fun, config = config,
+            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", value_type),
             lock_id = getDatabaseQualityAnalysisLockId(
               config,
               paste0(
@@ -838,48 +777,20 @@ getValueSummaryArchiveFolder <- function(value_summary) {
   sanitizeValueSummaryFileName(table_family)
 }
 
-#' Write the value summary archive
-#'
-#' Writes all value summary CSV files into one ZIP archive.
-writeValueSummaryArchive <- function(
-  value_summaries,
-  filename_without_extension,
-  timestamp = Sys.time(),
-  subdir = "reports",
-  target = c("global", "local")
-) {
-  target <- match.arg(target)
-  module_sub_dir <- file.path(
-    if (identical(target, "global")) MODULE_DIRS$global_dir else MODULE_DIRS$local_dir,
-    subdir
-  )
-  if (!dir.exists(module_sub_dir)) {
-    dir.create(module_sub_dir, recursive = TRUE)
+#' Write the summary CSVs into a fresh directory for publication
+writeSummaryFiles <- function(value_summaries, directory, description = NULL) {
+  if (!dir.create(directory, recursive = TRUE, showWarnings = FALSE)) {
+    stop("Could not create fresh summary directory: ", directory, call. = FALSE)
   }
-  archive_name <- file.path(
-    normalizePath(module_sub_dir, mustWork = TRUE),
-    paste0(
-      filename_without_extension,
-      "_",
-      DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_SUFFIX,
-      "_",
-      formatFilenameTimestamp(timestamp),
-      ".zip"
-    )
-  )
-
-  temp_dir <- tempfile("database-quality-analysis-value-summary-")
-  dir.create(temp_dir, recursive = TRUE)
-  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
-
   csv_files <- vapply(names(value_summaries), function(table_name) {
     archive_folder <- getValueSummaryArchiveFolder(value_summaries[[table_name]])
     relative_file_name <- file.path(
       archive_folder,
       paste0(sanitizeValueSummaryFileName(table_name), ".csv")
     )
-    file_name <- file.path(temp_dir, relative_file_name)
+    file_name <- file.path(directory, relative_file_name)
     dir.create(dirname(file_name), recursive = TRUE, showWarnings = FALSE)
+    logProgress("Writing CSV ", relative_file_name, ": ", nrow(value_summaries[[table_name]]), " summary rows.")
     data.table::fwrite(
       value_summaries[[table_name]],
       file = file_name,
@@ -890,9 +801,10 @@ writeValueSummaryArchive <- function(
     relative_file_name
   }, character(1))
 
-  if (!length(csv_files)) {
+  # A code summary can contain just its README. Empty value summaries retain a CSV header.
+  if (!length(csv_files) && is.null(description)) {
     csv_files <- file.path("FHIR", "FHIR_Value_Summary.csv")
-    file_name <- file.path(temp_dir, csv_files)
+    file_name <- file.path(directory, csv_files)
     dir.create(dirname(file_name), recursive = TRUE, showWarnings = FALSE)
     data.table::fwrite(
       createEmptyValueSummaryRows(),
@@ -903,14 +815,22 @@ writeValueSummaryArchive <- function(
     )
   }
 
-  if (file.exists(archive_name)) {
-    file.remove(archive_name)
+  if (!is.null(description)) {
+    writeLines(description, file.path(directory, "README.txt"), useBytes = TRUE)
+    csv_files <- c(csv_files, "README.txt")
   }
-  old_wd <- getwd()
-  on.exit(setwd(old_wd), add = TRUE)
-  setwd(temp_dir)
-  logProgress("Writing value summary archive to ", archive_name, ".")
-  utils::zip(archive_name, files = csv_files, flags = "-q")
-  logProgress("Value summary archive written to ", archive_name, ".")
-  invisible(archive_name)
+
+  invisible(file.path(directory, csv_files))
+}
+
+#' Export global value counts without changing the underlying numeric aggregates
+writeGlobalValueSummaryFiles <- function(value_summaries, directory) {
+  reports <- lapply(value_summaries, function(rows) {
+    rows <- data.table::copy(rows)
+    for (column in c("DISTINCT_VALUES", "EMPTY")) {
+      data.table::set(rows, j = column, value = formatGlobalCount(rows[[column]]))
+    }
+    rows
+  })
+  writeSummaryFiles(reports, directory)
 }
