@@ -525,6 +525,12 @@ createReport <- function(config = getConfig()) {
     isTRUE(config$include_value_datetime_columns),
     "."
   )
+  member_directory <- file.path("reports", "Database_Quality_Analysis")
+  global_root <- file.path(MODULE_DIRS$global_dir, member_directory)
+  local_root <- file.path(MODULE_DIRS$local_dir, member_directory)
+  if (file.exists(global_root) || file.exists(local_root)) {
+    stop("DQA output directory already exists for this run.", call. = FALSE)
+  }
   metadata <- loadViewMetadata(config)
   history_metadata <- if (isTRUE(config$include_value_datetime_columns)) {
     loadHistoryMetadata(config)
@@ -577,47 +583,17 @@ createReport <- function(config = getConfig()) {
   output_file <- writeExcelFile(
     sheets,
     getCountSummaryOutputFilename(config),
-    timestamp = analysis_start_time
+    subdir = member_directory, timestamp = analysis_start_time
   )
   logProgress("Calculating database quality analysis value summary.")
   value_summaries <- createValueSummaryReports(metadata, config = config)
-  value_summary_file <- writeValueSummaryArchive(
-    value_summaries,
-    config$output_filename,
-    timestamp = analysis_start_time
-  )
-  if (!file.exists(value_summary_file)) {
-    stop("Value summary archive was not created: ", value_summary_file, call. = FALSE)
-  }
-  code_summary_file <- NULL
-  local_code_summary_file <- NULL
+  writeSummaryFiles(value_summaries, file.path(global_root, "Value_Summary"))
   if (isTRUE(config$include_code_summary)) {
     logProgress("Calculating database quality analysis code summary.")
     code_summaries <- createCodeSummaryReports(metadata, config)
-    code_summary_file <- writeCodeSummaryArchive(
-      code_summaries, config$output_filename,
-      timestamp = analysis_start_time
-    )
-    if (!file.exists(code_summary_file)) {
-      stop("Code summary archive was not created: ", code_summary_file, call. = FALSE)
-    }
-    local_code_summary_file <- writeCodeSummaryArchive(
-      code_summaries, config$output_filename,
-      timestamp = analysis_start_time, target = "local"
-    )
-    if (!file.exists(local_code_summary_file)) {
-      stop("Local code summary archive was not created: ", local_code_summary_file, call. = FALSE)
-    }
+    writeCodeSummaryFiles(code_summaries, file.path(global_root, "Code_Summary"))
+    writeCodeSummaryFiles(code_summaries, file.path(local_root, "Code_Summary"), target = "local")
   }
-  logProgress(
-    "Finished report in ",
-    formatDuration(analysis_start_time),
-    ". Outputs: ",
-    output_file,
-    ", ",
-    value_summary_file,
-    if (!is.null(code_summary_file)) paste0(", ", code_summary_file, ", ", local_code_summary_file)
-  )
-
+  logProgress("Finished report in ", formatDuration(analysis_start_time), ". Workbook: ", output_file)
   invisible(result)
 }

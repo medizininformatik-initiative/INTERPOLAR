@@ -60,7 +60,7 @@ test_that("local SNOMED detail retains codes and measurements below five", {
   expect_false(any(vapply(local, function(rows) any(rows$row_type == "other (count < 5)"), logical(1))))
 })
 
-test_that("archive target masks global counts while retaining codes and exact local data", {
+test_that("code summary writer masks global counts while retaining codes and exact local data", {
   fixture <- codeSummaryFixture()
   reports <- createCodeSummaryFixtureReports(
     fixture$metadata, fixture$config,
@@ -78,15 +78,12 @@ test_that("archive target masks global counts while retaining codes and exact lo
     },
     add = TRUE
   )
-  timestamp <- as.POSIXct("2026-11-09", tz = "UTC")
-  global_zip <- writeCodeSummaryArchive(reports, "DQA", timestamp = timestamp)
-  local_zip <- writeCodeSummaryArchive(reports, "DQA", timestamp = timestamp, target = "local")
-  expect_equal(basename(local_zip), basename(global_zip))
-  expect_false(identical(local_zip, global_zip))
+  global <- file.path(root, "global", "reports", "Code_Summary")
+  local <- file.path(root, "local", "reports", "Code_Summary")
+  writeCodeSummaryFiles(reports, global)
+  writeCodeSummaryFiles(reports, local, target = "local")
   for (target in c("global", "local")) {
-    archive <- if (target == "global") global_zip else local_zip
-    folder <- file.path(root, paste0(target, "-extracted"))
-    utils::unzip(archive, exdir = folder)
+    folder <- if (target == "global") global else local
     rows <- data.table::fread(file.path(folder, "Codes", "Observation.csv"), na.strings = "")
     expect_true(any(rows$code == "r1", na.rm = TRUE))
     expect_false(any(rows$row_type == "other (count < 5)"))
@@ -99,5 +96,5 @@ test_that("archive target masks global counts while retaining codes and exact lo
     if (target == "local") expect_equal(rows[code == "r1", mean], 100)
   }
   attr(reports, "local_reports") <- NULL
-  expect_error(writeCodeSummaryArchive(reports, "DQA", target = "local"), "Local code details unavailable")
+  expect_error(writeCodeSummaryFiles(reports, local, target = "local"), "Local code details unavailable")
 })

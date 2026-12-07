@@ -185,6 +185,15 @@ test_that("database quality analysis config controls filtered scope sheets", {
 })
 
 
+test_that("the batch database selector leaves DQA options intact", {
+  args <- c("database-quality-analysis", "db-name=ip_test_pseud")
+  expect_identical(parseCommandLineConfig(args), list())
+  expect_identical(
+    parseCommandLineConfig(c(args, "count_batch_size=7", "--skip-value-datetime-columns")),
+    list(COUNT_BATCH_SIZE = 7L, INCLUDE_VALUE_DATETIME_COLUMNS = FALSE)
+  )
+})
+
 test_that("database quality analysis config can include values columns by command-line flags", {
   envir <- new.env(parent = emptyenv())
   command_arguments <- list(
@@ -1833,7 +1842,7 @@ test_that("database quality analysis excel writer uses readable column widths", 
   expect_match(sheet_xml, "customWidth=\"1\"", fixed = TRUE)
 })
 
-test_that("database quality analysis value summary writer creates zip archive", {
+test_that("database quality analysis value summary writer groups CSV files by table family", {
   old_module_dirs <- if (exists("MODULE_DIRS", envir = .GlobalEnv, inherits = FALSE)) {
     get("MODULE_DIRS", envir = .GlobalEnv)
   } else {
@@ -1877,23 +1886,10 @@ test_that("database quality analysis value summary writer creates zip archive", 
   value_summaries$patient_fe <- data.table::copy(value_summaries$observation)
   attr(value_summaries$patient_fe, "table_family") <- "Frontend"
 
-  file_name <- writeValueSummaryArchive(
-    value_summaries,
-    "Database_Quality_Analysis_Test",
-    timestamp = as.POSIXct("2026-06-19 08:00:02", tz = "UTC")
-  )
-
-  expect_true(file.exists(file_name))
-  expect_match(
-    basename(file_name),
-    "Database_Quality_Analysis_Test_Value_Summary_2026-06-19_08-00-02.zip",
-    fixed = TRUE
-  )
-  archive_files <- utils::unzip(file_name, list = TRUE)
-  expect_equal(sort(archive_files$Name), c("FHIR/observation.csv", "Frontend/patient_fe.csv"))
-  extract_dir <- tempfile("value-summary-unzip-")
-  dir.create(extract_dir)
-  utils::unzip(file_name, exdir = extract_dir)
+  extract_dir <- file.path(MODULE_DIRS$global_dir, "reports", "Value_Summary")
+  files <- writeSummaryFiles(value_summaries, extract_dir)
+  expect_true(all(file.exists(files)))
+  expect_setequal(list.files(extract_dir, recursive = TRUE), c("FHIR/observation.csv", "Frontend/patient_fe.csv"))
   written_values <- data.table::fread(file.path(extract_dir, "FHIR", "observation.csv"), sep = ",")
   frontend_values <- data.table::fread(file.path(extract_dir, "Frontend", "patient_fe.csv"), sep = ",")
   expect_equal(written_values$DISTINCT_VALUES, 2L)
@@ -1948,15 +1944,10 @@ test_that("database quality analysis value summary writer handles relative outpu
     )
   )
 
-  file_name <- writeValueSummaryArchive(
-    value_summaries,
-    "Database_Quality_Analysis_Test",
-    timestamp = as.POSIXct("2026-06-19 08:00:02", tz = "UTC")
-  )
-
-  expect_true(file.exists(file_name))
-  expect_true(grepl(normalizePath(relative_root, mustWork = TRUE), file_name, fixed = TRUE))
-  expect_equal(utils::unzip(file_name, list = TRUE)$Name, "FHIR/observation.csv")
+  folder <- file.path(MODULE_DIRS$global_dir, "reports", "Value_Summary")
+  files <- writeSummaryFiles(value_summaries, folder)
+  expect_true(all(file.exists(files)))
+  expect_equal(list.files(folder, recursive = TRUE), "FHIR/observation.csv")
 })
 
 

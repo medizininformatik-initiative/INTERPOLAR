@@ -44,7 +44,7 @@ test_that("both adult code scopes share classification and preserve counts, ages
   expect_equal(batched, reports)
 })
 
-test_that("CSV variants are selected before aggregation and written to the existing ZIP", {
+test_that("CSV variants are selected before aggregation and written to the code summary folder", {
   fixture <- codeSummaryAgeFixture()
   fixture$config$code_summary_exports$variants <- NULL
   fixture$extra_sql <- c(
@@ -72,8 +72,9 @@ test_that("CSV variants are selected before aggregation and written to the exist
     query_fun = function(query, lock_id) runCodeSummaryFixtureQuery(fixture, query)
   )
   for (target in c("global", "local")) {
-    archive <- writeCodeSummaryArchive(reports, "DQA", target = target)
-    members <- utils::unzip(archive, list = TRUE)$Name
+    folder <- file.path(root, target, "Code_Summary")
+    writeCodeSummaryFiles(reports, folder, target = target)
+    members <- list.files(folder, recursive = TRUE)
     expected <- unlist(lapply(c("all", "interpolar"), function(scope) {
       paste0("Codes/", names(reports), "_", scope, ".csv")
     }))
@@ -81,8 +82,7 @@ test_that("CSV variants are selected before aggregation and written to the exist
       paste0("Codes_no_version/", names(reports), "_", scope, "_no_version.csv")
     }))
     expect_setequal(members[endsWith(members, ".csv")], c(expected, expected_no_version))
-    output <- file.path(root, target, "unpacked")
-    utils::unzip(archive, exdir = output)
+    output <- folder
     for (scope in c("all", "interpolar")) {
       readCompact <- function(resource) {
         data.table::fread(file.path(output, "Codes_no_version", paste0(resource, "_", scope, "_no_version.csv")))
@@ -148,8 +148,9 @@ test_that("CSV variants are selected before aggregation and written to the exist
     query_fun = function(query, lock_id) stop("No unavailable scope should be queried")
   ), "Age-specific code exports skipped")
   for (target in c("global", "local")) {
-    archive <- writeCodeSummaryArchive(reports, "DQA", target = target)
-    expect_equal(utils::unzip(archive, list = TRUE)$Name, "README.txt")
+    folder <- file.path(root, "missing-age-run", target, "Code_Summary")
+    writeCodeSummaryFiles(reports, folder, target = target)
+    expect_equal(list.files(folder, recursive = TRUE), "README.txt")
   }
 })
 

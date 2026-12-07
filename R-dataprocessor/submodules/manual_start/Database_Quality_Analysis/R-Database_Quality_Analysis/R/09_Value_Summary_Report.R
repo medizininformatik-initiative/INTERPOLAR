@@ -1,4 +1,3 @@
-DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_SUFFIX <- "Value_Summary"
 DATABASE_QUALITY_ANALYSIS_TEXT_VALUE_MIN_COUNT <- 5L
 DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_COLUMNS <- c(
   "COLUMN_NAME",
@@ -778,51 +777,18 @@ getValueSummaryArchiveFolder <- function(value_summary) {
   sanitizeValueSummaryFileName(table_family)
 }
 
-#' Write the value summary archive
-#'
-#' Writes all value summary CSV files into one ZIP archive.
-writeValueSummaryArchive <- function(
-  value_summaries,
-  filename_without_extension,
-  timestamp = Sys.time(),
-  subdir = "reports",
-  target = c("global", "local"),
-  suffix = DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_SUFFIX,
-  description = NULL
-) {
-  write_started <- Sys.time()
-  target <- match.arg(target)
-  logProgress("Preparing ", suffix, " archive for ", target, ": ", length(value_summaries), " CSV tables.")
-  module_sub_dir <- file.path(
-    if (identical(target, "global")) MODULE_DIRS$global_dir else MODULE_DIRS$local_dir,
-    subdir
-  )
-  if (!dir.exists(module_sub_dir)) {
-    dir.create(module_sub_dir, recursive = TRUE)
+#' Write the summary CSVs into a fresh directory for publication
+writeSummaryFiles <- function(value_summaries, directory, description = NULL) {
+  if (!dir.create(directory, recursive = TRUE, showWarnings = FALSE)) {
+    stop("Could not create fresh summary directory: ", directory, call. = FALSE)
   }
-  archive_name <- file.path(
-    normalizePath(module_sub_dir, mustWork = TRUE),
-    paste0(
-      filename_without_extension,
-      "_",
-      suffix,
-      "_",
-      formatFilenameTimestamp(timestamp),
-      ".zip"
-    )
-  )
-
-  temp_dir <- tempfile("database-quality-analysis-value-summary-")
-  dir.create(temp_dir, recursive = TRUE)
-  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
-
   csv_files <- vapply(names(value_summaries), function(table_name) {
     archive_folder <- getValueSummaryArchiveFolder(value_summaries[[table_name]])
     relative_file_name <- file.path(
       archive_folder,
       paste0(sanitizeValueSummaryFileName(table_name), ".csv")
     )
-    file_name <- file.path(temp_dir, relative_file_name)
+    file_name <- file.path(directory, relative_file_name)
     dir.create(dirname(file_name), recursive = TRUE, showWarnings = FALSE)
     logProgress("Writing CSV ", relative_file_name, ": ", nrow(value_summaries[[table_name]]), " summary rows.")
     data.table::fwrite(
@@ -835,11 +801,10 @@ writeValueSummaryArchive <- function(
     relative_file_name
   }, character(1))
 
-  # A scoped archive with a README can intentionally contain no available CSVs.
-  # Keep the legacy placeholder for the value report without a description.
+  # A code summary can contain just its README. Empty value summaries retain a CSV header.
   if (!length(csv_files) && is.null(description)) {
     csv_files <- file.path("FHIR", "FHIR_Value_Summary.csv")
-    file_name <- file.path(temp_dir, csv_files)
+    file_name <- file.path(directory, csv_files)
     dir.create(dirname(file_name), recursive = TRUE, showWarnings = FALSE)
     data.table::fwrite(
       createEmptyValueSummaryRows(),
@@ -851,21 +816,9 @@ writeValueSummaryArchive <- function(
   }
 
   if (!is.null(description)) {
-    writeLines(description, file.path(temp_dir, "README.txt"), useBytes = TRUE)
+    writeLines(description, file.path(directory, "README.txt"), useBytes = TRUE)
     csv_files <- c(csv_files, "README.txt")
   }
 
-  if (file.exists(archive_name)) {
-    file.remove(archive_name)
-  }
-  old_wd <- getwd()
-  on.exit(setwd(old_wd), add = TRUE)
-  setwd(temp_dir)
-  logProgress("Writing ", suffix, " archive to ", archive_name, ".")
-  zip_status <- utils::zip(archive_name, files = csv_files, flags = "-q")
-  if (!identical(as.integer(zip_status), 0L) || !file.exists(archive_name)) {
-    stop("Could not write ", suffix, " archive: ", archive_name, call. = FALSE)
-  }
-  logProgress(suffix, " archive written to ", archive_name, " in ", formatDuration(write_started), ".")
-  invisible(archive_name)
+  invisible(file.path(directory, csv_files))
 }

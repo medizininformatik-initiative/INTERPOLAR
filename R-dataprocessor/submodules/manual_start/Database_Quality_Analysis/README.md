@@ -54,7 +54,7 @@ snapshot-type requirement, not missing database objects or invalid credentials.
    with all detail groups; global CSVs mask positive counts below five as `<5`.
    Medication and all three medication usage resources remain in one batch.
    IDs are deduplicated independently for totals in each scope.
-7. Write the files listed below. Each code ZIP contains the resource CSVs for
+7. Write the files listed below. Each `Code_Summary/` folder contains the resource CSVs for
    the selected variants and a README describing its actual sources, fields and counting rules.
 
 ## Output Files
@@ -65,15 +65,15 @@ toolchain version and data source. With the default configuration the ZIP contai
 
 - `Database_Quality_Analysis_Count_Summary_<analysis-start>_<run-context>.xlsx` with
   availability counts.
-- `Database_Quality_Analysis_Value_Summary_<analysis-start>_<run-context>.zip` with
+- `Value_Summary/` with
   value summary CSVs under `FHIR/` and `Frontend/`.
-- `Database_Quality_Analysis_Code_Summary_<analysis-start>_<run-context>.zip` with
+- `Code_Summary/` with
   resource CSVs under `Codes/` and `Codes_no_version/` and a `README.txt`.
   Positive counts below five appear as `<5`.
 - `run_summary.csv` and `SHA256SUMS` with the run status and file checksums.
 
-For the exact code counts and statistics, open the identically named outer ZIP
-in `outputLocal/dataprocessor/reports/`. It contains the local Code Summary ZIP,
+For the exact code counts and statistics, open the identically named ZIP
+in `outputLocal/dataprocessor/reports/`. It contains the local `Code_Summary/` folder,
 `run_summary.csv` and `SHA256SUMS`. The console log is in
 `outputLocal/dataprocessor/log/database-quality-analysis-console.log`.
 
@@ -195,11 +195,10 @@ non-empty class values outside the explicitly configured class values. Empty or
 missing class values are not counted as `Andere`. The configured system columns
 must match as well.
 
-## Value Summary ZIP
+## Value Summary folder
 
 The value summary is calculated for the table families configured in
-`VALUE_SUMMARY_TABLE_FAMILIES`, by default `FHIR` and `Frontend`. The ZIP
-archive stores CSV files below one folder per table family, for example
+`VALUE_SUMMARY_TABLE_FAMILIES`, by default `FHIR` and `Frontend`. The `Value_Summary/` folder stores CSV files below one folder per table family, for example
 `FHIR/observation.csv` and `Frontend/patient_fe.csv`. It is not
 calculated for other, detail or filtered-scope sheets.
 
@@ -259,17 +258,17 @@ The following columns or values are handled specially:
   `field_name___2`; it can be changed with `BOOLEAN_GROUP_COLUMN_PATTERN` and
   `BOOLEAN_TRUE_VALUES`.
 
-## Code Summary ZIP
+## Code Summary folder
 
 The code report reads the configured FHIR last-version views. Set
 `INCLUDE_CODE_SUMMARY = false` to disable the code reports.
 
-When both case selections are available, the code ZIP contains eight CSVs:
+When both case selections are available, `Code_Summary/Codes/` contains eight CSVs:
 Observation, Condition, Procedure and Medication for all adult main cases (suffix `_all`) and for selected adult
-IP main cases (suffix `_interpolar`), plus `README.txt`. Adulthood means
+IP main cases (suffix `_interpolar`). The description is in `Code_Summary/README.txt`. Adulthood means
 an age of at least 18 years at main-case admission.
 
-The same ZIP contains matching resource CSVs in `Codes_no_version/`, such as
+Matching resource CSVs are in `Code_Summary/Codes_no_version/`, such as
 `Condition_all_no_version.csv` and `Observation_interpolar_no_version.csv`.
 These files omit the code version. Observation also omits reference ranges and
 retains units and unit systems. Counts and measurement statistics use the
@@ -282,12 +281,10 @@ Resources with an available configured source but no selected codes still get
 CSV headers. Unavailable sources are documented with their resolved fields.
 No resource, patient or case IDs or individual measurement values are exported.
 
-Both output folders receive one code ZIP containing these CSVs. Local CSVs retain
+Both archives contain a `Code_Summary/` folder. Local CSVs retain
 every code, version, unit, reference range and available statistic, even for counts below
 five. Such combinations have `row_type = detail` in both outputs. In global CSVs,
-the resource, patient, case, Medication and medication usage count columns
-independently show `<5` for values from 1 to 4. `no_case_count` and
-`unreferenced_medication_count` retain their exact values. Zero stays `0`, counts
+all count columns independently show `<5` for values from 1 to 4. Zero stays `0`, counts
 of at least five remain exact, and unavailable counts remain empty. No
 `other (count < 5)` rows are produced. Missing source fields stay empty; a
 single measurement has a mean/median but no sample SD. Totals remain deduplicated
@@ -344,9 +341,9 @@ conflicting age groups for duplicate main Encounter IDs are excluded. Medication
 codes contribute through usage events linked to eligible main cases.
 
 If neither the age column nor the configured birthdate fallback is available,
-DQA warns and writes the code ZIP with just its README.
+DQA warns and writes only the README in `Code_Summary/`.
 An available age source with no matching cases produces header-only CSVs.
-The ZIP README records the actual age source and each selected scope.
+The Code Summary README records the actual age source and each selected scope.
 
 Encounter rows are scanned once per resource query and reduced to one compact
 lookup row per case. IP membership and age are combined there; requested CSV
@@ -410,7 +407,7 @@ Optional source-level `measurement = false` disables statistics, while
 `measurement = true` forces them, for example for numeric values stored in a text
 column. Forced values must be convertible to numbers. Without that override,
 numeric-looking text is not treated as a numeric database type. The README in
-each ZIP records the resolved fields and whether measurement handling was
+each Code Summary README records the resolved fields and whether measurement handling was
 automatic or explicitly configured.
 
 For a deliberately broader custom report, `coding = "*"` can discover imported

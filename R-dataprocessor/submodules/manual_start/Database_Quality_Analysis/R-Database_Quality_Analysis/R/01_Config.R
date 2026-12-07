@@ -25,6 +25,8 @@ getCommandArguments <- function(command_arguments = NULL) {
 #' Maps supported command-line key-value arguments to DQA config names.
 parseCommandLineConfig <- function(command_arguments = NULL) {
   command_arguments <- getCommandArguments(command_arguments)
+  # The manual-start framework validates and applies the database selector.
+  command_arguments <- command_arguments[!startsWith(command_arguments, "db-name=")]
   key_value_arguments <- command_arguments[grepl("=", command_arguments, fixed = TRUE)]
   parsed <- etlutils::initCommandLineArguments(
     argument2global_variable_name = c(

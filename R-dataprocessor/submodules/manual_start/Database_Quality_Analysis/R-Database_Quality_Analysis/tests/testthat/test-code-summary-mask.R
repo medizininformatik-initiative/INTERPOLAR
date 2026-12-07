@@ -31,9 +31,8 @@ test_that("global CSVs mask all small counts and suppress rare measurement stati
     add = TRUE
   )
   for (target in c("global", "local")) {
-    archive <- writeCodeSummaryArchive(reports, "DQA", timestamp = as.POSIXct("2026-11-12", tz = "UTC"), target = target)
-    folder <- file.path(root, paste0(target, "-csv"))
-    utils::unzip(archive, exdir = folder)
+    folder <- file.path(root, target, "Code_Summary")
+    writeCodeSummaryFiles(reports, folder, target = target)
     csvs <- list.files(file.path(folder, "Codes"), full.names = TRUE)
     expect_length(csvs, length(variants))
     for (csv in csvs) {

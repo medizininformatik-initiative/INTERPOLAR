@@ -316,9 +316,8 @@ buildCodeSummaryReports <- function(metadata, config, query_fun, table_descripti
   result
 }
 
-#' Write the code summary using the shared DQA CSV/ZIP writer
-writeCodeSummaryArchive <- function(code_summaries, filename_without_extension,
-                                    timestamp = Sys.time(), subdir = "reports", target = c("global", "local")) {
+#' Write scoped code CSVs for one audience
+writeCodeSummaryFiles <- function(code_summaries, directory, target = c("global", "local")) {
   target <- match.arg(target)
   export_variants <- attr(code_summaries, "export_variants", exact = TRUE)
   filtered <- attr(code_summaries, "filtered_reports", exact = TRUE)
@@ -376,11 +375,5 @@ writeCodeSummaryArchive <- function(code_summaries, filename_without_extension,
       report
     })
   }
-  code_summaries <- reports
-  writeValueSummaryArchive(
-    code_summaries, filename_without_extension,
-    timestamp = timestamp, subdir = subdir,
-    target = target, suffix = "Code_Summary",
-    description = description
-  )
+  writeSummaryFiles(reports, directory, description = description)
 }

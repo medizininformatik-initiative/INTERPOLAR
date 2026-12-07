@@ -197,15 +197,15 @@ test_that("code ZIP includes one CSV per resource and system/source documentatio
     },
     add = TRUE
   )
-  file <- writeCodeSummaryArchive(summaries, "DQA", timestamp = as.POSIXct("2026-11-04", tz = "UTC"))
-  contents <- utils::unzip(file, list = TRUE)$Name
+  folder <- file.path(root, "Code_Summary")
+  files <- writeCodeSummaryFiles(summaries, folder)
+  contents <- list.files(folder, recursive = TRUE)
   expect_setequal(contents[endsWith(contents, ".csv")], paste0("Codes/", names(summaries), ".csv"))
   expect_true("README.txt" %in% contents)
-  utils::unzip(file, exdir = file.path(root, "extracted"))
-  header <- data.table::fread(file.path(root, "extracted", "Codes", "Observation.csv"))
+  expect_true(all(file.exists(files)))
+  header <- data.table::fread(file.path(folder, "Codes", "Observation.csv"))
   expect_true(all(c("system", "coding_path", "unit") %in% names(header)))
-  testthat::local_mocked_bindings(zip = function(...) 1L, .package = "utils")
-  expect_error(writeCodeSummaryArchive(summaries, "FailedArchive"), "Could not write Code_Summary archive")
+  expect_error(writeCodeSummaryFiles(summaries, folder), "fresh summary directory")
 })
 
 test_that("direct medication codes survive unavailable Medication reference sources", {
