@@ -89,8 +89,8 @@ function markComment(cell, target) {
   }
 }
 
-function commentable(cell, view, type, row, column) {
-  const target = {selection: view.selection, type, row, column};
+function commentable(cell, view, type, row, column, value) {
+  const target = {selection: view.selection, type, row, column, value};
   cell.tabIndex = 0;
   cell.setAttribute('aria-haspopup', 'true');
   commentTargets.set(cell, target);
@@ -134,11 +134,16 @@ function commentLocation(target) {
   return [commentSelection(target.selection), target.type, commentCellLocation(target)].join(' · ');
 }
 
+function commentCellValue(target) {
+  return 'Zellwert: ' + (target.value || 'leer');
+}
+
 function editComment(cell) {
   editedTarget = commentTargets.get(cell);
   const existing = comments.get(commentKey(editedTarget));
   document.querySelector('#comment-selection').textContent = commentSelection(editedTarget.selection);
   document.querySelector('#comment-location').textContent = commentCellLocation(editedTarget);
+  document.querySelector('#comment-value').textContent = commentCellValue(editedTarget);
   commentInput.value = existing?.text ?? '';
   commentInput.setCustomValidity('');
   document.querySelector('#delete-comment').hidden = !existing;
@@ -195,10 +200,10 @@ function csvField(value) {
 }
 
 function downloadComments() {
-  const rows = [['Lauf', 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Kommentar']];
+  const rows = [['Lauf', 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar']];
   for (const {target, text} of comments.values()) {
     rows.push([report.run, ...fields.map(([field]) => target.selection[field]),
-      target.type, target.row, target.column, text]);
+      target.type, target.row, target.column, target.value, text]);
   }
   const csv = rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
@@ -241,9 +246,11 @@ function showCommentOverview() {
   for (const {target, text} of comments.values()) {
     const item = document.createElement('li');
     const location = document.createElement('strong');
+    const value = document.createElement('p');
     const message = document.createElement('p');
     const edit = document.createElement('button');
     location.textContent = commentLocation(target);
+    value.textContent = commentCellValue(target);
     message.textContent = text;
     edit.type = 'button';
     edit.className = 'comment-icon-button';
@@ -251,7 +258,7 @@ function showCommentOverview() {
     edit.setAttribute('aria-label', 'Kommentar bearbeiten: ' + location.textContent);
     edit.title = 'Kommentar bearbeiten';
     edit.addEventListener('click', () => goToComment(target));
-    item.append(location, edit, message);
+    item.append(location, edit, value, message);
     list.append(item);
   }
   commentOverview.showModal();
@@ -384,7 +391,11 @@ cohortHTMLTemplate <- c(
   "  column-gap:12px;border-top:1px solid #d5e0e2;padding:12px 0}",
   "#comment-list p{grid-column:1 / -1;white-space:pre-wrap;margin:0}",
   "</style>",
-  "<main><header><h1>Kohortenbeschreibung</h1><p id=\"run\"></p></header>",
+  "<main><header><h1>Kohortenbeschreibung</h1><p id=\"run\"></p>",
+  "  <p>Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
+  "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare ansehen und als CSV herunterladen.",
+  "  Lade die geprüfte CSV anschließend in die Nextcloud hoch.</p>",
+  "</header>",
   "<section class=\"filters\" aria-label=\"Auswahl\"></section>",
   "<section class=\"results\">",
   "  <div class=\"result-heading\">",
@@ -408,6 +419,7 @@ cohortHTMLTemplate <- c(
   "<div id=\"comment-editor\" class=\"comment-dialog\" role=\"dialog\" aria-labelledby=\"comment-editor-title\" hidden>",
   "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
   "  <p><span id=\"comment-selection\"></span><br><span id=\"comment-location\"></span></p>",
+  "  <p id=\"comment-value\"></p>",
   "  <form>",
   "    <textarea id=\"comment-text\" aria-label=\"Kommentar\" required></textarea>",
   "    <div class=\"comment-actions\">",
@@ -424,7 +436,7 @@ cohortHTMLTemplate <- c(
   "      aria-label=\"Übersicht schließen\" title=\"Übersicht schließen\" autofocus>×</button>",
   "  </div>",
   "  <p id=\"comment-summary\"></p>",
-  "  <p>Die CSV enthält alle unten aufgeführten Kommentare mit ihrer Zuordnung.</p>",
+  "  <p>Prüfe die Kommentare und Zellwerte vor dem CSV-Download.</p>",
   "  <div class=\"comment-actions\">",
   "    <button type=\"button\" id=\"download-comments\">CSV herunterladen</button>",
   "  </div>",
@@ -685,7 +697,7 @@ cohortHTMLTemplate <- c(
   "    cell.textContent = header;",
   "    if (header === 'Characteristic') cell.textContent = 'Excel-Zeile / ' + header;",
   "    setTooltip(cell, header, columnNotes.get(header));",
-  "    commentable(cell, view, 'Spaltenkopf', '', header);",
+  "    commentable(cell, view, 'Spaltenkopf', '', header, cell.textContent);",
   "    heading.append(cell);",
   "  }",
   "  const body = document.querySelector('tbody');",
@@ -725,18 +737,19 @@ cohortHTMLTemplate <- c(
   "      heading.append(rowNumber(excelRow), label);",
   "      setTooltip(heading, formatDates(label));",
   "      row.append(heading);",
-  "      commentable(heading, view, 'Abschnitt', excelRow, view.headers[0]);",
+  "      commentable(heading, view, 'Abschnitt', excelRow, view.headers[0], label);",
   "      for (const header of view.headers.slice(1)) {",
   "        const cell = row.insertCell();",
   "        cell.setAttribute('aria-label', header + ', Excel-Zeile ' + excelRow);",
-  "        commentable(cell, view, 'Datenzelle', excelRow, header);",
+  "        commentable(cell, view, 'Datenzelle', excelRow, header, '');",
   "      }",
   "      continue;",
   "    }",
   "    values.forEach((value, index) => {",
   "      const header = view.headers[index];",
   "      const cell = row.insertCell();",
-  "      cell.textContent = formatCell(value, header);",
+  "      const displayedValue = formatCell(value, header);",
+  "      cell.textContent = displayedValue;",
   "      if (index === 0) cell.prepend(rowNumber(excelRow));",
   "      const subgroup = /^(Overall|Cases aged|Cases with (?:male|female|gender))/i.test(label);",
   "      const fullMeasure = formatDates([measure, section, subgroup ? '' : label]",
@@ -750,7 +763,7 @@ cohortHTMLTemplate <- c(
   "      const unrounded = isProportion(value, header) ? `Ungerundet: ${value.replace('.', ',')}` : '';",
   "      const description = [value ? note : '', availability, unrounded].filter(Boolean).join('\\n');",
   "      setTooltip(cell, heading, description);",
-  "      commentable(cell, view, 'Datenzelle', excelRow, header);",
+  "      commentable(cell, view, 'Datenzelle', excelRow, header, displayedValue);",
   "    });",
   "  }",
   "  syncScrollControls();",
