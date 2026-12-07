@@ -245,9 +245,13 @@ function showCommentOverview() {
     const edit = document.createElement('button');
     location.textContent = commentLocation(target);
     message.textContent = text;
-    edit.textContent = 'Zellkommentar öffnen';
+    edit.type = 'button';
+    edit.className = 'comment-icon-button';
+    edit.textContent = '✎';
+    edit.setAttribute('aria-label', 'Kommentar bearbeiten: ' + location.textContent);
+    edit.title = 'Kommentar bearbeiten';
     edit.addEventListener('click', () => goToComment(target));
-    item.append(location, message, edit);
+    item.append(location, edit, message);
     list.append(item);
   }
   commentOverview.showModal();
@@ -371,9 +375,14 @@ cohortHTMLTemplate <- c(
   "  box-shadow:0 6px 24px #163f4833}",
   "#comment-text{display:block;width:100%;min-height:6rem;margin-top:6px;font:inherit;resize:vertical}",
   "#comment-overview{width:min(44rem,calc(100% - 24px));max-height:calc(100dvh - 24px)}",
+  ".comment-overview-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}",
+  ".comment-dialog .comment-icon-button{display:grid;place-items:center;min-width:36px;min-height:36px;",
+  "  font-size:1.35rem;line-height:1;padding:0;border:1px solid transparent;border-radius:6px;background:transparent}",
+  ".comment-dialog .comment-icon-button:hover{background:#e6eff1;border-color:#a9c5ca}",
   "#comment-list{list-style:none;padding:0;margin:0}",
-  "#comment-list li{border-top:1px solid #d5e0e2;padding:12px 0}",
-  "#comment-list p{white-space:pre-wrap}",
+  "#comment-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;",
+  "  column-gap:12px;border-top:1px solid #d5e0e2;padding:12px 0}",
+  "#comment-list p{grid-column:1 / -1;white-space:pre-wrap;margin:0}",
   "</style>",
   "<main><header><h1>Kohortenbeschreibung</h1><p id=\"run\"></p></header>",
   "<section class=\"filters\" aria-label=\"Auswahl\"></section>",
@@ -409,11 +418,14 @@ cohortHTMLTemplate <- c(
   "  </form>",
   "</div>",
   "<dialog id=\"comment-overview\" class=\"comment-dialog\" aria-labelledby=\"comment-overview-title\">",
-  "  <h2 id=\"comment-overview-title\">Kommentare des gesamten Laufs</h2>",
+  "  <div class=\"comment-overview-heading\">",
+  "    <h2 id=\"comment-overview-title\">Kommentare des gesamten Laufs</h2>",
+  "    <button type=\"button\" id=\"close-comment-overview\" class=\"comment-icon-button\"",
+  "      aria-label=\"Übersicht schließen\" title=\"Übersicht schließen\" autofocus>×</button>",
+  "  </div>",
   "  <p id=\"comment-summary\"></p>",
   "  <p>Die CSV enthält alle unten aufgeführten Kommentare mit ihrer Zuordnung.</p>",
   "  <div class=\"comment-actions\">",
-  "    <button type=\"button\" id=\"close-comment-overview\" autofocus>Schließen</button>",
   "    <button type=\"button\" id=\"download-comments\">CSV herunterladen</button>",
   "  </div>",
   "  <ul id=\"comment-list\"></ul>",
