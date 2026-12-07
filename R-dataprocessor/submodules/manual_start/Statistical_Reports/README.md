@@ -8,7 +8,8 @@ Zählung von Patienten, Fällen, Medikationsanalysen und MRPs mittels Frontend- 
 
 ### Ausgabe
 
-Es wird eine html Datei in OutputGlobal ((../outputGlobal/dataprocessor/reports/INTERPOLAR-Reporting\_*Ausführungsdatum*.html) ausgegeben:
+Das Ausleitungs-ZIP unter `outputGlobal/dataprocessor/` enthält die
+HTML-Datei `INTERPOLAR-Reporting_….html` mit folgenden Tabellen:
 
 - Darin sind mehrere Tabellen enthalten: Die erste Tabelle stellt die Kennzahlen pro Standort (letzte Zeile: "all") sowie Stations-bezogen dar. Die zweite Tabelle enthält eine zusätzliche Gruppierung nach Aufnahmewoche des jeweiligen Falls.
 

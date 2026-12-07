@@ -1,3 +1,33 @@
 # Manuelle Auswertungen
 
 Die [Übersicht der Submodule und manuellen Auswertungen](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt alle Anleitungen, einschließlich der [TOP-Studienanalyse](../../../TOP-Framework/README.md).
+
+## Release-Batch
+
+In `batch.toml` stehen die Analysen in der Reihenfolge, in der sie laufen.
+Nicht benötigte Einträge können vor dem Start auskommentiert werden. Die
+Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
+
+```sh
+docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
+```
+
+Mit `db-name=` lässt sich die reguläre Datenbank für den Batch angeben.
+`broad-consent-db-name=` wählt zusätzlich die Broad-Consent-Datenbank für die
+Kohortenbeschreibung. Die Verbindungsparameter stehen weiterhin in der
+Datenbankkonfiguration.
+
+```sh
+docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch db-name=ip_regular_pseud broad-consent-db-name=ip_bc_pseud
+```
+
+Die ZIPs liegen direkt unter `outputGlobal/dataprocessor/` und teilen
+sich den Zeitstempel des Batch-Aufrufs. Jedes ZIP enthält `run_summary.csv`
+mit freigegebenen Schrittzeiten und einer Gesamtlaufzeile sowie
+`SHA256SUMS`. Bei einem Fehler enthält das ZIP der betroffenen Analyse nur
+diese beiden Dateien. Die übrigen Analysen laufen weiter. Logs und lokale
+Ansichten liegen unter `outputLocal/dataprocessor/`.
+
+Der Batch meldet am Ende einen Fehlerstatus, falls eine Analyse fehlgeschlagen
+ist. Einzelaufrufe mit Submodulnamen verwenden dieselben Ausgabepfade und
+enthalten ebenfalls eine Run-Summary.

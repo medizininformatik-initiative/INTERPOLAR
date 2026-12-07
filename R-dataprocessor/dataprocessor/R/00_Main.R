@@ -121,7 +121,7 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
     }
 
     # Source all R scripts in the directory
-    etlutils::runLevel1(paste0("Run Dataprocessor submodule ", submodule_name), {
+    measureManualPhase("analysis", etlutils::runLevel1(paste0("Run Dataprocessor submodule ", submodule_name), {
       # Load all submodule config.toml files
       submodule_config <- etlutils::initSubmoduleConstants(dir)
       # log all configuration parameters but hide value with parameter name starts with "FHIR_"
@@ -147,7 +147,7 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
           ))
         }
       }
-    })
+    }))
 
     if (!is.null(manual_output_context)) {
       if (is.function(hooks$publish)) {
@@ -180,6 +180,9 @@ startDataprocessorModule <- function(
       stop("Invalid prepared Data Processor run directory or worker source.")
     }
     etlutils::startModule(config, prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", names(sources)))
+  } else if (!is.null(database)) {
+    run_dirs <- etlutils::createDIRS("dataprocessor", manual_output = TRUE)
+    etlutils::startModule(config, prepared_dirs = run_dirs)
   } else {
     etlutils::startModule(config)
   }
@@ -225,7 +228,7 @@ processData <- function(
   command_line_args = NULL
 ) {
   # Initialize and start module
-  config <- startDataprocessorModule(validate_config, command_line_args)
+  config <- measureManualPhase("prepare", startDataprocessorModule(validate_config, command_line_args))
   manual_start <- length(getCalledManualStartSubmoduleDirs(command_line_args)) > 0L
 
   try(etlutils::runLevel1("Run Dataprocessor", {

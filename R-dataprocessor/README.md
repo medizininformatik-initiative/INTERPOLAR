@@ -75,12 +75,14 @@ Die bisherigen Berichtsnamen bleiben als Präfix erhalten. CSV-Namen innerhalb
 von ZIP-Archiven bleiben erhalten. Unveränderte Dateien früherer Läufe und
 Ausgaben automatischer Submodule werden nicht umbenannt. Bei einem Fehler des
 Submoduls wird kein Herkunftszusatz für einen abgeschlossenen Lauf vergeben.
-Pro Submodullauf gibt es je ein ZIP für die tatsächlich erzeugten
-globalen und lokalen Ergebnisse im jeweiligen Ordner `reports`. Der Archivname
-folgt dem Schema `<Submodul>_<Herkunftszusatz>.zip`. Nach erfolgreicher
-ZIP-Prüfung werden die Einzeldateien entfernt. Im ZIP liegen sie direkt auf der
-obersten Ebene. Die Kohortenbeschreibung verwendet ein gemeinsames Archiv,
-das die Quellordner und ihre Dateinamen beibehält.
+Das Ausleitungs-ZIP liegt direkt unter `outputGlobal/dataprocessor/`.
+Sein Name folgt dem Schema `<Submodul>_<Herkunftszusatz>.zip`. Lokale
+Ausgaben liegen wie bisher unter `outputLocal/dataprocessor/`.
+
+Das ZIP enthält `run_summary.csv` mit freigegebenen Schrittzeiten und einer
+Zeile für den Gesamtlauf sowie `SHA256SUMS`. Bei einem fehlgeschlagenen Lauf
+enthält das ZIP nur diese beiden Dateien. Die Kohortenbeschreibung behält im
+ZIP ihre Quellordner und CSV-Namen bei.
 
 Die endgültigen Pfade werden nach dem Umbenennen im Laufprotokoll ausgegeben.
 

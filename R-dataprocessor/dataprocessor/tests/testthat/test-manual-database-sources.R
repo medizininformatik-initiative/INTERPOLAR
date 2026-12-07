@@ -1,6 +1,6 @@
 test_that("named sources require both databases by default and isolate explicit partial runs", {
   directory <- tempfile("manual-sources-")
-  project <- file.path(directory, "Example")
+  project <- file.path(directory, "Cohort_Description")
   dir.create(project, recursive = TRUE)
   on.exit(unlink(directory, recursive = TRUE), add = TRUE)
   base <- file.path(directory, "base.toml")
@@ -28,7 +28,7 @@ test_that("named sources require both databases by default and isolate explicit 
     .package = "dataprocessor"
   )
   run <- function(args = character()) configureManualStartDatabase(
-    list(PATH_TO_DB_CONFIG_TOML = base), c("example", args), project
+    list(PATH_TO_DB_CONFIG_TOML = base), c("cohort-description", args), project
   )
   write_config("")
   expect_error(run(), "non-empty DB_NAME")
@@ -40,6 +40,14 @@ test_that("named sources require both databases by default and isolate explicit 
   expect_setequal(connections, c("ip_regular", "ip_bc"))
   expect_equal(context, result$DB_NAME)
   expect_setequal(names(attr(result, "sources")), c("regular", "broad_consent"))
+  connections <- character()
+  cli_args <- c("db-name=ip_regular_cli", "broad-consent-db-name=ip_bc_cli")
+  result <- run(cli_args)
+  expect_setequal(connections, c("ip_regular_cli", "ip_bc_cli"))
+  expect_identical(attr(result, "sources")$regular$DB_NAME, "ip_regular_cli")
+  expect_identical(attr(result, "sources")$broad_consent$DB_NAME, "ip_bc_cli")
+  expect_identical(attr(run("db-name=ip_regular_cli"), "sources")$regular$DB_NAME, "ip_regular_cli")
+  expect_error(run(c(cli_args, "database-source=broad_consent")), "only one database override")
   expect_equal(run("database-source=broad_consent")$DB_NAME, "ip_bc")
   expect_error(run("database-source=typo"), "Unknown database-source")
   expect_error(run(rep("database-source=regular", 2)), "only once")

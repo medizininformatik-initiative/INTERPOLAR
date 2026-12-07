@@ -13,7 +13,18 @@ processDataCommandLine <- function(
   script_path,
   args = commandArgs(trailingOnly = TRUE)
 ) {
+  if ("batch" %in% args) {
+    batch_args <- args[args != "batch"]
+    if (sum(args == "batch") != 1L || any(!grepl("^(db-name|broad-consent-db-name)($|=)", batch_args))) {
+      stop("Usage: StartDataProcessor.R batch [db-name=<database>] [broad-consent-db-name=<database>]", call. = FALSE)
+    }
+    return(runAnalysisBatch(script_path, args = batch_args))
+  }
   project <- validateManualStartInvocation(args, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
+  if (length(project) && !nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB"))) {
+    analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
+    return(runManualAnalyses(script_path, setNames(list(args), analysis)))
+  }
   hooks <- loadManualSubmodule(project)
   if (is.function(hooks$run)) return(hooks$run(script_path, args))
   processData(command_line_args = args)
@@ -21,21 +32,27 @@ processDataCommandLine <- function(
 
 runManualSources <- function(script_path, args, sources, publish) {
   # Validate the selected connections before any worker can write results.
-  config <- init()
-  database <- tryCatch(
-    configureManualStartDatabase(config, args),
-    finally = etlutils::dbCloseAllConnections()
-  )
+  database <- measureManualPhase("prepare", {
+    config <- init()
+    tryCatch(
+      configureManualStartDatabase(config, args),
+      finally = etlutils::dbCloseAllConnections()
+    )
+  })
   configured <- attr(database, "sources")[sources]
   output_context <- buildManualOutputContext(
     vapply(configured, "[[", character(1), "DB_NAME"),
-    attr(database, "content_types")[sources], etlutils::getReleaseVersion(), Sys.time()
+    attr(database, "content_types")[sources], etlutils::getReleaseVersion(), manualRunTime()
   )
   run_dirs <- etlutils::createDIRS("dataprocessor")
   run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)
   for (source in sources) {
     message("Manual submodule: starting ", source, " in a fresh R process.")
-    status <- runDataProcessorWorker(script_path, c(args, paste0("database-source=", source)), run_dir)
+    worker_args <- args[!grepl("^(db-name|broad-consent-db-name)=", args)]
+    if (length(worker_args) != length(args)) {
+      worker_args <- c(worker_args, paste0("db-name=", configured[[source]]$DB_NAME))
+    }
+    status <- runDataProcessorWorker(script_path, c(worker_args, paste0("database-source=", source)), run_dir)
     if (status != 0L) {
       message("Manual submodule: ", source, " failed with exit code ", status, ".")
       return(status)

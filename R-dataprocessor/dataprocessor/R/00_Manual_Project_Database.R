@@ -22,22 +22,24 @@ getCalledManualStartSubmoduleDirs <- function(
 }
 
 # Keep database names as text; the generic CLI helper converts dates and numbers.
-getManualStartDatabaseName <- function(command_line_args) {
+getManualStartDatabaseName <- function(command_line_args, parameter = "db-name") {
+  if (!length(command_line_args)) return(NULL)
+  prefix <- paste0(parameter, "=")
   database_arguments <- command_line_args[
-    grepl("^db-name($|=)", command_line_args)
+    command_line_args == parameter | startsWith(command_line_args, prefix)
   ]
   if (!length(database_arguments)) return(NULL)
   if (
     length(database_arguments) != 1L ||
-    !startsWith(database_arguments, "db-name=") ||
-    !nzchar(trimws(sub("^db-name=", "", database_arguments)))
+    !startsWith(database_arguments, prefix) ||
+    !nzchar(trimws(substring(database_arguments, nchar(prefix) + 1L)))
   ) {
     stop(
-      "Specify db-name=<database_name> exactly once with a non-empty value.",
+      paste0("Specify ", parameter, "=<database_name> exactly once with a non-empty value."),
       call. = FALSE
     )
   }
-  sub("^db-name=", "", database_arguments)
+  substring(database_arguments, nchar(prefix) + 1L)
 }
 
 validateManualStartInvocation <- function(
@@ -56,6 +58,10 @@ validateManualStartInvocation <- function(
       ".",
       call. = FALSE
     )
+  }
+  broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
+  if (!is.null(broad_consent_name) && !identical(basename(called_submodule_dirs), "Cohort_Description")) {
+    stop("broad-consent-db-name is only valid for cohort-description.", call. = FALSE)
   }
   if (length(called_submodule_dirs)) {
     return(called_submodule_dirs)
@@ -384,19 +390,30 @@ configureManualStartDatabase <- function(
     }
   }
   database_name <- getManualStartDatabaseName(command_line_args)
-  if (!is.null(database_name) && length(source_names) > 1L) {
-    stop(
-      "Use database-source=<name> with db-name when multiple sources are configured.",
-      call. = FALSE
-    )
+  broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
+  cohort_sources <- identical(project_name, "Cohort_Description") &&
+    setequal(names(source_sections), c("regular", "broad_consent"))
+  if (!is.null(broad_consent_name) && (!cohort_sources || !"broad_consent" %in% source_names)) {
+    stop("broad-consent-db-name requires the Broad Consent cohort source.", call. = FALSE)
+  }
+  if (!is.null(database_name) && length(source_names) > 1L && !cohort_sources) {
+    stop("Use database-source=<name> with db-name when multiple sources are configured.", call. = FALSE)
+  }
+  if (!is.null(database_name) && !is.null(broad_consent_name) && identical(source_names, "broad_consent")) {
+    stop("Specify only one database override for the selected Broad Consent source.", call. = FALSE)
   }
   # Resolve and validate every selected configuration before connecting or analysing.
   databases <- setNames(lapply(source_names, function(source) {
-    db_config <- if (!is.null(database_name)) {
+    override <- if (source == "broad_consent" && !is.null(broad_consent_name)) {
+      broad_consent_name
+    } else if (length(source_names) == 1L || source == "regular") {
+      database_name
+    }
+    db_config <- if (!is.null(override)) {
       readManualStartDatabaseConfig(
         config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path,
         source = if (is.null(source_sections)) NULL else source,
-        database_name = database_name
+        database_name = override
       )
     } else if (is.null(source_sections)) {
       readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path)
