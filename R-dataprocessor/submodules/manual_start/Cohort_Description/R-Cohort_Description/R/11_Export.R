@@ -24,17 +24,38 @@ readCohortTemplate <- function(directory = cohortAssetDirectory()) {
   mapping_columns <- 24:26
   mapping_headers <- c("Metric ID", "Gender group", "Age group")
   if (
-    nrow(sheet) < 5L || ncol(sheet) < max(mapping_columns) ||
+    is.null(sheet) || nrow(sheet) < 5L || ncol(sheet) < max(mapping_columns) ||
     !identical(unname(unlist(sheet[4L, mapping_columns])), mapping_headers)
   ) {
     stop("Missing calculation columns on the expanded sheet in ", files[1L], call. = FALSE)
   }
   markers <- as.matrix(sheet[2:14])
+  invalid_markers <- which(row(markers) > 4L & !is.na(markers) & markers != "x" & markers != "–", arr.ind = TRUE)
+  if (nrow(invalid_markers)) {
+    cell <- paste0(LETTERS[invalid_markers[1L, "col"] + 1L], invalid_markers[1L, "row"])
+    stop("Invalid result marker in Excel cell ", cell, " in ", files[1L], call. = FALSE)
+  }
   marked <- !is.na(markers) & markers == "x"
   rows <- unname(which(rowSums(marked) > 0L))
   mapping <- sheet[mapping_columns]
-  if (anyNA(mapping[rows, ]) || !identical(which(!is.na(mapping[[1L]]) & seq_len(nrow(sheet)) > 4L), rows)) {
-    stop("Calculation assignments must match the marked result rows in ", files[1L], call. = FALSE)
+  assigned_rows <- which(rowSums(!is.na(mapping)) > 0L)
+  unmarked_rows <- setdiff(assigned_rows[assigned_rows > 4L], rows)
+  if (length(unmarked_rows)) {
+    stop("Calculation assignment without a result marker at Excel row ", unmarked_rows[1L], " in ", files[1L], call. = FALSE)
+  }
+  mapping <- mapping[rows, , drop = FALSE]
+  minimum <- c(1L, 0L, 0L)
+  maximum <- c(.Machine$integer.max, 3L, 3L)
+  for (i in seq_along(mapping)) {
+    values <- suppressWarnings(as.numeric(mapping[[i]]))
+    invalid <- which(!is.finite(values) | values != trunc(values) | values < minimum[i] | values > maximum[i])
+    if (length(invalid)) {
+      stop("Invalid ", mapping_headers[i], " at Excel row ", rows[invalid[1L]], " in ", files[1L],
+        ". Expected an integer from ", minimum[i], " to ", maximum[i], ".",
+        call. = FALSE
+      )
+    }
+    mapping[[i]] <- as.integer(values)
   }
   labels <- trimws(sheet[[1L]], which = "right")
   labels[is.na(labels)] <- ""
@@ -43,9 +64,9 @@ readCohortTemplate <- function(directory = cohortAssetDirectory()) {
     headers = c(labels[1L], unname(unlist(sheet[4L, 2:14]))),
     specification = data.table::data.table(
       excel_row = rows,
-      metric_row = as.integer(mapping[[1L]][rows]),
-      gender_group = as.integer(mapping[[2L]][rows]),
-      age_group = as.integer(mapping[[3L]][rows]),
+      metric_row = mapping[[1L]],
+      gender_group = mapping[[2L]],
+      age_group = mapping[[3L]],
       mask = do.call(paste0, as.data.frame(1L * marked[rows, , drop = FALSE]))
     )
   )

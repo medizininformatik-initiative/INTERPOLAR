@@ -228,7 +228,7 @@ cohortHTMLTemplate <- c(
   "    return {",
   "      'Missing Information': 'Always 0.',",
   "      N: 'All hospital cases in the respective group.',",
-  "      n: 'Cases with a documented death time during the hospital stay, including admission and discharge, or with death recorded as the discharge disposition for that case.'",
+  "      n: 'Cases with a documented death time during the hospital stay, including admission and discharge, or with death recorded as the discharge disposition for that case. If the death date is only known to the month, the entire month must fall within the stay to count based on the death date alone.'",
   "    }[header];",
   "  }",
   "  if (label === 'Female gender') return femaleNotes.get(header);",

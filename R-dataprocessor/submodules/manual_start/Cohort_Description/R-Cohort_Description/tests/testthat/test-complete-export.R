@@ -33,6 +33,45 @@ test_that("the export uses the first Excel workbook regardless of its name", {
   expect_identical(readCohortTemplate(directory), readCohortTemplate())
 })
 
+test_that("invalid Excel assignments and markers identify the original worksheet position", {
+  directory <- tempfile("cohort-template-validation-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  path <- file.path(directory, "template.xlsx")
+  workbook <- openxlsx::createWorkbook()
+  openxlsx::addWorksheet(workbook, "IP-weit (lokal expandiert)")
+  openxlsx::writeData(workbook, 1, "Characteristic")
+  openxlsx::writeData(workbook, 1, rbind(c("Metric ID", "Gender group", "Age group")),
+    startCol = 24, startRow = 4, colNames = FALSE
+  )
+  openxlsx::writeData(workbook, 1, rbind(c("Overall", "x", "x")), startRow = 8, colNames = FALSE)
+  assignment <- rbind(c(373, 0, 3))
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_identical(readCohortTemplate(directory)$specification$excel_row, 8L)
+
+  invalid <- data.frame(
+    column = c(24L, 24L, 25L, 25L, 26L, 26L),
+    value = c(373.5, 0, 4, 0.5, -1, 3.5),
+    field = rep(c("Metric ID", "Gender group", "Age group"), each = 2L)
+  )
+  for (i in seq_len(nrow(invalid))) {
+    openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+    openxlsx::writeData(workbook, 1, invalid$value[i], startCol = invalid$column[i], startRow = 8)
+    openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+    expect_error(readCohortTemplate(directory), paste0("Invalid ", invalid$field[i], " at Excel row 8"))
+  }
+
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::writeData(workbook, 1, 1, startCol = 25, startRow = 9)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "assignment without a result marker at Excel row 9")
+
+  openxlsx::writeData(workbook, 1, "X", startCol = 2, startRow = 8)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "Invalid result marker in Excel cell B8")
+})
+
 test_that("every expanded result cell is mapped and all populations are exported", {
   fixture <- cohortFixture()
   specification <- readCohortTemplate()$specification
