@@ -1,14 +1,75 @@
-#' Resolve packaged cohort assets in installed and sourced manual workflows
-#' @param name Asset file name.
-#' @return Existing asset path.
-cohortAssetPath <- function(name) {
-  path <- system.file("extdata", name, package = "CohortDescription")
-  if (!nzchar(path)) path <- file.path(
+#' Locate the template directory in installed and sourced manual workflows
+#' @return Path to the template directory.
+cohortAssetDirectory <- function() {
+  path <- system.file("extdata", package = "CohortDescription")
+  if (nzchar(path)) return(path)
+  file.path(
     "R-dataprocessor", "submodules", "manual_start",
-    "Cohort_Description", "R-Cohort_Description", "inst", "extdata", name
+    "Cohort_Description", "R-Cohort_Description", "inst", "extdata"
   )
-  if (!file.exists(path)) stop("Missing cohort asset: ", name)
-  path
+}
+
+#' Read row labels and calculation assignments from the expanded cohort worksheet
+#' @param directory Template directory containing the Excel workbook.
+#' @return Labels, column headers and the calculation specification.
+readCohortTemplate <- function(directory = cohortAssetDirectory()) {
+  files <- list.files(directory, pattern = "[.]xlsx$", full.names = TRUE, ignore.case = TRUE)
+  files <- files[file_test("-f", files)]
+  if (!length(files)) stop("No Excel cohort template found in ", directory, call. = FALSE)
+  sheet <- openxlsx::read.xlsx(
+    files[1L],
+    sheet = "IP-weit (lokal expandiert)",
+    colNames = FALSE, skipEmptyRows = FALSE, skipEmptyCols = FALSE
+  )
+  mapping_columns <- 24:26
+  mapping_headers <- c("Metric ID", "Gender group", "Age group")
+  if (
+    is.null(sheet) || nrow(sheet) < 5L || ncol(sheet) < max(mapping_columns) ||
+    !identical(unname(unlist(sheet[4L, mapping_columns])), mapping_headers)
+  ) {
+    stop("Missing calculation columns on the expanded sheet in ", files[1L], call. = FALSE)
+  }
+  markers <- as.matrix(sheet[2:14])
+  invalid_markers <- which(row(markers) > 4L & !is.na(markers) & markers != "x" & markers != "–", arr.ind = TRUE)
+  if (nrow(invalid_markers)) {
+    cell <- paste0(LETTERS[invalid_markers[1L, "col"] + 1L], invalid_markers[1L, "row"])
+    stop("Invalid result marker in Excel cell ", cell, " in ", files[1L], call. = FALSE)
+  }
+  marked <- !is.na(markers) & markers == "x"
+  rows <- unname(which(rowSums(marked) > 0L))
+  mapping <- sheet[mapping_columns]
+  assigned_rows <- which(rowSums(!is.na(mapping)) > 0L)
+  unmarked_rows <- setdiff(assigned_rows[assigned_rows > 4L], rows)
+  if (length(unmarked_rows)) {
+    stop("Calculation assignment without a result marker at Excel row ", unmarked_rows[1L], " in ", files[1L], call. = FALSE)
+  }
+  mapping <- mapping[rows, , drop = FALSE]
+  minimum <- c(1L, 0L, 0L)
+  maximum <- c(.Machine$integer.max, 3L, 3L)
+  for (i in seq_along(mapping)) {
+    values <- suppressWarnings(as.numeric(mapping[[i]]))
+    invalid <- which(!is.finite(values) | values != trunc(values) | values < minimum[i] | values > maximum[i])
+    if (length(invalid)) {
+      stop("Invalid ", mapping_headers[i], " at Excel row ", rows[invalid[1L]], " in ", files[1L],
+        ". Expected an integer from ", minimum[i], " to ", maximum[i], ".",
+        call. = FALSE
+      )
+    }
+    mapping[[i]] <- as.integer(values)
+  }
+  labels <- trimws(sheet[[1L]], which = "right")
+  labels[is.na(labels)] <- ""
+  list(
+    labels = labels,
+    headers = c(labels[1L], unname(unlist(sheet[4L, 2:14]))),
+    specification = data.table::data.table(
+      excel_row = rows,
+      metric_row = mapping[[1L]],
+      gender_group = mapping[[2L]],
+      age_group = mapping[[3L]],
+      mask = do.call(paste0, as.data.frame(1L * marked[rows, , drop = FALSE]))
+    )
+  )
 }
 
 #' Aggregate every specified expanded row from case-level features
@@ -78,29 +139,25 @@ maskCohortCounts <- function(counts) {
 }
 
 # Format the published table using the existing worksheet labels and statistics.
-writeCohortCsv <- function(labels, cells, destination, timezone) {
+writeCohortCsv <- function(template, date_rows, cells, destination, timezone) {
   rows <- as.integer(sub("^[A-Z]+", "", cells$address))
   columns <- match(substr(cells$address, 1L, 1L), LETTERS[2:14])
   values <- as.character(cells$value)
   counts <- columns <= 3L
   values[counts] <- maskCohortCounts(cells$value[counts])
-  dates <- rows %in% c(9L, 10L, 12L, 13L) & columns %in% c(7:10, 12:13) & is.finite(cells$value)
+  dates <- rows %in% date_rows & columns %in% c(7:10, 12:13) & is.finite(cells$value)
   values[dates] <- format(
     as.POSIXct((cells$value[dates] - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),
     "%Y-%m-%d %H:%M:%S",
     tz = timezone
   )
-  statistics <- matrix("", length(labels), 13L)
+  statistics <- matrix("", length(template$labels), 13L)
   statistics[cbind(rows, columns)] <- ifelse(is.na(values), "NA", values)
   result <- data.table::as.data.table(cbind(
-    Characteristic = labels[-seq_len(4L)],
+    template$labels[-seq_len(4L)],
     statistics[-seq_len(4L), , drop = FALSE]
   ))
-  data.table::setnames(result, c(
-    "Characteristic", "Missing Information", "N", "n", "Proportion (estimate)",
-    "Proportion (lower bound 95% CI)", "Proportion (upper bound 95% CI)",
-    "Median", "Q1", "Q3", "Mean", "SD", "Minimum", "Maximum"
-  ))
+  data.table::setnames(result, template$headers)
   data.table::fwrite(result, destination)
 }
 
@@ -117,8 +174,9 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
   cases[, cohort_case_index := .I]
   periods <- buildCohortPeriods(wards, source, timezone)
   populations <- assignCohortPopulations(cases, periods, timezone)
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
-  labels <- data.table::fread(cohortAssetPath("cohort_labels.csv"), colClasses = "character")$characteristic
+  template <- readCohortTemplate()
+  specification <- template$specification
+  date_rows <- specification[metric_row %in% c(9L, 10L, 12L, 13L), excel_row]
   dir.create(directory, recursive = TRUE, showWarnings = FALSE)
   fas <- c(
     "FAS 1" = "fas1", "FAS 2.1" = "fas21", "FAS 2.2" = "fas22", "FAS 3" = "fas3",
@@ -158,7 +216,7 @@ exportCohortDescription <- function(cases, wards, timezone, site, directory, sou
           ),
           paste("Ward type:", ward$ward_type, "-", ward$department)
         )
-        writeCohortCsv(labels, cells, file.path(directory, filename), timezone)
+        writeCohortCsv(template, date_rows, cells, file.path(directory, filename), timezone)
         manifest[[length(manifest) + 1L]] <- data.table::data.table(
           file = filename,
           source = source, ward = period$ward_name, phase = period$phase, fas = name,

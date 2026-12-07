@@ -22,17 +22,68 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   expect_equal(missing$m339, 0)
 })
 
+test_that("the export uses the first Excel workbook regardless of its name", {
+  directory <- tempfile("cohort-template-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  expect_error(readCohortTemplate(directory), "No Excel cohort template")
+  workbook <- list.files(cohortAssetDirectory(), pattern = "[.]xlsx$", full.names = TRUE)[1L]
+  expect_true(file.copy(workbook, file.path(directory, "a-template.xlsx")))
+  writeLines("", file.path(directory, "z-template_v99.xlsx"))
+  expect_identical(readCohortTemplate(directory), readCohortTemplate())
+})
+
+test_that("invalid Excel assignments and markers identify the original worksheet position", {
+  directory <- tempfile("cohort-template-validation-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  path <- file.path(directory, "template.xlsx")
+  workbook <- openxlsx::createWorkbook()
+  openxlsx::addWorksheet(workbook, "IP-weit (lokal expandiert)")
+  openxlsx::writeData(workbook, 1, "Characteristic")
+  openxlsx::writeData(workbook, 1, rbind(c("Metric ID", "Gender group", "Age group")),
+    startCol = 24, startRow = 4, colNames = FALSE
+  )
+  openxlsx::writeData(workbook, 1, rbind(c("Overall", "x", "x")), startRow = 8, colNames = FALSE)
+  assignment <- rbind(c(373, 0, 3))
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_identical(readCohortTemplate(directory)$specification$excel_row, 8L)
+
+  invalid <- data.frame(
+    column = c(24L, 24L, 25L, 25L, 26L, 26L),
+    value = c(373.5, 0, 4, 0.5, -1, 3.5),
+    field = rep(c("Metric ID", "Gender group", "Age group"), each = 2L)
+  )
+  for (i in seq_len(nrow(invalid))) {
+    openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+    openxlsx::writeData(workbook, 1, invalid$value[i], startCol = invalid$column[i], startRow = 8)
+    openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+    expect_error(readCohortTemplate(directory), paste0("Invalid ", invalid$field[i], " at Excel row 8"))
+  }
+
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::writeData(workbook, 1, 1, startCol = 25, startRow = 9)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "assignment without a result marker at Excel row 9")
+
+  openxlsx::writeData(workbook, 1, "X", startCol = 2, startRow = 8)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "Invalid result marker in Excel cell B8")
+})
+
 test_that("every expanded result cell is mapped and all populations are exported", {
   fixture <- cohortFixture()
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
+  specification <- readCohortTemplate()$specification
   cells <- calculateCohortCells(fixture$cases, specification)
   expect_false(anyDuplicated(cells$address) > 0)
   expect_equal(cells[address == "C6"]$value, 3)
   expect_equal(cells[address == "C7"]$value, 3)
   expect_equal(cells[address == "C28"]$value, 1)
   expect_equal(cells[address == "B28"]$value, 1)
-  expect_equal(cells[address %in% c("B2538", "C2538", "D2538")]$value, c(2, 1, 1))
-  expect_equal(cells[address %in% c("E2538", "F2538", "G2538")]$value, numeric())
+  expect_equal(cells[address %in% c("B83", "C83", "D83", "E83")]$value, c(0, 3, 1, 1 / 3))
+  expect_equal(cells[address %in% c("B2558", "C2558", "D2558")]$value, c(2, 1, 1))
+  expect_equal(cells[address %in% c("E2558", "F2558", "G2558")]$value, numeric())
   directory <- tempfile("cohort-export-")
   on.exit(unlink(directory, recursive = TRUE))
   manifest <- exportCohortDescription(fixture$cases, fixture$wards, "UTC", "test", directory)
@@ -45,6 +96,8 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(report[5L, get("Missing Information")], "0")
   expect_equal(report[2L, N], "<5")
   expect_equal(report[2L, n], "<5")
+  expect_equal(report[82L - 4L, Characteristic], "Cases deceased during hospital stay")
+  expect_equal(unlist(report[83L - 4L, .(`Missing Information`, N, n)], use.names = FALSE), c("0", "<5", "<5"))
   expect_false(any(unlist(report) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
   published <- data.table::fread(file.path(directory, "cohort_manifest.csv"))
   expect_equal(published[phase == "BS"]$cases, c(rep("<5", 4L), rep("0", 3L)))
@@ -84,7 +137,7 @@ test_that("date SD is based on elapsed time across daylight-saving changes", {
   fixture <- cohortFixture()
   cases <- fixture$cases[1:2]
   cases[, hospital_start := as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")]
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))[metric_row == 9]
+  specification <- readCohortTemplate()$specification[metric_row == 9]
   result <- calculateCohortCells(cases, specification)
   expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
 })

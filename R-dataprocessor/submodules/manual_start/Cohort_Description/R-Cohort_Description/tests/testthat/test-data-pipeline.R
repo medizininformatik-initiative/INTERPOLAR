@@ -3,7 +3,9 @@ test_that("database preparation feeds case features without per-row resource rea
   encounters <- data.table::data.table(
     enc_id = c("ward", "case"), enc_patient_ref = "Patient/p",
     enc_main_encounter_calculated_ref = "Encounter/case", enc_period_start = time + c(86400, 0),
-    enc_period_end = time + c(8, 10) * 86400, enc_class_code = "IMP"
+    enc_period_end = time + c(8, 10) * 86400, enc_class_code = "IMP",
+    enc_hospitalization_dischargedisposition_system = NA_character_,
+    enc_hospitalization_dischargedisposition_code = NA_character_
   )
   assignments <- data.table::data.table(
     patient_id = "p", encounter_id = "ward", ward_name = "A",
@@ -46,7 +48,8 @@ test_that("database preparation feeds case features without per-row resource rea
     calls <<- c(calls, resource_name)
     if (resource_name == "Patient") return(data.table::data.table(
       pat_id = "p",
-      pat_birthdate = as.Date("1980-01-01"), pat_gender = "male"
+      pat_birthdate = as.Date("1980-01-01"), pat_gender = "male",
+      pat_deceaseddatetime = "2025-01"
     ))
     expect_setequal(status_exclusion, c("planned", "cancelled", "entered-in-error"))
     data.table::data.table(
@@ -83,10 +86,48 @@ test_that("database preparation feeds case features without per-row resource rea
   expect_equal(calls, c("Patient", "Encounter"))
   expect_equal(nrow(result$cases), 1L)
   expect_equal(result$cases$m360, 1L)
+  expect_false(result$cases$m373)
   expect_equal(result$cases$m339, 1L)
   expect_false(result$cases$m359)
   expect_equal(result$cases$code_cutoff, time + 2 * 86400)
   expect_true(result$cases$has_qualifying_manual_mrp)
   expect_equal(result$cases$m76, 0)
   expect_setequal(names(result$quality), c("check", "count"))
+})
+
+test_that("a coded hospital death overrides an inconclusive month without duplicating cases", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  first <- data.table::data.table(
+    patient_id = c("p", "q", "r"), case_id = c("a", "b", "c"), ward_name = "A",
+    encounter_id = paste0("ward", 1:3), enc_period_start = time, enc_period_end = time + 86400,
+    m364 = FALSE
+  )
+  encounters <- data.table::data.table(
+    enc_id = c("a", "a", "b", "c", "ward3"), enc_patient_ref = paste0("Patient/", c("p", "p", "q", "r", "r")),
+    enc_period_start = time, enc_period_end = time + c(NA, NA, 86400, 86400, 86400),
+    enc_hospitalization_dischargedisposition_system = c(
+      "http://fhir.de/CodeSystem/dkgev/EntlassungsgrundErsteUndZweiteStelle", NA,
+      "http://terminology.hl7.org/CodeSystem/discharge-disposition", "other",
+      "http://terminology.hl7.org/CodeSystem/discharge-disposition"
+    ),
+    enc_hospitalization_dischargedisposition_code = c("07", NA, "exp", "exp", "exp")
+  )
+  patients <- data.table::data.table(
+    pat_id = c("p", "q", "r"), pat_birthdate = as.Date("1980-01-01"), pat_gender = "male",
+    pat_deceaseddatetime = c("2025-01", NA, NA)
+  )
+  result <- buildCohortCases(first, first, encounters, patients, "UTC")
+  expect_identical(result[order(case_id)]$m373, c(TRUE, TRUE, FALSE))
+})
+
+test_that("death dates and snapshot months respect hospital stay boundaries", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  expect_identical(classifyCohortHospitalDeaths(
+    rep(time, 6), time + c(rep(86400, 5), NA),
+    time + c(0, 86400, -1, 86401, NA, NA), "UTC"
+  ), c(TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  expect_identical(classifyCohortHospitalDeaths(
+    rep(time, 6), time + c(86400, 31 * 86400, 86400, 86400, NA, 0),
+    c("2025-01", "2025-01", "2024-12", "2025-02", "2025-01", "2025-01"), "UTC"
+  ), c(FALSE, TRUE, FALSE, FALSE, FALSE, FALSE))
 })

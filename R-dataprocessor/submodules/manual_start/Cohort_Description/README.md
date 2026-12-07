@@ -114,3 +114,12 @@ The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
 visible with a warning above it. The file check summary lists paths for
 changed and missing files. The checksum list records the SHA-256 digest
 and relative path for each exported CSV.
+
+### Maintain the cohort template
+
+Keep one Excel workbook in `R-Cohort_Description/inst/extdata`. The export
+uses the first `.xlsx` it finds, regardless of its filename. In
+`IP-weit (lokal expandiert)`, the labels are in column A and the `x` markers
+in B–N select the statistics to export. Columns X–Z identify the metric,
+gender group and age group for each result row. A group of 0 includes all
+cases for that dimension.

@@ -93,7 +93,7 @@ test_that("BC export includes all seven FAS for both studies, including empty su
 })
 
 test_that("cohort entry rejects an incomplete full-source configuration before analysis", {
-  script <- normalizePath(file.path(dirname(dirname(cohortAssetPath("cohort_rows.csv"))), "..", "..", "Start.R"), mustWork = TRUE)
+  script <- normalizePath(file.path(cohortAssetDirectory(), "..", "..", "..", "Start.R"), mustWork = TRUE)
   testthat::local_mocked_bindings(runLevel2 = function(description, code) force(code), .package = "etlutils")
   called <- character()
   env <- list2env(list(
@@ -117,7 +117,7 @@ test_that("workbook counts cases and stored MRPs in each timing group", {
     ),
     first_meda_mrps = c(2L, 3L, 1L, 0L, 6L, 0L, 0L)
   )
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
+  specification <- readCohortTemplate()$specification
   specification <- specification[metric_row %in% 365:372]
   cells <- calculateCohortCells(cases, specification)
   expect_equal(cells[startsWith(address, "D")]$value, c(2, 1, 0, 1, 5, 1, 0, 6))
