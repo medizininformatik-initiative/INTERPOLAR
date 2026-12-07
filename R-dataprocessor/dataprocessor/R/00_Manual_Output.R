@@ -131,3 +131,52 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
   }
   invisible(NULL)
 }
+
+# Publish a local view and a checked archive of the submodule's CSV files.
+publishManualCsvOutput <- function(module_dirs, name, output_context, member_directory,
+                                   members, render_html = NULL, obsolete_files = character()) {
+  member_root <- file.path(module_dirs$global_dir, member_directory)
+  hashes <- vapply(members, function(path) digest::digest(file = path, algo = "sha256"), character(1))
+  checksum_path <- file.path(member_root, "SHA256SUMS")
+  writeLines(paste(hashes, substring(members, nchar(member_root) + 2L), sep = "  "), checksum_path)
+
+  html_path <- NULL
+  if (!is.null(render_html)) {
+    local_dir <- file.path(module_dirs$local_dir, member_directory)
+    dir.create(local_dir, recursive = TRUE, showWarnings = FALSE)
+    html_file <- paste0(name, "_", output_context, ".html")
+    html_path <- file.path(local_dir, html_file)
+    if (file.exists(html_path)) stop("Manual HTML filename collision: ", html_path, call. = FALSE)
+    temporary_html <- tempfile(".manual-", tmpdir = local_dir)
+    on.exit(unlink(temporary_html), add = TRUE)
+    render_html(temporary_html)
+  }
+
+  archiveManualOutputs(
+    c(members, checksum_path), module_dirs, name, output_context, member_directory,
+    keep_files = TRUE
+  )
+  if (!is.null(html_path) && !file.rename(temporary_html, html_path)) {
+    stop("Could not publish the local manual HTML: ", html_path, call. = FALSE)
+  }
+  loose_files <- c(members, checksum_path, obsolete_files[file.exists(obsolete_files)])
+  if (!all(file.remove(loose_files))) {
+    stop("Could not remove the loose manual output files.", call. = FALSE)
+  }
+
+  # Only descend into real directories of the current run.
+  removeEmptyChildren <- function(directory) {
+    for (child in list.dirs(directory, full.names = TRUE, recursive = FALSE)) {
+      if (!identical(Sys.readlink(child), "")) next
+      removeEmptyChildren(child)
+      if (
+        !length(list.files(child, all.files = TRUE, no.. = TRUE)) &&
+        unlink(child, recursive = TRUE) != 0L
+      ) {
+        stop("Could not remove empty manual output directory: ", child, call. = FALSE)
+      }
+    }
+  }
+  removeEmptyChildren(module_dirs$global_dir)
+  invisible(html_path)
+}

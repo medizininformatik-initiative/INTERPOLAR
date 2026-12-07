@@ -114,11 +114,10 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
 
     # Capture only this manual run's reports; automatic module outputs keep their names.
     manual_output_context <- NULL
-    cohort_output <- identical(submodule_name, "Cohort_Description")
-    grouped_worker <- cohort_output && nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR"))
-    if (dir %in% manual_start_submodule_dirs && !grouped_worker) {
+    if (dir %in% manual_start_submodule_dirs && !nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_DIR"))) {
+      hooks <- loadManualSubmodule(dir)
       manual_output_context <- getManualOutputContext()
-      if (!cohort_output) previous_outputs <- getManualOutputFiles(MODULE_DIRS)
+      if (!is.function(hooks$publish)) previous_outputs <- getManualOutputFiles(MODULE_DIRS)
     }
 
     # Source all R scripts in the directory
@@ -151,8 +150,8 @@ runSubmodules <- function(command_line_args = NULL, database_source = NULL, data
     })
 
     if (!is.null(manual_output_context)) {
-      if (cohort_output) {
-        archiveCohortManualOutput(MODULE_DIRS, database_source, manual_output_context)
+      if (is.function(hooks$publish)) {
+        hooks$publish(MODULE_DIRS, database_source, manual_output_context)
       } else {
         named_outputs <- nameManualOutputs(previous_outputs, MODULE_DIRS, manual_output_context)
         archiveManualOutputs(named_outputs, MODULE_DIRS, submodule_name, manual_output_context)

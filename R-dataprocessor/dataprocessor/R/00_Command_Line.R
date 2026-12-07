@@ -1,30 +1,31 @@
-# Run the full cohort command with fresh R heaps and reuse the existing
-# single-source command in each worker.
+# A manual submodule can opt into a grouped command and custom publication.
+loadManualSubmodule <- function(project) {
+  if (!length(project)) return(NULL)
+  entry <- file.path(project, "manual", "Run.R")
+  if (!file.exists(entry)) return(NULL)
+  hooks <- new.env(parent = environment(loadManualSubmodule))
+  hooks$project <- normalizePath(project, mustWork = TRUE)
+  sys.source(entry, hooks)
+  hooks
+}
+
 processDataCommandLine <- function(
   script_path,
   args = commandArgs(trailingOnly = TRUE)
 ) {
   project <- validateManualStartInvocation(args, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
-  if (
-    !identical(basename(project), "Cohort_Description") ||
-    any(startsWith(args, "database-source="))
-  ) {
-    return(processData(command_line_args = args))
-  }
+  hooks <- loadManualSubmodule(project)
+  if (is.function(hooks$run)) return(hooks$run(script_path, args))
+  processData(command_line_args = args)
+}
 
-  config_path <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
-  sources <- if (file.exists(config_path)) names(RcppTOML::parseToml(config_path)$sources) else NULL
-  if (!setequal(sources, c("regular", "broad_consent"))) {
-    return(processData(command_line_args = args))
-  }
-
-  # Validate both connections before any worker can write results.
+runManualSources <- function(script_path, args, sources, publish) {
+  # Validate the selected connections before any worker can write results.
   config <- init()
   database <- tryCatch(
     configureManualStartDatabase(config, args),
     finally = etlutils::dbCloseAllConnections()
   )
-  sources <- c("regular", "broad_consent")
   configured <- attr(database, "sources")[sources]
   output_context <- buildManualOutputContext(
     vapply(configured, "[[", character(1), "DB_NAME"),
@@ -33,14 +34,14 @@ processDataCommandLine <- function(
   run_dirs <- etlutils::createDIRS("dataprocessor")
   run_dir <- normalizePath(run_dirs$local_dir, mustWork = TRUE)
   for (source in sources) {
-    message("Cohort Description: starting ", source, " in a fresh R process.")
+    message("Manual submodule: starting ", source, " in a fresh R process.")
     status <- runDataProcessorWorker(script_path, c(args, paste0("database-source=", source)), run_dir)
     if (status != 0L) {
-      message("Cohort Description: ", source, " failed with exit code ", status, ".")
+      message("Manual submodule: ", source, " failed with exit code ", status, ".")
       return(status)
     }
   }
-  archiveCohortManualOutput(run_dirs, sources, output_context)
+  publish(run_dirs, sources, output_context)
   0L
 }
 
