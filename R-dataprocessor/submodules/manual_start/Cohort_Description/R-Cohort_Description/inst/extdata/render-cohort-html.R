@@ -105,6 +105,10 @@ function closeCommentMenu() {
 function openCommentMenu(event, cell) {
   if (!commentTargets.has(cell)) return;
   event.preventDefault();
+  if (!commentEditor.hidden) {
+    commentInput.focus({preventScroll: true});
+    return;
+  }
   hideTooltip();
   menuCell = cell;
   const target = commentTargets.get(cell);
@@ -132,8 +136,34 @@ function editComment(cell) {
   commentInput.setCustomValidity('');
   document.querySelector('#delete-comment').hidden = !existing;
   editedCell = cell;
-  commentEditor.showModal();
-  commentInput.focus();
+  commentEditor.hidden = false;
+  positionCommentEditor();
+  commentInput.focus({preventScroll: true});
+}
+
+function positionCommentEditor() {
+  if (commentEditor.hidden) return;
+  const gap = 8;
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  const maxLeft = Math.max(gap, width - commentEditor.offsetWidth - gap);
+  const maxTop = Math.max(gap, height - commentEditor.offsetHeight - gap);
+  const anchor = editedCell.isConnected ? editedCell : openOverview;
+  const cell = anchor.getBoundingClientRect();
+  const table = viewport.getBoundingClientRect();
+  const x = Math.max(table.left, cell.left);
+  const y = Math.max(table.top, Math.min(cell.bottom, table.bottom));
+  const above = Math.min(cell.top, table.bottom) - commentEditor.offsetHeight - gap;
+  const top = y + gap <= maxTop || above < gap ? y + gap : above;
+  commentEditor.style.left = Math.max(gap, Math.min(x, maxLeft)) + 'px';
+  commentEditor.style.top = Math.max(gap, Math.min(top, maxTop)) + 'px';
+}
+
+function closeCommentEditor() {
+  commentEditor.hidden = true;
+  (editedCell.isConnected ? editedCell : openOverview).focus({preventScroll: true});
+  editedCell = undefined;
+  editedTarget = undefined;
 }
 
 function updateCommentOverviewButton() {
@@ -147,7 +177,7 @@ function storeComment(text) {
   else comments.set(key, {target, text});
   markComment(editedCell, target);
   updateCommentOverviewButton();
-  commentEditor.close();
+  closeCommentEditor();
 }
 
 function csvField(value) {
@@ -191,6 +221,10 @@ async function goToComment(target) {
 }
 
 function showCommentOverview() {
+  if (!commentEditor.hidden) {
+    commentInput.focus({preventScroll: true});
+    return;
+  }
   const list = document.querySelector('#comment-list');
   list.replaceChildren();
   document.querySelector('#comment-summary').textContent = comments.size
@@ -223,10 +257,16 @@ viewport.addEventListener('keydown', event => {
 });
 viewport.addEventListener('scroll', closeCommentMenu, {passive: true});
 window.addEventListener('resize', closeCommentMenu);
+window.addEventListener('scroll', positionCommentEditor, {capture: true, passive: true});
+window.addEventListener('resize', positionCommentEditor);
+new ResizeObserver(positionCommentEditor).observe(commentEditor);
 document.addEventListener('pointerdown', event => {
   if (event.target !== commentMenu) closeCommentMenu();
 });
-commentMenu.addEventListener('blur', closeCommentMenu);
+// Safari can move focus away from a button before dispatching its click.
+document.addEventListener('focusin', event => {
+  if (event.target !== commentMenu && event.target !== menuCell) closeCommentMenu();
+});
 commentMenu.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     const cell = menuCell;
@@ -250,8 +290,10 @@ document.querySelector('#comment-editor form').addEventListener('submit', event 
 });
 commentInput.addEventListener('input', () => commentInput.setCustomValidity(''));
 document.querySelector('#delete-comment').addEventListener('click', () => storeComment(null));
-document.querySelector('#cancel-comment').addEventListener('click', () => commentEditor.close());
-commentEditor.addEventListener('close', () => editedCell?.focus({preventScroll: true}));
+document.querySelector('#cancel-comment').addEventListener('click', closeCommentEditor);
+commentEditor.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeCommentEditor();
+});
 openOverview.addEventListener('click', showCommentOverview);
 document.querySelector('#close-comment-overview').addEventListener('click', () => commentOverview.close());
 document.querySelector('#download-comments').addEventListener('click', downloadComments);
@@ -318,8 +360,9 @@ cohortHTMLTemplate <- c(
   ".comment-marker{color:#006173;font-size:.8em;margin-inline-start:.35em}",
   ".comment-dialog{color:#142d34;background:white;border:1px solid #a9c5ca;border-radius:10px;padding:20px;overflow:auto;overflow-wrap:anywhere}",
   ".comment-dialog::backdrop{background:#142d3440}",
-  "#comment-editor{margin:auto 0 auto auto;width:min(27rem,100%);max-width:100%;max-height:100dvh}",
-  "#comment-text{display:block;width:100%;min-height:8rem;margin-top:6px;font:inherit;resize:vertical}",
+  "#comment-editor{position:fixed;z-index:6;width:min(27rem,calc(100% - 16px));max-height:calc(100% - 16px);",
+  "  box-shadow:0 6px 24px #163f4833}",
+  "#comment-text{display:block;width:100%;min-height:6rem;margin-top:6px;font:inherit;resize:vertical}",
   "#comment-overview{width:min(44rem,calc(100% - 24px));max-height:calc(100dvh - 24px)}",
   "#comment-list{list-style:none;padding:0;margin:0}",
   "#comment-list li{border-top:1px solid #d5e0e2;padding:12px 0}",
@@ -346,19 +389,19 @@ cohortHTMLTemplate <- c(
   "</section>",
   "</main>",
   "<button type=\"button\" id=\"comment-menu\" hidden></button>",
-  "<dialog id=\"comment-editor\" class=\"comment-dialog\" aria-labelledby=\"comment-editor-title\">",
+  "<div id=\"comment-editor\" class=\"comment-dialog\" role=\"dialog\" aria-labelledby=\"comment-editor-title\" hidden>",
   "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
   "  <p id=\"comment-location\"></p>",
   "  <form>",
   "    <label for=\"comment-text\">Kommentar</label>",
-  "    <textarea id=\"comment-text\" required autofocus></textarea>",
+  "    <textarea id=\"comment-text\" required></textarea>",
   "    <div class=\"comment-actions\">",
   "      <button type=\"submit\">Kommentar übernehmen</button>",
   "      <button type=\"button\" id=\"delete-comment\">Löschen</button>",
   "      <button type=\"button\" id=\"cancel-comment\">Abbrechen</button>",
   "    </div>",
   "  </form>",
-  "</dialog>",
+  "</div>",
   "<dialog id=\"comment-overview\" class=\"comment-dialog\" aria-labelledby=\"comment-overview-title\">",
   "  <h2 id=\"comment-overview-title\">Kommentare des gesamten Laufs</h2>",
   "  <p id=\"comment-summary\"></p>",
