@@ -180,6 +180,9 @@ startDataprocessorModule <- function(
       stop("Invalid prepared Data Processor run directory or worker source.")
     }
     etlutils::startModule(config, prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", names(sources)))
+  } else if (!is.null(database)) {
+    run_dirs <- etlutils::createDIRS("dataprocessor", manual_output = TRUE)
+    etlutils::startModule(config, prepared_dirs = run_dirs)
   } else {
     etlutils::startModule(config)
   }

@@ -23,11 +23,10 @@ getModuleDirNames <- function(module_name) {
   global_dir <- fhircrackr::pastep(global_dir, module_name)
   local_dir <- fhircrackr::pastep(local_dir, module_name)
 
-  if (identical(module_name, "dataprocessor")) global_results_dir_names <- character()
-
   cache_root <- local_dir
   batch_job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")
-  if (identical(module_name, "dataprocessor") && nzchar(batch_job)) {
+  manual_output <- identical(module_name, "dataprocessor") && nzchar(batch_job)
+  if (manual_output) {
     if (!grepl("^[a-z][a-z0-9-]*$", batch_job)) {
       stop("Invalid Data Processor batch job.", call. = FALSE)
     }
@@ -45,7 +44,8 @@ getModuleDirNames <- function(module_name) {
     local_results_dir_names,
     global_results_dir_names,
     local_cache_dir_name,
-    local_full_cache_dir_name
+    local_full_cache_dir_name,
+    manual_output
   )
 }
 
@@ -125,18 +125,22 @@ getMaxDirCount <- function() {
 #'
 #' @param module_name name of the module
 #' @param showWarnings logical; should the warnings on failure be shown?
+#' @param manual_output Use the manual analysis layout with ZIP-only global output.
 #'
 #' @export
-createDIRS <- function(module_name, showWarnings = FALSE) {
+createDIRS <- function(module_name, showWarnings = FALSE, manual_output = FALSE) {
   module_dirs <- getModuleDirNames(module_name)
+  module_dirs$manual_output <- manual_output ||
+    (identical(module_name, "dataprocessor") && nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")))
   max_dir_count <- getMaxDirCount()
   module_dirs$last_global_dir <- renameWithCreationTimeIfDirExists(module_dirs$global_dir, max_dir_count)
   module_dirs$last_local_dir <- renameWithCreationTimeIfDirExists(module_dirs$local_dir, max_dir_count)
-  if (!length(module_dirs$global_results_dir_names)) {
+  if (module_dirs$manual_output) {
     dir.create(module_dirs$global_dir, recursive = TRUE, showWarnings = showWarnings)
-  }
-  for (dir_name in module_dirs$global_results_dir_names) {
-    dir.create(paste0(module_dirs$global_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
+  } else {
+    for (dir_name in module_dirs$global_results_dir_names) {
+      dir.create(paste0(module_dirs$global_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
+    }
   }
   for (dir_name in module_dirs$local_results_dir_names) {
     dir.create(paste0(module_dirs$local_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
@@ -198,7 +202,7 @@ combineBundlePaths <- function(path) {
   fhircrackr::pastep(getBundlesDirectory(), path)
 }
 
-#' Save the Clock history locally and, for other modules, an abridged copy globally.
+#' Save the Clock history locally and, for regular runs, an abridged copy globally.
 #'
 #' @param filename_without_extension A character vector of length one.
 #' @param clock A `Clock` object. Defaults to the global environment `Clock` object `clock_`.
@@ -206,7 +210,7 @@ combineBundlePaths <- function(path) {
 #' @export
 savePerformance <- function(filename_without_extension = "Performance_informations", clock = getClock()) {
   clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$local_dir, "performance", filename_without_extension), hide_errors = FALSE)
-  if (!identical(MODULE_DIRS$module_name, "dataprocessor")) {
+  if (!isTRUE(MODULE_DIRS$manual_output)) {
     clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$global_dir, "performance", filename_without_extension), hide_errors = TRUE)
   }
 }

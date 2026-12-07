@@ -33,7 +33,9 @@ runAnalysisBatch <- function(
 # Single invocations and the release batch use the same isolation and publication.
 runManualAnalyses <- function(script_path, commands) {
   started <- as.POSIXct(floor(as.numeric(Sys.time())), origin = "1970-01-01", tz = "UTC")
-  module_dirs <- etlutils::createDIRS("dataprocessor")
+  # Load the configured retention limit before rotating any result directories.
+  init()
+  module_dirs <- etlutils::createDIRS("dataprocessor", manual_output = TRUE)
   local_dir <- file.path(module_dirs$local_dir, ".work")
   global_dir <- module_dirs$global_dir
   dir.create(local_dir, recursive = TRUE)
@@ -61,6 +63,12 @@ runManualAnalyses <- function(script_path, commands) {
       publishBatchArchives(job_dir, global_dir)
     }
     local_published <- publishBatchLocalFiles(job_dir, module_dirs$local_dir, analysis)
+    if (!local_published) {
+      warning(
+        "Some local files for ", analysis, " remain in ", normalizePath(job_dir, mustWork = TRUE),
+        call. = FALSE
+      )
+    }
     if (is.null(failure)) {
       if (local_published) unlink(job_dir, recursive = TRUE)
       return(FALSE)

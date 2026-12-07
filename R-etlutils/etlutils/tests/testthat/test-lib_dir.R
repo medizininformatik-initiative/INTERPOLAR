@@ -101,13 +101,16 @@ test_that("workers share prepared module directories and the next standalone run
     writeLines(source, file.path(directory, "cohort_manifest.csv"))
     cat("Source:", source, "\n")
   }
-  run_dirs <- createDIRS("dataprocessor")
+  run_dirs <- createDIRS("dataprocessor", manual_output = TRUE)
   expect_length(list.files(run_dirs$global_dir, all.files = TRUE, no.. = TRUE), 0L)
   for (source in c("broad_consent", "regular")) {
     startModule(list(), prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", source))
     tryCatch(write_report(source), finally = endLogging())
   }
 
+  savePerformance()
+  expect_false(dir.exists(file.path(run_dirs$global_dir, "performance")))
+  expect_true(file.exists(file.path(run_dirs$local_dir, "performance", "Performance_informations.tsv")))
   reports <- file.path("reports", "cohort_description", c("broad_consent", "regular"), "cohort_manifest.csv")
   logs <- file.path("log", c("dataprocessor-broad_consent-log.txt", "dataprocessor-regular-log.txt"))
   expect_true(all(file.exists(file.path(run_dirs$global_dir, reports))))
@@ -127,7 +130,11 @@ test_that("workers share prepared module directories and the next standalone run
   expect_true(file.exists(file.path(archived$local_dir, "log", "dataprocessor-log.txt")))
   savePerformance()
   expect_true(file.exists(file.path(archived$local_dir, "performance", "Performance_informations.tsv")))
-  expect_length(list.files(archived$global_dir, all.files = TRUE, no.. = TRUE), 0L)
+  expect_true(file.exists(file.path(archived$global_dir, "performance", "Performance_informations.tsv")))
+  expect_setequal(
+    list.dirs(archived$global_dir, full.names = FALSE, recursive = FALSE),
+    c("performance", "requests", "tables", "reports")
+  )
 })
 
 test_that("batch workers isolate Data Processor output from single analysis runs", {

@@ -76,11 +76,19 @@ test_that("project database selection precedes module startup", {
       calls <<- c(calls, "database")
       expect_equal(module_config, config)
       expect_equal(command_line_args, "statistical-reports")
+      list(DB_NAME = "example_snapshot")
     },
     .package = "dataprocessor"
   )
   testthat::local_mocked_bindings(
-    startModule = function(module_config) {
+    createDIRS = function(module_name, manual_output) {
+      calls <<- c(calls, "prepare")
+      expect_identical(module_name, "dataprocessor")
+      expect_true(manual_output)
+      list(manual_output = TRUE)
+    },
+    startModule = function(module_config, prepared_dirs) {
+      expect_identical(prepared_dirs, list(manual_output = TRUE))
       calls <<- c(calls, "start")
       expect_equal(module_config, config)
     },
@@ -92,7 +100,7 @@ test_that("project database selection precedes module startup", {
     command_line_args = "statistical-reports"
   )
 
-  expect_equal(calls, c("init", "database", "start"))
+  expect_equal(calls, c("init", "database", "prepare", "start"))
   expect_equal(result, config)
 })
 

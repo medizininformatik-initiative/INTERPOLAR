@@ -12,9 +12,17 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
     file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml")
   )
 
+  # Start at the default and load a larger site limit through the parent entry point.
+  rlang::local_bindings(MAX_DIR_COUNT = 5L, .env = .GlobalEnv)
+  testthat::local_mocked_bindings(init = function() {
+    assign("MAX_DIR_COUNT", 8L, envir = .GlobalEnv)
+    invisible(list(MAX_DIR_COUNT = 8L))
+  })
   testthat::local_mocked_bindings(
     getReleaseVersion = function() "2.2.2",
-    createDIRS = function(module_name) {
+    createDIRS = function(module_name, manual_output) {
+      expect_true(manual_output)
+      expect_identical(etlutils:::getMaxDirCount(), 8L)
       dirs <- list(global_dir = "outputGlobal/dataprocessor", local_dir = "outputLocal/dataprocessor")
       dir.create(dirs$global_dir, recursive = TRUE)
       dir.create(file.path(dirs$local_dir, "log"), recursive = TRUE)
@@ -72,6 +80,15 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   unlink(c("outputLocal", "outputGlobal"), recursive = TRUE)
   expect_identical(processDataCommandLine("worker.R", "statistical-reports"), 1L)
   expect_length(list.files(global), 1L)
+
+  unlink(c("outputLocal", "outputGlobal"), recursive = TRUE)
+  testthat::local_mocked_bindings(publishBatchLocalFiles = function(...) FALSE)
+  expect_warning(
+    result <- processDataCommandLine("worker.R", "cohort-description"),
+    "remain in .*[/]cohort-description"
+  )
+  expect_identical(result, 0L)
+  expect_true(dir.exists("outputLocal/dataprocessor/.work/cohort-description"))
 })
 
 test_that("batch configuration rejects unknown and repeated analyses before running", {
