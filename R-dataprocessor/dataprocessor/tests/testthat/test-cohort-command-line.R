@@ -32,11 +32,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
       calls <<- c(calls, source)
       if (source == failed_source) 137L else 0L
     },
-    archiveCohortManualOutput = function(module_dirs, sources, output_context) {
-      expect_setequal(sources, c("regular", "broad_consent"))
-      calls <<- c(calls, "archive")
-      archived_context <<- output_context
-    },
+    loadManualSubmodule = function(project) hooks,
     processData = function(command_line_args) {
       calls <<- c(calls, "direct")
       0L
@@ -52,6 +48,14 @@ test_that("the full cohort command checks both sources and runs one worker per s
     },
     .package = "etlutils"
   )
+  hooks <- new.env(parent = asNamespace("dataprocessor"))
+  hooks$project <- project
+  sys.source(testthat::test_path("../../../submodules/manual_start/Cohort_Description/manual/Run.R"), hooks)
+  hooks$publish <- function(module_dirs, sources, output_context) {
+    expect_identical(sources, c("regular", "broad_consent"))
+    calls <<- c(calls, "archive")
+    archived_context <<- output_context
+  }
   run <- function(...) processDataCommandLine("StartDataProcessor.R", c("cohort-description", ...))
   expect_equal(run(), 0L)
   expect_identical(calls[1:3], c("preflight", "close", "prepare"))

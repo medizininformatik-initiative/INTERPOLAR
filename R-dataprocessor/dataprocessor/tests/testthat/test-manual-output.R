@@ -157,3 +157,20 @@ test_that("an archive can preserve relative report paths and filenames", {
   expect_setequal(utils::unzip(archive, list = TRUE)$Name, c("source-a/result.csv", "source-b/result.csv"))
   expect_false(any(file.exists(files)))
 })
+
+test_that("a manual CSV export can publish a checked ZIP without an HTML renderer", {
+  root <- tempfile("manual-csv-")
+  on.exit(unlink(root, recursive = TRUE))
+  module_dirs <- list(global_dir = file.path(root, "global"), local_dir = file.path(root, "local"))
+  member_directory <- file.path("reports", "example")
+  member_root <- file.path(module_dirs$global_dir, member_directory)
+  dir.create(member_root, recursive = TRUE)
+  csv <- file.path(member_root, "result.csv")
+  writeLines(c("count", "5"), csv)
+
+  expect_null(publishManualCsvOutput(module_dirs, "Example", "context", member_directory, csv))
+  zip <- file.path(module_dirs$global_dir, "reports", "Example_context.zip")
+  expect_setequal(utils::unzip(zip, list = TRUE)$Name, c("result.csv", "SHA256SUMS"))
+  expect_false(dir.exists(member_root))
+  expect_false(dir.exists(module_dirs$local_dir))
+})

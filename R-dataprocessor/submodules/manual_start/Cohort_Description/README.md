@@ -99,7 +99,7 @@ Broad Consent diagnostics folder.
 
 ### Recreate the HTML from an extracted ZIP
 
-Copy `R-dataprocessor/dataprocessor/inst/extdata/render-cohort-html.R` into
+Copy `R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R` into
 the directory containing `SHA256SUMS` and the extracted source directories.
 With R and the packages `data.table`, `jsonlite`, `base64enc` and `digest` installed,
 run this command from that directory:
