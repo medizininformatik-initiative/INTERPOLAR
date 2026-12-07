@@ -106,3 +106,10 @@ runLoggedQuery <- function(query, query_fun = etlutils::dbGetReadOnlyQuery,
   )
   result
 }
+
+#' Format counts for a global report while preserving missing values
+formatGlobalCount <- function(counts) {
+  result <- as.character(counts)
+  result[counts %in% 1:4] <- "<5"
+  result
+}

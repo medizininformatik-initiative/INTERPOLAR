@@ -1714,7 +1714,7 @@ test_that("database quality analysis excel sheets hide FHIR-only meta dates for 
   ) %in% names(sheets$Frontend)))
 })
 
-test_that("database quality analysis excel sheets leave zero counts empty", {
+test_that("database quality analysis excel sheets distinguish measured zero counts from missing counts", {
   result <- data.table::data.table(
     TABLE_NAME = "observation",
     COLUMN_NAME = "obs_id",
@@ -1734,7 +1734,7 @@ test_that("database quality analysis excel sheets leave zero counts empty", {
 
   sheets <- splitResultForExcel(result)
 
-  expect_true(is.na(sheets$FHIR[["count per resource_id"]][[1]]))
+  expect_identical(sheets$FHIR[["count per resource_id"]][[1]], 0L)
   expect_equal(sheets$FHIR[["count per PID"]][[1]], 1L)
   expect_true(is.na(sheets$FHIR[["count per Fall-Id"]][[1]]))
 })

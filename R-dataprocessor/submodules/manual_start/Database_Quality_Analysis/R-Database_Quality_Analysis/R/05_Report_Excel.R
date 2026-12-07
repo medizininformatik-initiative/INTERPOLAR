@@ -326,6 +326,8 @@ createMetadataSheet <- function(
     data.table::data.table(PROPERTY = property, VALUE = as.character(value))
   }
 
+  add_count <- function(property, value) add_row(property, formatGlobalCount(value))
+
   result_rows_by_family <- result[, .N, by = TABLE_FAMILY][order(TABLE_FAMILY)]
   table_counts_by_family <- unique(result[, .(TABLE_FAMILY, TABLE_NAME)])[
     ,
@@ -353,23 +355,23 @@ createMetadataSheet <- function(
     add_row("count batch size", config$count_batch_size),
     add_row("value datetime columns enabled", isTRUE(config$include_value_datetime_columns)),
     add_row("value import datetime column", config$value_import_datetime_column),
-    add_row("grouping overrides", nrow(config$grouping_overrides)),
-    add_row("source views", data.table::uniqueN(source_metadata$VIEW_NAME)),
-    add_row("source columns", nrow(source_metadata)),
-    add_row("source columns with description", nrow(commented_columns)),
-    add_row("report rows", nrow(result))
+    add_count("grouping overrides", nrow(config$grouping_overrides)),
+    add_count("source views", data.table::uniqueN(source_metadata$VIEW_NAME)),
+    add_count("source columns", nrow(source_metadata)),
+    add_count("source columns with description", nrow(commented_columns)),
+    add_count("report rows", nrow(result))
   )
 
   for (row_index in seq_len(nrow(table_counts_by_family))) {
     family_row <- table_counts_by_family[row_index]
-    rows <- c(rows, list(add_row(
+    rows <- c(rows, list(add_count(
       paste0("tables in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
   }
   for (row_index in seq_len(nrow(result_rows_by_family))) {
     family_row <- result_rows_by_family[row_index]
-    rows <- c(rows, list(add_row(
+    rows <- c(rows, list(add_count(
       paste0("report rows in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
@@ -400,20 +402,6 @@ splitResultForExcel <- function(result) {
     Frontend = result[TABLE_FAMILY == "Frontend", ..non_fhir_output_columns],
     Other = result[TABLE_FAMILY == "Other", ..non_fhir_output_columns]
   )
-  sheets <- lapply(sheets, function(sheet) {
-    for (count_column in DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS) {
-      if (!count_column %in% names(sheet)) {
-        next
-      }
-      data.table::set(
-        sheet,
-        i = which(!is.na(sheet[[count_column]]) & sheet[[count_column]] == 0L),
-        j = count_column,
-        value = NA_integer_
-      )
-    }
-    sheet
-  })
   sheets[vapply(sheets, nrow, integer(1)) > 0L]
 }
 
@@ -455,7 +443,8 @@ writeExcelFile <- function(
   filename_without_extension,
   timestamp = Sys.time(),
   subdir = "reports",
-  target = c("global", "local")
+  target = c("global", "local"),
+  count_columns = DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS
 ) {
   target <- match.arg(target)
   module_sub_dir <- file.path(
@@ -486,6 +475,18 @@ writeExcelFile <- function(
     }
     openxlsx::addWorksheet(workbook, sheet_name)
     openxlsx::writeData(workbook, sheet_name, sheet, colNames = TRUE)
+    # Write literal text for small counts. Other count cells keep their numeric Excel type.
+    if (target == "global") {
+      for (column in intersect(count_columns, names(sheet))) {
+        small <- which(sheet[[column]] %in% 1:4)
+        if (!length(small)) next
+        for (rows in split(small, cumsum(c(TRUE, diff(small) != 1L)))) {
+          openxlsx::writeData(workbook, sheet_name, rep("<5", length(rows)),
+            startCol = match(column, names(sheet)), startRow = rows[1L] + 1L, colNames = FALSE
+          )
+        }
+      }
+    }
     datetime_columns <- match(DATABASE_QUALITY_ANALYSIS_VALUE_DATETIME_COLUMNS, names(sheet))
     datetime_columns <- datetime_columns[!is.na(datetime_columns)]
     if (length(datetime_columns) && nrow(sheet)) {
@@ -583,11 +584,15 @@ createReport <- function(config = getConfig()) {
   output_file <- writeExcelFile(
     sheets,
     getCountSummaryOutputFilename(config),
-    subdir = member_directory, timestamp = analysis_start_time
+    subdir = member_directory, timestamp = analysis_start_time,
+    count_columns = c(
+      DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS,
+      unlist(lapply(config$resource_detail_sheets, "[[", "count_group_count_columns"), use.names = FALSE)
+    )
   )
   logProgress("Calculating database quality analysis value summary.")
   value_summaries <- createValueSummaryReports(metadata, config = config)
-  writeSummaryFiles(value_summaries, file.path(global_root, "Value_Summary"))
+  writeGlobalValueSummaryFiles(value_summaries, file.path(global_root, "Value_Summary"))
   if (isTRUE(config$include_code_summary)) {
     logProgress("Calculating database quality analysis code summary.")
     code_summaries <- createCodeSummaryReports(metadata, config)

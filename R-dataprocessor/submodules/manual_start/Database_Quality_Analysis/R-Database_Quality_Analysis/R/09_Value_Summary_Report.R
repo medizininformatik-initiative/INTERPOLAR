@@ -48,10 +48,10 @@ formatValueCounts <- function(values, counts, min_count = DATABASE_QUALITY_ANALY
   if (length(common_indexes)) {
     common_order <- order(-counts[common_indexes], values[common_indexes])
     common_indexes <- common_indexes[common_order]
-    parts <- paste0(formatValueCountLabel(values[common_indexes]), ": ", counts[common_indexes])
+    parts <- paste0(formatValueCountLabel(values[common_indexes]), ": ", formatGlobalCount(counts[common_indexes]))
   }
   if (rare_count > 0L) {
-    parts <- c(parts, paste0("Other (count < ", min_count, "): ", rare_count))
+    parts <- c(parts, paste0("Other (count < ", min_count, "): ", formatGlobalCount(rare_count)))
   }
   paste(parts, collapse = "; ")
 }
@@ -821,4 +821,16 @@ writeSummaryFiles <- function(value_summaries, directory, description = NULL) {
   }
 
   invisible(file.path(directory, csv_files))
+}
+
+#' Export global value counts without changing the underlying numeric aggregates
+writeGlobalValueSummaryFiles <- function(value_summaries, directory) {
+  reports <- lapply(value_summaries, function(rows) {
+    rows <- data.table::copy(rows)
+    for (column in c("DISTINCT_VALUES", "EMPTY")) {
+      data.table::set(rows, j = column, value = formatGlobalCount(rows[[column]]))
+    }
+    rows
+  })
+  writeSummaryFiles(reports, directory)
 }

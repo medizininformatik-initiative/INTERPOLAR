@@ -72,6 +72,10 @@ toolchain version and data source. With the default configuration the ZIP contai
   Positive counts below five appear as `<5`.
 - `run_summary.csv` and `SHA256SUMS` with the run status and file checksums.
 
+Across the global workbook and summary CSVs, counts from 1 to 4 appear as `<5`.
+Measured zeros appear as `0`; unavailable counts are blank. This also applies to the
+combined count of rare values in `VALUE_COUNTS`.
+
 For the exact code counts and statistics, open the identically named ZIP
 in `outputLocal/dataprocessor/reports/`. It contains the local `Code_Summary/` folder,
 `run_summary.csv` and `SHA256SUMS`. The console log is in

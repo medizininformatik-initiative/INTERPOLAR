@@ -39,3 +39,41 @@ test_that("DQA publishes one checked archive per audience with relative member p
     }
   }
 })
+
+test_that("published DQA workbook and value CSV mask counts and preserve measurements", {
+  project <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis")
+  root <- tempfile("dqa-counts-")
+  on.exit(unlink(root, recursive = TRUE))
+  dirs <- list(global_dir = file.path(root, "global"), local_dir = file.path(root, "local"))
+  writer <- new.env(parent = environment())
+  writer$MODULE_DIRS <- dirs
+  for (script in list.files(file.path(project, "R-Database_Quality_Analysis", "R"), pattern = "[.]R$", full.names = TRUE)) {
+    sys.source(script, writer)
+  }
+
+  counts <- c(0:5, NA_integer_)
+  expected <- c("0", rep("<5", 4), "5", NA_character_)
+  subdir <- file.path("reports", basename(project))
+  sheet <- data.table::data.table(TABLE_NAME = "example", COLUMN_NAME = letters[1:7])
+  sheet[, `:=`("count per PID" = counts, "IMP" = rev(counts))]
+  writer$writeExcelFile(list(FHIR = sheet), "Count", subdir = subdir, count_columns = c("count per PID", "IMP"))
+  values <- data.table::data.table(DISTINCT_VALUES = counts, EMPTY = rev(counts), MIN = counts)
+  values[, VALUE_COUNTS := vapply(counts, function(count) {
+    writer$formatValueCounts(c("1: 2", "rare"), c(5L, count))
+  }, character(1))]
+  writer$writeGlobalValueSummaryFiles(list(example = values), file.path(dirs$global_dir, subdir, "Value_Summary"))
+  loadManualSubmodule(project)$publish(dirs, NULL, "test")
+  out <- file.path(root, "extracted")
+  utils::unzip(file.path(dirs$global_dir, "Database_Quality_Analysis_test.zip"), exdir = out)
+  workbook <- openxlsx::read.xlsx(list.files(out, pattern = "[.]xlsx$", full.names = TRUE))
+  expect_identical(workbook[[3L]], expected)
+  expect_identical(workbook$IMP, rev(expected))
+  csv <- data.table::fread(file.path(out, "Value_Summary", "FHIR", "example.csv"), na.strings = "")
+  expect_identical(csv$DISTINCT_VALUES, expected)
+  expect_identical(csv$EMPTY, rev(expected))
+  expect_identical(csv$MIN, counts)
+  expect_identical(csv$VALUE_COUNTS, c(
+    "'1: 2': 5", rep("'1: 2': 5; Other (count < 5): <5", 4),
+    "'1: 2': 5; 'rare': 5", "'1: 2': 5"
+  ))
+})

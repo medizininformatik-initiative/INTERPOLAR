@@ -367,10 +367,7 @@ writeCodeSummaryFiles <- function(code_summaries, directory, target = c("global"
       }
       count_columns <- grep("^count$|_count$", names(report), value = TRUE)
       for (column in count_columns) {
-        values <- report[[column]]
-        masked <- as.character(values)
-        masked[!is.na(values) & values > 0 & values < 5] <- "<5"
-        data.table::set(report, j = column, value = masked)
+        data.table::set(report, j = column, value = formatGlobalCount(report[[column]]))
       }
       report
     })
