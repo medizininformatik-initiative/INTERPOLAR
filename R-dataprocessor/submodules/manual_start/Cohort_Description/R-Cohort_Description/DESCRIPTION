@@ -11,7 +11,8 @@ Roxygen: list(markdown = TRUE)
 Imports:
     etlutils,
     data.table,
-    dataprocessor
+    dataprocessor,
+    openxlsx
 Suggests:
     testthat (>= 3.0.0)
 Config/testthat/edition: 3

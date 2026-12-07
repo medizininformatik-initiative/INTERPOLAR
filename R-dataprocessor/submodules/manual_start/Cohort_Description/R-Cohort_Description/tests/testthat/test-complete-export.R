@@ -22,9 +22,20 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   expect_equal(missing$m339, 0)
 })
 
+test_that("the export uses the first Excel workbook regardless of its name", {
+  directory <- tempfile("cohort-template-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  expect_error(readCohortTemplate(directory), "No Excel cohort template")
+  workbook <- list.files(cohortAssetDirectory(), pattern = "[.]xlsx$", full.names = TRUE)[1L]
+  expect_true(file.copy(workbook, file.path(directory, "a-template.xlsx")))
+  writeLines("", file.path(directory, "z-template_v99.xlsx"))
+  expect_identical(readCohortTemplate(directory), readCohortTemplate())
+})
+
 test_that("every expanded result cell is mapped and all populations are exported", {
   fixture <- cohortFixture()
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))
+  specification <- readCohortTemplate()$specification
   cells <- calculateCohortCells(fixture$cases, specification)
   expect_false(anyDuplicated(cells$address) > 0)
   expect_equal(cells[address == "C6"]$value, 3)
@@ -87,7 +98,7 @@ test_that("date SD is based on elapsed time across daylight-saving changes", {
   fixture <- cohortFixture()
   cases <- fixture$cases[1:2]
   cases[, hospital_start := as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")]
-  specification <- data.table::fread(cohortAssetPath("cohort_rows.csv"), colClasses = c(mask = "character"))[metric_row == 9]
+  specification <- readCohortTemplate()$specification[metric_row == 9]
   result <- calculateCohortCells(cases, specification)
   expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
 })
