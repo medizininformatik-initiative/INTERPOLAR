@@ -23,6 +23,7 @@ prepareCohortDescription <- function() {
     column_names = c(
       "enc_id", "enc_patient_ref", "enc_main_encounter_calculated_ref",
       "enc_period_start", "enc_period_end", "enc_type_system", "enc_type_code", "enc_class_code", "enc_status",
+      "enc_hospitalization_dischargedisposition_system", "enc_hospitalization_dischargedisposition_code",
       intersect("enc_age_at_admission", available_columns)
     )
   )

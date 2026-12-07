@@ -5,7 +5,8 @@ cohortFixture <- function() {
     ward_name = "A", age = c(40, 65, 30), gender = c("male", "female", NA_character_),
     hospital_start = time, hospital_end = time + 10 * 86400,
     ip_start = time + 86400, ip_end = time + 8 * 86400,
-    m15 = 1, m17 = 2, m18 = 1, m43 = 10, m62 = 7, m360 = c(2L, 0L, 0L), m364 = c(TRUE, FALSE, NA)
+    m15 = 1, m17 = 2, m18 = 1, m43 = 10, m62 = 7, m360 = c(2L, 0L, 0L),
+    m364 = c(TRUE, FALSE, NA), m373 = c(TRUE, FALSE, FALSE)
   )
   contacts <- data.table::data.table(
     patient_id = "p", case_id = "c",

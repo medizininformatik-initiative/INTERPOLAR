@@ -1,3 +1,25 @@
+classifyCohortHospitalDeaths <- function(admission, discharge, death, timezone) {
+  result <- rep(FALSE, length(discharge))
+  # Snapshot months are stored as YYYY-MM text. A partly overlapping month
+  # could place the death on either side of admission or discharge.
+  month <- grepl("^\\d{4}-\\d{2}$", as.character(death))
+  exact <- which(!is.na(death) & !month)
+  death_time <- death[exact]
+  if (is.character(death_time)) {
+    death_time <- lubridate::ymd_hms(death_time, truncated = 3, tz = timezone, quiet = TRUE)
+  }
+  inside <- death_time >= admission[exact] & death_time <= discharge[exact]
+  result[exact[which(inside)]] <- TRUE
+
+  if (any(month)) {
+    first <- as.POSIXct(paste0(death[month], "-01"), tz = timezone, format = "%Y-%m-%d")
+    next_month <- lubridate::ceiling_date(first, "month", change_on_boundary = TRUE)
+    contained <- admission[month] <= first & discharge[month] >= next_month
+    result[which(month)[which(contained)]] <- TRUE
+  }
+  result
+}
+
 #' Build one case record from the first known IP stay and hospital Encounter
 #' @param first First-contact selections.
 #' @param contacts All linked known IP assignments.
@@ -19,6 +41,14 @@ buildCohortCases <- function(first, contacts, encounters, patients, timezone) {
   hospital <- hospital[case_id %in% first$case_id]
   if (anyDuplicated(hospital, by = c("patient_id", "case_id")))
     stop("Conflicting hospital intervals or admission ages.")
+  death_dispositions <- unique(e[enc_id %in% hospital$case_id & (
+    (enc_hospitalization_dischargedisposition_system %in%
+      "http://fhir.de/CodeSystem/dkgev/EntlassungsgrundErsteUndZweiteStelle" &
+      enc_hospitalization_dischargedisposition_code %in% "07") |
+      (enc_hospitalization_dischargedisposition_system %in%
+        "http://terminology.hl7.org/CodeSystem/discharge-disposition" &
+        enc_hospitalization_dischargedisposition_code %in% "exp")
+  ), .(patient_id, case_id = enc_id)])
   cases <- merge(
     first[, .(patient_id, case_id, ward_name, encounter_id,
       ip_start = enc_period_start, ip_end = enc_period_end, m364
@@ -27,10 +57,15 @@ buildCohortCases <- function(first, contacts, encounters, patients, timezone) {
   )
   patients <- unique(data.table::as.data.table(patients)[
     ,
-    .(patient_id = pat_id, birthdate = pat_birthdate, gender = pat_gender)
+    .(patient_id = pat_id, birthdate = pat_birthdate, gender = pat_gender, pat_deceaseddatetime)
   ])
   if (anyDuplicated(patients$patient_id)) stop("Conflicting patient demographics.")
   cases <- merge(cases, patients, by = "patient_id", all.x = TRUE, sort = FALSE)
+  cases[, m373 := classifyCohortHospitalDeaths(
+    hospital_start, hospital_end, pat_deceaseddatetime, timezone
+  )]
+  cases[death_dispositions, on = .(patient_id, case_id), m373 := TRUE]
+  cases[, pat_deceaseddatetime := NULL]
   # Use exact admission ages from snapshots; raw databases use the same
   # 365.25-day convention as the established reporting/snapshot calculations.
   if (!has_snapshot_age) cases[, age := floor(as.numeric(difftime(as.Date(hospital_start, tz = timezone),
@@ -63,7 +98,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     contacts[, case_id := etlutils::fhirdataExtractIDs(enc_main_encounter_calculated_ref, unique = FALSE)]
     first <- selectFirstCohortContacts(contacts, timezone)
     patients <- getResourcesFromDB(
-      "Patient", c("pat_id", "pat_birthdate", "pat_gender"),
+      "Patient", c("pat_id", "pat_birthdate", "pat_gender", "pat_deceaseddatetime"),
       unique(first$patient_id)
     )
     if (!is.null(prepared$diagnostic_dir)) {

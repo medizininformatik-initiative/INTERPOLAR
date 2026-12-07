@@ -12,7 +12,9 @@ test_that("preparation reads known assignments through the shared read-only util
     enc_period_end = as.POSIXct("2026-01-10", tz = "UTC"),
     enc_type_system = "http://fhir.de/CodeSystem/Kontaktebene",
     enc_type_code = "versorgungsstellenkontakt",
-    enc_class_code = "IMP", enc_status = c("finished", "onleave")
+    enc_class_code = "IMP", enc_status = c("finished", "onleave"),
+    enc_hospitalization_dischargedisposition_system = NA_character_,
+    enc_hospitalization_dischargedisposition_code = NA_character_
   )
   testthat::local_mocked_bindings(
     dbGetTableColumnTypes = function(...) data.frame(column_name = names(encounters)),
