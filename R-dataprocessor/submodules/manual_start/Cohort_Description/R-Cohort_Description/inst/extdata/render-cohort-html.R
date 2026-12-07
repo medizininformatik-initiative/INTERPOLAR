@@ -122,16 +122,23 @@ function openCommentMenu(event, cell) {
   commentMenu.focus({preventScroll: true});
 }
 
+function commentSelection({source, ward, phase, fas}) {
+  return [sourceNames[source] ?? source, ward, phase, fas].filter(Boolean).join(' · ');
+}
+
+function commentCellLocation(target) {
+  return target.row === '' ? target.column : 'Excel-Zeile ' + target.row + ' · ' + target.column;
+}
+
 function commentLocation(target) {
-  const selection = target.selection;
-  return [sourceNames[selection.source] ?? selection.source, selection.ward, selection.phase, selection.fas,
-    target.type, target.row === '' ? '' : 'Excel-Zeile ' + target.row, target.column].filter(Boolean).join(' · ');
+  return [commentSelection(target.selection), target.type, commentCellLocation(target)].join(' · ');
 }
 
 function editComment(cell) {
   editedTarget = commentTargets.get(cell);
   const existing = comments.get(commentKey(editedTarget));
-  document.querySelector('#comment-location').textContent = commentLocation(editedTarget);
+  document.querySelector('#comment-selection').textContent = commentSelection(editedTarget.selection);
+  document.querySelector('#comment-location').textContent = commentCellLocation(editedTarget);
   commentInput.value = existing?.text ?? '';
   commentInput.setCustomValidity('');
   document.querySelector('#delete-comment').hidden = !existing;
@@ -391,10 +398,9 @@ cohortHTMLTemplate <- c(
   "<button type=\"button\" id=\"comment-menu\" hidden></button>",
   "<div id=\"comment-editor\" class=\"comment-dialog\" role=\"dialog\" aria-labelledby=\"comment-editor-title\" hidden>",
   "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
-  "  <p id=\"comment-location\"></p>",
+  "  <p><span id=\"comment-selection\"></span><br><span id=\"comment-location\"></span></p>",
   "  <form>",
-  "    <label for=\"comment-text\">Kommentar</label>",
-  "    <textarea id=\"comment-text\" required></textarea>",
+  "    <textarea id=\"comment-text\" aria-label=\"Kommentar\" required></textarea>",
   "    <div class=\"comment-actions\">",
   "      <button type=\"submit\">Kommentar übernehmen</button>",
   "      <button type=\"button\" id=\"delete-comment\">Löschen</button>",
