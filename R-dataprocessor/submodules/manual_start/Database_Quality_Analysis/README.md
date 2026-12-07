@@ -25,7 +25,7 @@ projects is `R-dataprocessor/submodules/manual_start/database_example.toml`.
 
 ## Output Files
 
-Each run writes two artifacts to `outputGlobal/dataprocessor/reports`:
+The export ZIP in `outputGlobal/dataprocessor/` contains two analysis artifacts:
 
 - `Database_Quality_Analysis_Count_Summary_<analysis-start>.xlsx`: Excel workbook with
   availability counts.

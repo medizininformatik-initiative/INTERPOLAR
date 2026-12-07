@@ -102,6 +102,7 @@ test_that("workers share prepared module directories and the next standalone run
     cat("Source:", source, "\n")
   }
   run_dirs <- createDIRS("dataprocessor")
+  expect_length(list.files(run_dirs$global_dir, all.files = TRUE, no.. = TRUE), 0L)
   for (source in c("broad_consent", "regular")) {
     startModule(list(), prepared_dirs = run_dirs, log_prefix = paste0("dataprocessor-", source))
     tryCatch(write_report(source), finally = endLogging())
@@ -124,6 +125,9 @@ test_that("workers share prepared module directories and the next standalone run
   expect_true(all(file.exists(file.path(archived$last_local_dir, logs))))
   expect_false(any(file.exists(file.path(archived$global_dir, reports))))
   expect_true(file.exists(file.path(archived$local_dir, "log", "dataprocessor-log.txt")))
+  savePerformance()
+  expect_true(file.exists(file.path(archived$local_dir, "performance", "Performance_informations.tsv")))
+  expect_length(list.files(archived$global_dir, all.files = TRUE, no.. = TRUE), 0L)
 })
 
 test_that("batch workers isolate Data Processor output from single analysis runs", {

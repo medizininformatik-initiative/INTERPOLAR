@@ -280,8 +280,8 @@ und sicher aufbewahrt werden.
 
 | Datei | Ablage | Verwendung |
 | --- | --- | --- |
-| `WP8_Fallvignetten_Import.csv` | `outputGlobal/dataprocessor/reports` | Import in das eigenständige WP8-REDCap-Projekt |
-| `WP8_Fallvignetten_Import.xlsx` | `outputGlobal/dataprocessor/reports` | Kontrolle; inhaltlich identisch zur CSV |
+| `WP8_Fallvignetten_Import.csv` | Ausleitungs-ZIP in `outputGlobal/dataprocessor/` | Import in das eigenständige WP8-REDCap-Projekt |
+| `WP8_Fallvignetten_Import.xlsx` | Ausleitungs-ZIP in `outputGlobal/dataprocessor/` | Kontrolle; inhaltlich identisch zur CSV |
 | `WP8_Fallvignetten_ID_Mapping.xlsx` | `outputLocal/dataprocessor/data` | Ausschließlich lokale Rückverfolgung |
 
 Die CSV wird UTF-8-kodiert, mit BOM, Spaltenüberschriften und leeren Feldern

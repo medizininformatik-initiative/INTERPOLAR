@@ -16,7 +16,7 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
     getReleaseVersion = function() "2.2.2",
     createDIRS = function(module_name) {
       dirs <- list(global_dir = "outputGlobal/dataprocessor", local_dir = "outputLocal/dataprocessor")
-      dir.create(file.path(dirs$global_dir, "reports"), recursive = TRUE)
+      dir.create(dirs$global_dir, recursive = TRUE)
       dir.create(file.path(dirs$local_dir, "log"), recursive = TRUE)
       dirs
     },
@@ -26,7 +26,7 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   writeLines(c(
     "analysis <- commandArgs(trailingOnly = TRUE)[[1L]]",
     'job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")',
-    'reports <- file.path("outputLocal", "dataprocessor", ".work", job, "staging", "reports")',
+    'reports <- file.path("outputLocal", "dataprocessor", ".work", job, "staging")',
     "dir.create(reports, recursive = TRUE)",
     "setwd(reports)",
     'writeLines("count", "result.csv")',
@@ -37,15 +37,16 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   ), "worker.R")
 
   expect_identical(processDataCommandLine("worker.R", "batch"), 1L)
-  global <- "outputGlobal/dataprocessor/reports"
+  global <- "outputGlobal/dataprocessor"
   archives <- list.files(global, pattern = "[.]zip$")
   expect_length(archives, 3L)
+  expect_setequal(list.files(global), archives)
   failed_archive <- grep("^Statistical_Reports_", archives, value = TRUE)
   success <- setdiff(archives, failed_archive)
   expect_setequal(sub("_.*", "", success), c("cohort-description", "database-quality-analysis"))
   expect_length(unique(regmatches(archives, regexpr("[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9-]{8}", archives))), 1L)
   expect_length(list.files(
-    "outputLocal/dataprocessor/.work/statistical-reports/staging/reports",
+    "outputLocal/dataprocessor/.work/statistical-reports/staging",
     pattern = "[.]zip$"
   ), 1L)
   expect_false(file.exists(file.path(global, "batch_errors.csv")))

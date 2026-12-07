@@ -68,7 +68,7 @@ it shows file x of y for the current source, station, study and FAS.
 ## Results
 
 A successful run creates one `Cohort_Description_*.zip` in
-`outputGlobal/dataprocessor/reports/`. The ZIP contains the aggregate CSV tables,
+`outputGlobal/dataprocessor/`. The ZIP contains the aggregate CSV tables,
 a manifest and quality summary for each source, and `SHA256SUMS` for the CSVs.
 A full run contains both `regular/` and `broad_consent/`. A partial run contains
 the selected source. Extract the ZIP and run `shasum -a 256 -c SHA256SUMS` from

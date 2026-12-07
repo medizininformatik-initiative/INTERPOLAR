@@ -111,7 +111,7 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
     if (!length(members)) {
       next
     }
-    report_dir <- file.path(output_dir, "reports")
+    report_dir <- if (target == "global") output_dir else file.path(output_dir, "reports")
     dir.create(report_dir, recursive = TRUE, showWarnings = FALSE)
     destination <- file.path(report_dir, paste0(submodule_name, "_", output_context, ".zip"))
     writeCheckedManualZip(
@@ -140,7 +140,7 @@ publishManualCsvOutput <- function(module_dirs, name, output_context, member_dir
     if (file.exists(html_path)) stop("Manual HTML filename collision: ", html_path, call. = FALSE)
     temporary_html <- tempfile(".manual-", tmpdir = local_dir)
     on.exit(unlink(temporary_html), add = TRUE)
-    render_html(temporary_html)
+    measureManualPhase("render", render_html(temporary_html))
   }
 
   archiveManualOutputs(
@@ -172,16 +172,77 @@ publishManualCsvOutput <- function(module_dirs, name, output_context, member_dir
   invisible(html_path)
 }
 
-# Only operational fields that are safe to transfer belong in this file.
+# Only these phase identifiers are accepted for external release.
+manualRunPhases <- c("prepare", "analysis", "render")
+
+manualStepsPath <- function() {
+  job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")
+  if (!grepl("^[a-z][a-z0-9-]*$", job)) return(NULL)
+  file.path("outputLocal", "dataprocessor", ".work", job, "steps.csv")
+}
+
+measureManualPhase <- function(phase, code) {
+  path <- manualStepsPath()
+  if (is.null(path) || !dir.exists(dirname(path))) return(force(code))
+  path <- file.path(normalizePath(dirname(path), mustWork = TRUE), basename(path))
+  stopifnot(phase %in% manualRunPhases)
+  started <- Sys.time()
+  status <- "failed"
+  on.exit(
+    {
+      tryCatch(
+        data.table::fwrite(
+          data.table::data.table(
+            phase = phase, start = as.numeric(started),
+            end = as.numeric(Sys.time()), status = status
+          ),
+          path,
+          append = file.exists(path)
+        ),
+        error = function(error) warning("Could not save manual step timing.", call. = FALSE)
+      )
+    },
+    add = TRUE
+  )
+  result <- force(code)
+  status <- "completed"
+  result
+}
+
 manualRunSummary <- function(name, started = manualAnalysisStart(), status = "completed",
-                             exit_code = 0L, error_category = "") {
+                             exit_code = 0L, error_category = "", steps_path = manualStepsPath()) {
   finished <- Sys.time()
-  timestamp <- function(time) format(time, "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
-  data.table::data.table(
-    analysis = name, started_at = timestamp(started), finished_at = timestamp(finished),
+  timestamp <- function(time) {
+    format(as.POSIXct(time, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+  }
+  total <- data.table::data.table(
+    analysis = name, record_type = "run", phase = "", started_at = timestamp(started),
+    finished_at = timestamp(finished),
     elapsed_seconds = round(as.numeric(difftime(finished, started, units = "secs")), 3L),
     status = status, exit_code = exit_code, error_category = error_category
   )
+  if (is.null(steps_path) || !file.exists(steps_path)) return(total)
+  steps <- tryCatch(
+    data.table::fread(steps_path, colClasses = c(
+      phase = "character", start = "numeric",
+      end = "numeric", status = "character"
+    )),
+    error = function(error) NULL
+  )
+  if (!all(c("phase", "start", "end", "status") %in% names(steps))) return(total)
+  steps <- steps[
+    phase %in% manualRunPhases & status %in% c("completed", "failed") &
+      is.finite(start) & is.finite(end) & end >= start
+  ]
+  if (!nrow(steps)) return(total)
+  data.table::rbindlist(list(
+    steps[, .(
+      analysis = name, record_type = "step", phase, started_at = timestamp(start),
+      finished_at = timestamp(end), elapsed_seconds = round(end - start, 3L),
+      status, exit_code = NA_integer_, error_category = ""
+    )],
+    total
+  ))
 }
 
 manualAnalysisStart <- function() {

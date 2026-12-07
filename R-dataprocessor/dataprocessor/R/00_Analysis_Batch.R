@@ -26,7 +26,7 @@ runManualAnalyses <- function(script_path, commands) {
   started <- as.POSIXct(floor(as.numeric(Sys.time())), origin = "1970-01-01", tz = "UTC")
   module_dirs <- etlutils::createDIRS("dataprocessor")
   local_dir <- file.path(module_dirs$local_dir, ".work")
-  global_dir <- file.path(module_dirs$global_dir, "reports")
+  global_dir <- module_dirs$global_dir
   dir.create(local_dir, recursive = TRUE)
   failed <- vapply(names(commands), function(analysis) {
     analysis_started <- Sys.time()
@@ -66,9 +66,9 @@ runManualAnalyses <- function(script_path, commands) {
     )
     tryCatch(writeCheckedManualZip(
       file.path(global_dir, paste0(name, "_", context, ".zip")),
-      global_dir, character(),
+      job_dir, character(),
       flatten = TRUE,
-      summary = manualRunSummary(name, analysis_started, "failed", status, failure)
+      summary = manualRunSummary(name, analysis_started, "failed", status, failure, file.path(job_dir, "steps.csv"))
     ), error = function(error) warning(conditionMessage(error), call. = FALSE))
     TRUE
   }, logical(1))
@@ -89,17 +89,19 @@ runBatchAnalysis <- function(script_path, args, analysis, started, analysis_star
 }
 
 publishBatchArchives <- function(job_dir, destination) {
-  reports <- file.path(job_dir, "staging", "reports")
-  archives <- list.files(reports, pattern = "[.]zip$", full.names = TRUE)
+  archives <- list.files(file.path(job_dir, "staging"), pattern = "[.]zip$", full.names = TRUE)
   if (!length(archives)) return("missing_archive")
   targets <- file.path(destination, basename(archives))
   if (any(file.exists(targets))) return("publish_failed")
-  temporary_dir <- tempfile(".batch-", tmpdir = destination)
-  on.exit(unlink(temporary_dir, recursive = TRUE), add = TRUE)
-  if (!dir.create(temporary_dir) || !all(file.copy(archives, temporary_dir))) {
-    return("publish_failed")
-  }
-  published <- file.rename(file.path(temporary_dir, basename(archives)), targets)
+  temporary_zip <- vapply(archives, function(path) {
+    tempfile(".batch-", tmpdir = destination, fileext = ".zip")
+  }, character(1))
+  on.exit(unlink(temporary_zip), add = TRUE)
+  copied <- vapply(seq_along(archives), function(index) {
+    file.copy(archives[index], temporary_zip[index])
+  }, logical(1))
+  if (!all(copied)) return("publish_failed")
+  published <- file.rename(temporary_zip, targets)
   if (!all(published)) {
     unlink(targets[published])
     return("publish_failed")

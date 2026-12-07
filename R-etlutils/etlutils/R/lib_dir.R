@@ -23,6 +23,8 @@ getModuleDirNames <- function(module_name) {
   global_dir <- fhircrackr::pastep(global_dir, module_name)
   local_dir <- fhircrackr::pastep(local_dir, module_name)
 
+  if (identical(module_name, "dataprocessor")) global_results_dir_names <- character()
+
   cache_root <- local_dir
   batch_job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")
   if (identical(module_name, "dataprocessor") && nzchar(batch_job)) {
@@ -130,6 +132,9 @@ createDIRS <- function(module_name, showWarnings = FALSE) {
   max_dir_count <- getMaxDirCount()
   module_dirs$last_global_dir <- renameWithCreationTimeIfDirExists(module_dirs$global_dir, max_dir_count)
   module_dirs$last_local_dir <- renameWithCreationTimeIfDirExists(module_dirs$local_dir, max_dir_count)
+  if (!length(module_dirs$global_results_dir_names)) {
+    dir.create(module_dirs$global_dir, recursive = TRUE, showWarnings = showWarnings)
+  }
   for (dir_name in module_dirs$global_results_dir_names) {
     dir.create(paste0(module_dirs$global_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
   }
@@ -193,7 +198,7 @@ combineBundlePaths <- function(path) {
   fhircrackr::pastep(getBundlesDirectory(), path)
 }
 
-#' Save a Clock history in the *public* `performance` directory to which was created for the specific submodule.
+#' Save the Clock history locally and, for other modules, an abridged copy globally.
 #'
 #' @param filename_without_extension A character vector of length one.
 #' @param clock A `Clock` object. Defaults to the global environment `Clock` object `clock_`.
@@ -201,7 +206,9 @@ combineBundlePaths <- function(path) {
 #' @export
 savePerformance <- function(filename_without_extension = "Performance_informations", clock = getClock()) {
   clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$local_dir, "performance", filename_without_extension), hide_errors = FALSE)
-  clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$global_dir, "performance", filename_without_extension), hide_errors = TRUE)
+  if (!identical(MODULE_DIRS$module_name, "dataprocessor")) {
+    clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$global_dir, "performance", filename_without_extension), hide_errors = TRUE)
+  }
 }
 
 

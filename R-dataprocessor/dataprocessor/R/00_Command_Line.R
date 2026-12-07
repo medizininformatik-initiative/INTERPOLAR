@@ -29,11 +29,13 @@ processDataCommandLine <- function(
 
 runManualSources <- function(script_path, args, sources, publish) {
   # Validate the selected connections before any worker can write results.
-  config <- init()
-  database <- tryCatch(
-    configureManualStartDatabase(config, args),
-    finally = etlutils::dbCloseAllConnections()
-  )
+  database <- measureManualPhase("prepare", {
+    config <- init()
+    tryCatch(
+      configureManualStartDatabase(config, args),
+      finally = etlutils::dbCloseAllConnections()
+    )
+  })
   configured <- attr(database, "sources")[sources]
   output_context <- buildManualOutputContext(
     vapply(configured, "[[", character(1), "DB_NAME"),

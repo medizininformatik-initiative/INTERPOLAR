@@ -38,12 +38,15 @@ test_that("only outputs written by the current run receive provenance", {
   before <- getManualOutputFiles(module_dirs)
   writeLines("replaced with new report content", overwritten_report)
   new_report <- file.path(global_reports, "summary.zip")
+  reporting_html <- file.path(global_reports, "INTERPOLAR-Reporting.html")
+  reporting_content <- charToRaw("<!doctype html><p>Example reporting table</p>")
+  writeBin(reporting_content, reporting_html)
   local_report <- file.path(local_tables, "Example_Check_Result_local.xlsx")
   writeLines("new report", new_report)
   writeLines("local report", local_report)
   context <- "2026-11-12_11-30-00Z_toolchain-2.1.0_live"
   expect_message(paths <- nameManualOutputs(before, module_dirs, context), "Manual output:")
-  expect_length(paths, 3L)
+  expect_length(paths, 4L)
   expect_true(all(file.exists(paths)))
   expect_true(all(endsWith(paths, paste0(context, ".", tools::file_ext(paths)))))
   expect_true(file.exists(old_report))
@@ -51,7 +54,7 @@ test_that("only outputs written by the current run receive provenance", {
   expect_identical(readLines(paths[grepl("overwrite", paths)]), "replaced with new report content")
   archiveManualOutputs(paths, module_dirs, "Example_Check", context)
   archive_suffix <- paste0("_", context, ".zip")
-  global_zip <- file.path(global_reports, paste0("Example_Check", archive_suffix))
+  global_zip <- file.path(module_dirs$global_dir, paste0("Example_Check", archive_suffix))
   local_zip <- file.path(module_dirs$local_dir, "reports", paste0("Example_Check", archive_suffix))
   expect_setequal(
     utils::unzip(global_zip, list = TRUE)$Name,
@@ -63,6 +66,9 @@ test_that("only outputs written by the current run receive provenance", {
   )
   extracted <- file.path(root, "extracted")
   utils::unzip(global_zip, exdir = extracted)
+  archived_html <- list.files(extracted, pattern = "^INTERPOLAR-Reporting_", full.names = TRUE)
+  expect_length(archived_html, 1L)
+  expect_identical(readBin(archived_html, "raw", n = file.size(archived_html)), reporting_content)
   summary <- data.table::fread(file.path(extracted, "run_summary.csv"))
   expect_identical(summary$analysis, "Example_Check")
   expect_identical(summary$status, "completed")
@@ -117,7 +123,7 @@ test_that("manual provenance is applied by the loader only after a successful ru
   )
   rlang::local_bindings(MODULE_DIRS = module_dirs, .env = .GlobalEnv)
   expect_message(runSubmodules("example-analysis"), "Manual output:")
-  expect_true(file.exists(file.path(module_dirs$global_dir, "reports", "Example_Analysis_context.zip")))
+  expect_true(file.exists(file.path(module_dirs$global_dir, "Example_Analysis_context.zip")))
   expect_false(file.exists(report_path))
 
   writeLines(c(
@@ -126,7 +132,7 @@ test_that("manual provenance is applied by the loader only after a successful ru
   ), file.path(manual_dir, "Start.R"))
   expect_error(runSubmodules("example-analysis"), "analysis failed")
   expect_true(file.exists(report_path))
-  expect_true(file.exists(file.path(module_dirs$global_dir, "reports", "Example_Analysis_context.zip")))
+  expect_true(file.exists(file.path(module_dirs$global_dir, "Example_Analysis_context.zip")))
 })
 
 
@@ -160,7 +166,7 @@ test_that("an archive can preserve relative report paths and filenames", {
     writeLines("column", path)
   }
   archiveManualOutputs(files, module_dirs, "Example", "context", file.path("reports", "combined"))
-  archive <- file.path(root, "reports", "Example_context.zip")
+  archive <- file.path(root, "Example_context.zip")
   expect_setequal(utils::unzip(archive, list = TRUE)$Name, c("source-a/result.csv", "source-b/result.csv", "run_summary.csv", "SHA256SUMS"))
   expect_false(any(file.exists(files)))
 })
@@ -176,8 +182,26 @@ test_that("a manual CSV export can publish a checked ZIP without an HTML rendere
   writeLines(c("count", "5"), csv)
 
   expect_null(publishManualCsvOutput(module_dirs, "Example", "context", member_directory, csv))
-  zip <- file.path(module_dirs$global_dir, "reports", "Example_context.zip")
+  zip <- file.path(module_dirs$global_dir, "Example_context.zip")
   expect_setequal(utils::unzip(zip, list = TRUE)$Name, c("result.csv", "run_summary.csv", "SHA256SUMS"))
   expect_false(dir.exists(member_root))
   expect_false(dir.exists(module_dirs$local_dir))
+})
+
+
+test_that("a run summary exports only approved timing fields and puts the total last", {
+  steps <- tempfile(fileext = ".csv")
+  withr::defer(unlink(steps))
+  data.table::fwrite(data.table::data.table(
+    phase = c("prepare", "private context", "analysis", "render"),
+    start = c(100, 103, 105, 110), end = c(103, 104, 110, 111),
+    status = c("completed", "completed", "failed", "private status"),
+    message = "private log message"
+  ), steps)
+  summary <- manualRunSummary("Statistical_Reports", steps_path = steps)
+  expect_identical(summary$record_type, c("step", "step", "run"))
+  expect_identical(summary$phase, c("prepare", "analysis", ""))
+  expect_identical(head(summary$elapsed_seconds, 2), c(3, 5))
+  expect_false("message" %in% names(summary))
+  expect_false(any(grepl("private", unlist(summary), fixed = TRUE)))
 })
