@@ -1,0 +1,192 @@
+test_that("case metrics retain missingness, temporal boundaries and distinct codes", {
+  cases <- cohortFixture()$cases
+  p <- cases[patient_id == "p"]
+  expect_equal(p$m67, 1)
+  expect_equal(p$m85, 1)
+  expect_equal(p$m87, 1)
+  expect_true(p$m324)
+  expect_false(p$m322)
+  expect_true(p$m274)
+  expect_true(p$m276)
+  expect_false(p$m278)
+  expect_true(p$m287)
+  expect_equal(p$m339, 2L)
+  expect_equal(p$m341, 1L)
+  expect_equal(p$m345, 1L)
+  expect_true(p$has_qualifying_manual_mrp)
+  expect_equal(cases[patient_id == "q"]$m76, 0)
+  missing <- cases[patient_id == "missing"]
+  expect_true(is.na(missing$m65))
+  expect_true(is.na(missing$m76))
+  expect_true(is.na(missing$m291))
+  expect_equal(missing$m339, 0)
+})
+
+test_that("the export uses the first Excel workbook regardless of its name", {
+  directory <- tempfile("cohort-template-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  expect_error(readCohortTemplate(directory), "No Excel cohort template")
+  workbook <- list.files(cohortAssetDirectory(), pattern = "[.]xlsx$", full.names = TRUE)[1L]
+  expect_true(file.copy(workbook, file.path(directory, "a-template.xlsx")))
+  writeLines("", file.path(directory, "z-template_v99.xlsx"))
+  expect_identical(readCohortTemplate(directory), readCohortTemplate())
+})
+
+test_that("invalid Excel assignments and markers identify the original worksheet position", {
+  directory <- tempfile("cohort-template-validation-")
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  path <- file.path(directory, "template.xlsx")
+  workbook <- openxlsx::createWorkbook()
+  openxlsx::addWorksheet(workbook, "IP-weit (lokal expandiert)")
+  openxlsx::writeData(workbook, 1, "Characteristic")
+  openxlsx::writeData(workbook, 1, rbind(c("Metric ID", "Gender group", "Age group")),
+    startCol = 24, startRow = 4, colNames = FALSE
+  )
+  openxlsx::writeData(workbook, 1, rbind(c("Overall", "x", "x")), startRow = 8, colNames = FALSE)
+  assignment <- rbind(c(373, 0, 3))
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_identical(readCohortTemplate(directory)$specification$excel_row, 8L)
+
+  invalid <- data.frame(
+    column = c(24L, 24L, 25L, 25L, 26L, 26L),
+    value = c(373.5, 0, 4, 0.5, -1, 3.5),
+    field = rep(c("Metric ID", "Gender group", "Age group"), each = 2L)
+  )
+  for (i in seq_len(nrow(invalid))) {
+    openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+    openxlsx::writeData(workbook, 1, invalid$value[i], startCol = invalid$column[i], startRow = 8)
+    openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+    expect_error(readCohortTemplate(directory), paste0("Invalid ", invalid$field[i], " at Excel row 8"))
+  }
+
+  openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
+  openxlsx::writeData(workbook, 1, 1, startCol = 25, startRow = 9)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "assignment without a result marker at Excel row 9")
+
+  openxlsx::writeData(workbook, 1, "X", startCol = 2, startRow = 8)
+  openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "Invalid result marker in Excel cell B8")
+})
+
+test_that("every expanded result cell is mapped and all populations are exported", {
+  fixture <- cohortFixture()
+  specification <- readCohortTemplate()$specification
+  cells <- calculateCohortCells(fixture$cases, specification)
+  expect_false(anyDuplicated(cells$address) > 0)
+  expect_equal(cells[address == "C6"]$value, 3)
+  expect_equal(cells[address == "C7"]$value, 3)
+  expect_equal(cells[address == "C28"]$value, 1)
+  expect_equal(cells[address == "B28"]$value, 1)
+  expect_equal(cells[address %in% c("B83", "C83", "D83", "E83")]$value, c(0, 3, 1, 1 / 3))
+  expect_equal(cells[address %in% c("B2558", "C2558", "D2558")]$value, c(2, 1, 1))
+  expect_equal(cells[address %in% c("E2558", "F2558", "G2558")]$value, numeric())
+  directory <- tempfile("cohort-export-")
+  on.exit(unlink(directory, recursive = TRUE))
+  manifest <- exportCohortDescription(fixture$cases, fixture$wards, "UTC", "test", directory)
+  expect_equal(nrow(manifest), 21L)
+  expect_true(all(file.exists(file.path(directory, manifest$file))))
+  expect_equal(manifest[phase == "BS"]$cases, c(3L, 3L, 1L, 1L, 0L, 0L, 0L))
+  expect_true(all(manifest[phase != "BS"]$cases == 0))
+  report <- data.table::fread(file.path(directory, manifest$file[1]), colClasses = "character")
+  expect_equal(report[2L, Characteristic], "Number of cases")
+  expect_equal(report[5L, get("Missing Information")], "0")
+  expect_equal(report[2L, N], "<5")
+  expect_equal(report[2L, n], "<5")
+  expect_equal(report[82L - 4L, Characteristic], "Cases deceased during hospital stay")
+  expect_equal(unlist(report[83L - 4L, .(`Missing Information`, N, n)], use.names = FALSE), c("0", "<5", "<5"))
+  expect_false(any(unlist(report) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
+  published <- data.table::fread(file.path(directory, "cohort_manifest.csv"))
+  expect_equal(published[phase == "BS"]$cases, c(rep("<5", 4L), rep("0", 3L)))
+  expect_equal(published[phase == "BS"]$patients, published[phase == "BS"]$cases)
+  expect_equal(maskCohortCounts(c(0:6, NA_integer_)), c("0", rep("<5", 4L), "5", "6", NA_character_))
+  expect_equal(report[5L, Median], "2025-01-01 00:00:00")
+})
+
+test_that("an IP stay must cross midnight in the configured time zone", {
+  fixture <- cohortFixture()
+  cases <- fixture$cases
+  cases[, ip_end := ip_start + 3600]
+  expect_equal(nrow(assignCohortPopulations(cases, buildCohortPeriods(fixture$wards), "UTC")), 0L)
+  cases[, ip_start := hospital_start + 23 * 3600]
+  cases[, ip_end := ip_start + 3600]
+  expect_equal(nrow(assignCohortPopulations(cases, buildCohortPeriods(fixture$wards), "UTC")), 3L)
+})
+
+test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes", {
+  cases <- cohortFixture()$cases
+  empty <- data.table::data.table(patient_id = character(), start_datetime = as.POSIXct(character()), code = character())
+  ops <- data.table::copy(empty)
+  ops[, `:=`(proc_code_code = character(), ops_terminal = logical())]
+  obs <- data.table::data.table(
+    patient_id = "p", start_datetime = cases$hospital_start[1],
+    code = "12345-6", relevant = FALSE, unit_ok = TRUE, numeric_ok = TRUE,
+    abnormal = FALSE, normal = TRUE, egfr = FALSE, value_reference = 1
+  )
+  diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
+  expect_true(all(is.na(result$m162)))
+  expect_true(all(is.na(result$m210)))
+  expect_true(all(is.na(result$m198)))
+})
+
+test_that("date SD is based on elapsed time across daylight-saving changes", {
+  fixture <- cohortFixture()
+  cases <- fixture$cases[1:2]
+  cases[, hospital_start := as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")]
+  specification <- readCohortTemplate()$specification[metric_row == 9]
+  result <- calculateCohortCells(cases, specification)
+  expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
+})
+
+test_that("bounded feature batches preserve metric values and case order", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  patients <- paste0("p", seq_len(260L))
+  cases <- data.table::data.table(
+    patient_id = c(patients, patients[1]), age = 60,
+    hospital_start = time, hospital_end = time + 86400, code_cutoff = time + 3600
+  )
+  events <- data.table::data.table(patient_id = patients[seq(1L, 260L, 2L)], start_datetime = time)
+  diagnoses <- data.table::copy(events)[, `:=`(code = "E11.90", con_verificationstatus_code = "confirmed", icd_terminal = TRUE)]
+  medications <- data.table::copy(events)[, code := "A10BA02"]
+  observations <- data.table::copy(events)[, `:=`(
+    code = "62238-1", relevant = TRUE, unit_ok = TRUE, numeric_ok = TRUE,
+    abnormal = TRUE, normal = FALSE, egfr = TRUE, value_reference = 80, compatible_unit = TRUE, obs_status = "preliminary"
+  )]
+  procedures <- data.table::copy(events)[, `:=`(proc_code_code = "8-853", ops_terminal = TRUE)]
+  expect_equal(
+    calculateCohortCodeFeatures(cases, diagnoses, medications, observations, procedures),
+    calculateCohortCodeFeatureBatch(cases, diagnoses, medications, observations, procedures)
+  )
+})
+
+test_that("Charlson and laboratory statistics use eligible resources from the shared loaders", {
+  cases <- cohortFixture()$cases[1]
+  time <- cases$hospital_start
+  diagnoses <- data.table::data.table(
+    patient_id = "p", start_datetime = time, code = "E11.90", icd_terminal = TRUE,
+    con_verificationstatus_code = "provisional"
+  )
+  obs <- data.table::data.table(
+    patient_id = "p", start_datetime = time, code = "62238-1", relevant = TRUE,
+    unit_ok = TRUE, numeric_ok = TRUE, abnormal = TRUE, normal = FALSE, egfr = TRUE,
+    value_reference = 80, compatible_unit = TRUE, obs_status = "preliminary"
+  )
+  medications <- diagnoses[0, .(patient_id, start_datetime, code)]
+  procedures <- diagnoses[0, .(patient_id, start_datetime, proc_code_code = code, ops_terminal = logical())]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
+  expect_true(result$m65)
+  expect_false(is.na(result$m76))
+  expect_true(result$m162)
+  expect_true(result$m166)
+  expect_true(result$m274)
+  diagnoses[, con_verificationstatus_code := NULL]
+  obs[, obs_status := NA_character_]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, medications, obs, procedures)
+  expect_false(is.na(result$m76))
+  expect_true(result$m166)
+  expect_true(result$m274)
+})

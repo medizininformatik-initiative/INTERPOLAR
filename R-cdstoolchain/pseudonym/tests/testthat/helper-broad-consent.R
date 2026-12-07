@@ -66,6 +66,9 @@ broadConsentSnapshotFixtureTables <- function() {
   consents$consent_id <- 1:2
   consents$cons_patient_ref <- "Patient/p1"
   consents$cons_meta_versionid <- "1"
+  consents$cons_provision_type <- "deny"
+  consents$cons_provision_period_start <- timestamp("2026-03-01")
+  consents$cons_provision_period_end <- timestamp("2050-01-01")
   tables$consent <- consents
   tables
 }

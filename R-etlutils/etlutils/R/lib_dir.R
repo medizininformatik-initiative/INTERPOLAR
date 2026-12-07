@@ -23,8 +23,20 @@ getModuleDirNames <- function(module_name) {
   global_dir <- fhircrackr::pastep(global_dir, module_name)
   local_dir <- fhircrackr::pastep(local_dir, module_name)
 
+  cache_root <- local_dir
+  batch_job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")
+  manual_output <- identical(module_name, "dataprocessor") && nzchar(batch_job)
+  if (manual_output) {
+    if (!grepl("^[a-z][a-z0-9-]*$", batch_job)) {
+      stop("Invalid Data Processor batch job.", call. = FALSE)
+    }
+    batch_dir <- file.path(local_dir, ".work", batch_job)
+    global_dir <- file.path(batch_dir, "staging")
+    local_dir <- file.path(batch_dir, "local")
+  }
+
   local_cache_dir_name <- "cache" # will be copied from last run to current run
-  local_full_cache_dir_name <- paste0(local_dir, "/", local_cache_dir_name)
+  local_full_cache_dir_name <- file.path(cache_root, local_cache_dir_name)
   namedListByParam(
     module_name,
     global_dir,
@@ -32,7 +44,8 @@ getModuleDirNames <- function(module_name) {
     local_results_dir_names,
     global_results_dir_names,
     local_cache_dir_name,
-    local_full_cache_dir_name
+    local_full_cache_dir_name,
+    manual_output
   )
 }
 
@@ -112,15 +125,22 @@ getMaxDirCount <- function() {
 #'
 #' @param module_name name of the module
 #' @param showWarnings logical; should the warnings on failure be shown?
+#' @param manual_output Use the manual analysis layout with ZIP-only global output.
 #'
 #' @export
-createDIRS <- function(module_name, showWarnings = FALSE) {
+createDIRS <- function(module_name, showWarnings = FALSE, manual_output = FALSE) {
   module_dirs <- getModuleDirNames(module_name)
+  module_dirs$manual_output <- manual_output ||
+    (identical(module_name, "dataprocessor") && nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")))
   max_dir_count <- getMaxDirCount()
   module_dirs$last_global_dir <- renameWithCreationTimeIfDirExists(module_dirs$global_dir, max_dir_count)
   module_dirs$last_local_dir <- renameWithCreationTimeIfDirExists(module_dirs$local_dir, max_dir_count)
-  for (dir_name in module_dirs$global_results_dir_names) {
-    dir.create(paste0(module_dirs$global_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
+  if (module_dirs$manual_output) {
+    dir.create(module_dirs$global_dir, recursive = TRUE, showWarnings = showWarnings)
+  } else {
+    for (dir_name in module_dirs$global_results_dir_names) {
+      dir.create(paste0(module_dirs$global_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
+    }
   }
   for (dir_name in module_dirs$local_results_dir_names) {
     dir.create(paste0(module_dirs$local_dir, "/", dir_name), recursive = TRUE, showWarnings = showWarnings)
@@ -182,7 +202,7 @@ combineBundlePaths <- function(path) {
   fhircrackr::pastep(getBundlesDirectory(), path)
 }
 
-#' Save a Clock history in the *public* `performance` directory to which was created for the specific submodule.
+#' Save the Clock history locally and, for regular runs, an abridged copy globally.
 #'
 #' @param filename_without_extension A character vector of length one.
 #' @param clock A `Clock` object. Defaults to the global environment `Clock` object `clock_`.
@@ -190,7 +210,9 @@ combineBundlePaths <- function(path) {
 #' @export
 savePerformance <- function(filename_without_extension = "Performance_informations", clock = getClock()) {
   clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$local_dir, "performance", filename_without_extension), hide_errors = FALSE)
-  clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$global_dir, "performance", filename_without_extension), hide_errors = TRUE)
+  if (!isTRUE(MODULE_DIRS$manual_output)) {
+    clock$write(filename_without_extension = fhircrackr::pastep(MODULE_DIRS$global_dir, "performance", filename_without_extension), hide_errors = TRUE)
+  }
 }
 
 
@@ -357,6 +379,45 @@ buildHtmlTable <- function(table, caption = NA, footnote = "", colnames = NULL,
     colnames = colnames,
     filter = "top",
     extensions = c("Buttons", "Scroller"),
+    callback = htmlwidgets::JS("
+      var container = table.table().container();
+      var scrollBody = container.querySelector('.dataTables_scrollBody');
+      var frame = null;
+      function resizeTable() {
+        frame = null;
+        if (!document.documentElement.contains(container)) return;
+        var widget = container.closest('.html-widget');
+        var note = widget ? widget.nextElementSibling : null;
+        var noteHeight = note && note.classList.contains('etl-table-note')
+          ? $(note).outerHeight(true) : 0;
+        var bodyStyle = window.getComputedStyle(document.body);
+        var pageSpacing = ['marginTop', 'marginBottom', 'paddingTop', 'paddingBottom']
+          .reduce(function(total, property) {
+            return total + (parseFloat(bodyStyle[property]) || 0);
+          }, 0);
+        // Measure controls, column headers and the information below the scrolling rows.
+        var controlsHeight = container.getBoundingClientRect().height -
+          scrollBody.getBoundingClientRect().height;
+        var height = Math.max(1, Math.floor(window.innerHeight - controlsHeight -
+          noteHeight - pageSpacing));
+        var value = height + 'px';
+        if (scrollBody.style.maxHeight === value) return;
+        table.settings()[0].oScroll.sY = value;
+        scrollBody.style.maxHeight = value;
+        // Scroller must recalculate how many rows fit after changing its viewport.
+        table.scroller.measure();
+      }
+      function scheduleResize() {
+        if (frame === null) frame = window.requestAnimationFrame(resizeTable);
+      }
+      window.addEventListener('resize', scheduleResize);
+      table.on('draw.dt.availableHeight', scheduleResize);
+      table.on('destroy.dt.availableHeight', function() {
+        window.removeEventListener('resize', scheduleResize);
+        if (frame !== null) window.cancelAnimationFrame(frame);
+      });
+      scheduleResize();
+    "),
     options = list(
       dom = "Bfrtip",
       buttons = list(list(
@@ -382,14 +443,17 @@ buildHtmlTable <- function(table, caption = NA, footnote = "", colnames = NULL,
       autoWidth = TRUE,
       deferRender = TRUE,
       scroller = TRUE,
-      scrollY = 400,
+      scrollY = "100vh",
+      scrollCollapse = TRUE,
       scrollX = TRUE
     )
   )
   note <- htmltools::tags$p(
+    class = "etl-table-note",
     style = "font-size: 1em; color: #000;",
     htmltools::HTML(paste(footnote, collapse = "<br>"))
   )
+  if (identical(footnote, "")) note <- NULL
   html_table <- htmltools::tagList(
     tbl,
     note
@@ -413,6 +477,8 @@ buildHtmlTable <- function(table, caption = NA, footnote = "", colnames = NULL,
 #' the global directory. The function ensures that the target directory exists and creates it if
 #' necessary. The resulting HTML file is self-contained, and any accompanying files (like images or
 #' stylesheets) are removed after saving since they are embedded within the HTML.
+#' Widget data are written in full, separately from the Pandoc resource embedding step, to reduce
+#' peak memory usage while retaining all rows and interactive table features.
 #'
 #' @importFrom htmlwidgets createWidget prependContent saveWidget
 #' @importFrom htmltools tags tagList
@@ -453,16 +519,7 @@ writeHtmlPage <- function(html_content_list, output_location = "local",
 
     widget <- htmlwidgets::prependContent(widget, page)
     output_html <- fhircrackr::pastep(module_sub_dir, pagename, ext = paste0("_", Sys.Date(), ".html"))
-    htmlwidgets::saveWidget(
-      widget = widget,
-      file = output_html,
-      selfcontained = TRUE
-    )
-    # remove the accompanying _files directory if it exists (because everything is self-contained in the html)
-    files_dir <- sub("\\.html$", "_files", output_html)
-    if (dir.exists(files_dir)) {
-      unlink(files_dir, recursive = TRUE, force = TRUE)
-    }
+    saveHtmlWidgetPage(widget, output_html, pagename)
   } else {
     warning(paste0(
       "The html content creation was not succuessful or the output_location '",

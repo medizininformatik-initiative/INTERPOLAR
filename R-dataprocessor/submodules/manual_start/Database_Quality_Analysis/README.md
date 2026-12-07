@@ -59,27 +59,23 @@ snapshot-type requirement, not missing database objects or invalid credentials.
 
 ## Output Files
 
-With the default configuration, each run writes three artifacts to
-`outputGlobal/dataprocessor/reports`:
+After a successful run, open `Database_Quality_Analysis_<run-context>.zip` in
+`outputGlobal/dataprocessor/`. The run context identifies the start time,
+toolchain version and data source. With the default configuration the ZIP contains:
 
-- `Database_Quality_Analysis_Count_Summary_<analysis-start>.xlsx`: Excel workbook with
+- `Database_Quality_Analysis_Count_Summary_<analysis-start>_<run-context>.xlsx` with
   availability counts.
-- `Database_Quality_Analysis_Value_Summary_<analysis-start>.zip`: ZIP archive
-  with value summary CSV files grouped in `FHIR/` and `Frontend/` folders.
-- `Database_Quality_Analysis_Code_Summary_<analysis-start>.zip`: code-based CSV
-  reports for all eligible main cases and for the selected INTERPOLAR main cases,
-  plus a description of the configured sources. Both selections use age at
-  main-case admission (18 or older).
+- `Database_Quality_Analysis_Value_Summary_<analysis-start>_<run-context>.zip` with
+  value summary CSVs under `FHIR/` and `Frontend/`.
+- `Database_Quality_Analysis_Code_Summary_<analysis-start>_<run-context>.zip` with
+  resource CSVs under `Codes/` and `Codes_no_version/` and a `README.txt`.
+  Positive counts below five appear as `<5`.
+- `run_summary.csv` and `SHA256SUMS` with the run status and file checksums.
 
-The Code Summary ZIP is also written to `outputLocal/dataprocessor/reports`,
-with the same filename. Its local version contains all aggregate
-combinations, including `count < 5`; its global version retains those combinations
-and writes small positive counts as `<5`.
-The filename timestamp is the analysis start time, shared by the run's outputs.
-The normal toolchain start archives existing `dataprocessor` output directories
-with a timestamp and applies `MAX_DIR_COUNT` retention. Check the current
-`dataprocessor/reports` folders for the latest run. Progress and errors are logged
-under `outputLocal/dataprocessor/log`.
+For the exact code counts and statistics, open the identically named outer ZIP
+in `outputLocal/dataprocessor/reports/`. It contains the local Code Summary ZIP,
+`run_summary.csv` and `SHA256SUMS`. The console log is in
+`outputLocal/dataprocessor/log/database-quality-analysis-console.log`.
 
 ## Progress logs and long-running queries
 

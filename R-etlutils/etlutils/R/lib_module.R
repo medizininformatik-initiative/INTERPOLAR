@@ -80,15 +80,20 @@ initModule <- function(module_name, db_schema_base_name = NULL, path_to_toml = N
 #' parameters for the module execution, and it will be logged at the start of the module run.
 #' @param hide_value_pattern (Optional) A character string pattern used to hide
 #' certain values in the logged configuration output. Default is `""`.
+#' @param prepared_dirs Module directories already created by the parent process.
+#' @param log_prefix Prefix for this process's log file. Defaults to the module name.
 #'
 #' @export
-startModule <- function(config, hide_value_pattern = "") {
-  # Create necessary directories
-  createDIRS(MODULE_NAME) # MODULE_NAME is set in initModuleConstants
+startModule <- function(config, hide_value_pattern = "", prepared_dirs = NULL, log_prefix = MODULE_NAME) {
+  if (is.null(prepared_dirs)) {
+    createDIRS(MODULE_NAME) # MODULE_NAME is set in initModuleConstants
+  } else {
+    assign("MODULE_DIRS", prepared_dirs, envir = .GlobalEnv)
+  }
   # Create globally used process clock
   createClock()
   # Start logging console outputs
-  startLogging(MODULE_NAME)
+  startLogging(log_prefix)
   # Log github active tag and branch
   cat("\n---------------------------\nGithub Script Version:\n---------------------------\n")
   cat(getGitInfo())
