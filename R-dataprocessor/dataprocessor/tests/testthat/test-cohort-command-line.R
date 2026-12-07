@@ -56,6 +56,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
     calls <<- c(calls, "archive")
     archived_context <<- output_context
   }
+  withr::local_envvar(c(INTERPOLAR_DATAPROCESSOR_BATCH_JOB = "cohort-description"))
   run <- function(...) processDataCommandLine("StartDataProcessor.R", c("cohort-description", ...))
   expect_equal(run(), 0L)
   expect_identical(calls[1:3], c("preflight", "close", "prepare"))

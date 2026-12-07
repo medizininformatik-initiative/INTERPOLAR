@@ -12,10 +12,12 @@ Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
 docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
 ```
 
-Die ZIPs erfolgreicher Analysen und bei Fehlern die Übersicht
-`batch_errors.csv` liegen direkt unter `outputGlobal/dataprocessor/reports/`. Die ZIP-Namen teilen sich
-den Zeitstempel des Batch-Aufrufs.
-Die übrigen Analysen laufen nach einem Fehler weiter. Logs und lokale
+Die ZIPs liegen direkt unter `outputGlobal/dataprocessor/reports/` und teilen
+sich den Zeitstempel des Batch-Aufrufs. Jedes ZIP enthält `run_summary.csv`
+und `SHA256SUMS`. Bei einem Fehler enthält das ZIP der betroffenen Analyse nur
+diese beiden Dateien. Die übrigen Analysen laufen weiter. Logs und lokale
 Ansichten liegen unter `outputLocal/dataprocessor/`.
+
 Der Batch meldet am Ende einen Fehlerstatus, falls eine Analyse fehlgeschlagen
-ist. Einzelaufrufe mit Submodulnamen verwenden ihre gewohnten Ausgabepfade.
+ist. Einzelaufrufe mit Submodulnamen verwenden dieselben Ausgabepfade und
+enthalten ebenfalls eine Run-Summary.

@@ -55,12 +55,19 @@ test_that("only outputs written by the current run receive provenance", {
   local_zip <- file.path(module_dirs$local_dir, "reports", paste0("Example_Check", archive_suffix))
   expect_setequal(
     utils::unzip(global_zip, list = TRUE)$Name,
-    basename(paths[dirname(paths) == global_reports])
+    c(basename(paths[dirname(paths) == global_reports]), "run_summary.csv", "SHA256SUMS")
   )
   expect_equal(
     utils::unzip(local_zip, list = TRUE)$Name,
-    basename(paths[dirname(paths) == local_tables])
+    c(basename(paths[dirname(paths) == local_tables]), "run_summary.csv", "SHA256SUMS")
   )
+  extracted <- file.path(root, "extracted")
+  utils::unzip(global_zip, exdir = extracted)
+  summary <- data.table::fread(file.path(extracted, "run_summary.csv"))
+  expect_identical(summary$analysis, "Example_Check")
+  expect_identical(summary$status, "completed")
+  expect_gte(summary$elapsed_seconds, 0)
+  expect_true(any(endsWith(readLines(file.path(extracted, "SHA256SUMS")), "  run_summary.csv")))
   expect_false(any(file.exists(paths)))
   expect_true(file.exists(old_report))
   expect_length(nameManualOutputs(getManualOutputFiles(module_dirs), module_dirs, context), 0L)
@@ -154,7 +161,7 @@ test_that("an archive can preserve relative report paths and filenames", {
   }
   archiveManualOutputs(files, module_dirs, "Example", "context", file.path("reports", "combined"))
   archive <- file.path(root, "reports", "Example_context.zip")
-  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c("source-a/result.csv", "source-b/result.csv"))
+  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c("source-a/result.csv", "source-b/result.csv", "run_summary.csv", "SHA256SUMS"))
   expect_false(any(file.exists(files)))
 })
 
@@ -170,7 +177,7 @@ test_that("a manual CSV export can publish a checked ZIP without an HTML rendere
 
   expect_null(publishManualCsvOutput(module_dirs, "Example", "context", member_directory, csv))
   zip <- file.path(module_dirs$global_dir, "reports", "Example_context.zip")
-  expect_setequal(utils::unzip(zip, list = TRUE)$Name, c("result.csv", "SHA256SUMS"))
+  expect_setequal(utils::unzip(zip, list = TRUE)$Name, c("result.csv", "run_summary.csv", "SHA256SUMS"))
   expect_false(dir.exists(member_root))
   expect_false(dir.exists(module_dirs$local_dir))
 })
