@@ -390,14 +390,14 @@ createMetadataSheet <- function(
 
   for (row_index in seq_len(nrow(table_counts_by_family))) {
     family_row <- table_counts_by_family[row_index]
-    rows <- c(rows, list(add_count(
+    rows <- c(rows, list(add_row(
       paste0("tables in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
   }
   for (row_index in seq_len(nrow(result_rows_by_family))) {
     family_row <- result_rows_by_family[row_index]
-    rows <- c(rows, list(add_count(
+    rows <- c(rows, list(add_row(
       paste0("report rows in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
