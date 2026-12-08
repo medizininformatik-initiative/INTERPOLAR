@@ -89,7 +89,7 @@ jobs:
 
       - name: Restore successful generated SQL check
         id: generated-sql-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/generated-sql-drift
           key: generated-sql-drift-${{ runner.os }}-${{ steps.sql-inputs.outputs.key }}
@@ -124,7 +124,7 @@ jobs:
 
       - name: Cache successful generated SQL check
         if: steps.generated-sql-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .cache/generated-sql-drift
           key: ${{ steps.generated-sql-cache.outputs.cache-primary-key }}
