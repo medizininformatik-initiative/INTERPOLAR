@@ -60,8 +60,11 @@ validateManualStartInvocation <- function(
     )
   }
   broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
-  if (!is.null(broad_consent_name) && !identical(basename(called_submodule_dirs), "Cohort_Description")) {
-    stop("broad-consent-db-name is only valid for cohort-description.", call. = FALSE)
+  if (
+    !is.null(broad_consent_name) && !identical(basename(called_submodule_dirs), "Cohort_Description") &&
+    !isTRUE(loadManualSubmodule(called_submodule_dirs)$separate_sources)
+  ) {
+    stop("broad-consent-db-name is only valid for cohort-description or database-quality-analysis.", call. = FALSE)
   }
   if (length(called_submodule_dirs)) {
     return(called_submodule_dirs)
@@ -391,12 +394,12 @@ configureManualStartDatabase <- function(
   }
   database_name <- getManualStartDatabaseName(command_line_args)
   broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
-  cohort_sources <- identical(project_name, "Cohort_Description") &&
+  paired_sources <- (identical(project_name, "Cohort_Description") || isTRUE(loadManualSubmodule(called_submodule_dirs)$separate_sources)) &&
     setequal(names(source_sections), c("regular", "broad_consent"))
-  if (!is.null(broad_consent_name) && (!cohort_sources || !"broad_consent" %in% source_names)) {
-    stop("broad-consent-db-name requires the Broad Consent cohort source.", call. = FALSE)
+  if (!is.null(broad_consent_name) && (!paired_sources || !"broad_consent" %in% source_names)) {
+    stop("broad-consent-db-name requires the Broad Consent source.", call. = FALSE)
   }
-  if (!is.null(database_name) && length(source_names) > 1L && !cohort_sources) {
+  if (!is.null(database_name) && length(source_names) > 1L && !paired_sources) {
     stop("Use database-source=<name> with db-name when multiple sources are configured.", call. = FALSE)
   }
   if (!is.null(database_name) && !is.null(broad_consent_name) && identical(source_names, "broad_consent")) {

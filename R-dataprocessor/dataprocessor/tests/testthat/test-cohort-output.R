@@ -32,7 +32,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   html <- hooks$publish(module_dirs, sources, "context")
   archive <- file.path(module_dirs$global_dir, "Cohort_Description_context.zip")
   members <- as.vector(outer(sources, c("example.csv", "cohort_manifest.csv", "cohort_quality.csv"), file.path))
-  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "run_summary.csv", "SHA256SUMS"))
+  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "README.txt", "run_summary.csv", "SHA256SUMS"))
   expect_true(file.exists(html))
   expect_false(dir.exists(cohort_dir))
   expect_false(dir.exists(dirname(empty_tables)))
@@ -40,7 +40,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   extracted <- file.path(root, tools::file_path_sans_ext(basename(archive)))
   utils::unzip(archive, exdir = extracted)
   sums <- readLines(file.path(extracted, "SHA256SUMS"))
-  expect_setequal(substring(sums, 67L), c(members, "run_summary.csv"))
+  expect_setequal(substring(sums, 67L), c(members, "README.txt", "run_summary.csv"))
   expect_identical(substr(sums[1L], 1L, 64L), digest::digest(
     file = file.path(extracted, substring(sums[1L], 67L)),
     algo = "sha256"

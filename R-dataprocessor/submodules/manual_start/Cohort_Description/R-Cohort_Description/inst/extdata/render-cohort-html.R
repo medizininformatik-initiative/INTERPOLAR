@@ -37,7 +37,7 @@ checkCohortFiles <- function(directory) {
   path <- file.path(directory, "SHA256SUMS")
   if (!file.exists(path)) return(c(SHA256SUMS = "Prüfsummendatei fehlt"))
   entries <- readLines(path, warn = FALSE)
-  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|run_summary[.]csv)$"
+  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|run_summary[.]csv|README[.]txt)$"
   if (!length(entries) || any(!grepl(pattern, entries))) stop("Invalid SHA256SUMS", call. = FALSE)
   files <- substring(entries, 67L)
   if (anyDuplicated(files)) stop("Duplicate paths in SHA256SUMS", call. = FALSE)

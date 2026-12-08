@@ -16,8 +16,9 @@ docker compose run --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcess
 
 The main configuration is
 `R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/database_quality_analysis_config.toml`.
-Set `DB_NAME` in this project's `database.toml` to the pseudonymized snapshot
-database. Other connection values are inherited from the normal database
+Set `DB_NAME` under `[sources.regular]` and `[sources.broad_consent]` in this project's
+`database.toml` to the corresponding snapshot names. Each source produces its own report.
+Append `database-source=regular` or `database-source=broad_consent` to select one source. Other connection values are inherited from the normal database
 configuration. Non-empty values in `database.toml` override them; missing or
 empty optional values leave them unchanged. The repository Compose configuration
 mounts `manual_start` into `r-env`, including this file, the DQA code and its
@@ -59,18 +60,19 @@ snapshot-type requirement, not missing database objects or invalid credentials.
 
 ## Output Files
 
-After a successful run, open `Database_Quality_Analysis_<run-context>.zip` in
+After a successful run, open `DQA_<run-context>.zip` in
 `outputGlobal/dataprocessor/`. The run context identifies the start time,
 toolchain version and data source. With the default configuration the ZIP contains:
 
-- `Database_Quality_Analysis_Count_Summary_<analysis-start>_<run-context>.xlsx` with
+- `Count_Summary_<source>.xlsx` with
   availability counts.
 - `Value_Summary/` with
   value summary CSVs under `FHIR/` and `Frontend/`.
 - `Code_Summary/` with
   resource CSVs under `Codes/` and `Codes_no_version/` and a `README.txt`.
   Positive counts below five appear as `<5`.
-- `run_summary.csv` and `SHA256SUMS` with the run status and file checksums.
+- `README.txt` as a guide to the archive, `run_summary.csv` with local step times and status,
+  and `SHA256SUMS` with the file checksums.
 
 Across the global workbook and summary CSVs, counts from 1 to 4 appear as `<5`.
 Measured zeros appear as `0`; unavailable counts are blank. This also applies to the
@@ -79,7 +81,7 @@ combined count of rare values in `VALUE_COUNTS`.
 For the exact code counts and statistics, open the identically named ZIP
 in `outputLocal/dataprocessor/reports/`. It contains the local `Code_Summary/` folder,
 `run_summary.csv` and `SHA256SUMS`. The console log is in
-`outputLocal/dataprocessor/log/database-quality-analysis-console.log`.
+`outputLocal/dataprocessor/log/`.
 
 ## Progress logs and long-running queries
 

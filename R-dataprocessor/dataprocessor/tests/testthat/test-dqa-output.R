@@ -17,15 +17,16 @@ test_that("DQA publishes one checked archive per audience with relative member p
       writeMember(dirs$global_dir, code, "<5")
       writeMember(dirs$local_dir, code, "1")
     }
-    hooks$publish(dirs, NULL, "context")
-    archive <- paste0(basename(project), "_context.zip")
+    context <- "2026-12-08_12-00-00_toolchain-2.2.2_regular"
+    hooks$publish(dirs, NULL, context)
+    archive <- paste0("DQA_", context, ".zip")
     local_zip <- file.path(dirs$local_dir, "reports", archive)
     expect_identical(file.exists(local_zip), enabled)
     for (target in if (enabled) c("global", "local") else "global") {
       zip <- if (target == "local") local_zip else file.path(dirs$global_dir, archive)
       members <- c(
-        "run_summary.csv", "SHA256SUMS", if (enabled) code,
-        if (target == "global") c("Count_context.xlsx", "Value_Summary/FHIR/observation.csv")
+        "README.txt", "run_summary.csv", "SHA256SUMS", if (enabled) code,
+        if (target == "global") c("Count_Summary_regular.xlsx", "Value_Summary/FHIR/observation.csv")
       )
       expect_setequal(utils::unzip(zip, list = TRUE)$Name, members)
       out <- tempfile(tmpdir = root)
@@ -64,7 +65,7 @@ test_that("published DQA workbook and value CSV mask counts and preserve measure
   writer$writeGlobalValueSummaryFiles(list(example = values), file.path(dirs$global_dir, subdir, "Value_Summary"))
   loadManualSubmodule(project)$publish(dirs, NULL, "test")
   out <- file.path(root, "extracted")
-  utils::unzip(file.path(dirs$global_dir, "Database_Quality_Analysis_test.zip"), exdir = out)
+  utils::unzip(file.path(dirs$global_dir, "DQA_test.zip"), exdir = out)
   workbook <- openxlsx::read.xlsx(list.files(out, pattern = "[.]xlsx$", full.names = TRUE))
   expect_identical(workbook[[3L]], expected)
   expect_identical(workbook$IMP, rev(expected))

@@ -20,14 +20,55 @@ runAnalysisBatch <- function(
   analyses <- readBatchAnalyses(config_path, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
   getManualStartDatabaseName(args)
   broad_consent_name <- getManualStartDatabaseName(args, "broad-consent-db-name")
-  if (!is.null(broad_consent_name) && !"cohort-description" %in% analyses) {
-    stop("broad-consent-db-name requires cohort-description in the batch.", call. = FALSE)
-  }
   regular_args <- args[!startsWith(args, "broad-consent-db-name=")]
-  commands <- setNames(lapply(analyses, function(analysis) {
-    c(analysis, if (analysis == "cohort-description") args else regular_args)
-  }), analyses)
+  commands <- list()
+  accepts_broad <- FALSE
+  for (analysis in analyses) {
+    project <- getCalledManualStartSubmoduleDirs(analysis)
+    hooks <- loadManualSubmodule(project)
+    if (isTRUE(hooks$separate_sources)) {
+      commands <- c(commands, manualSourceCommands(project, c(analysis, args), batch = TRUE))
+      accepts_broad <- TRUE
+    } else {
+      joint_sources <- analysis == "cohort-description"
+      commands[[analysis]] <- c(analysis, if (joint_sources) args else regular_args)
+      accepts_broad <- accepts_broad || joint_sources
+    }
+  }
+  if (!is.null(broad_consent_name) && !accepts_broad) {
+    stop("broad-consent-db-name requires an analysis using the Broad Consent source.", call. = FALSE)
+  }
   runManualAnalyses(script_path, commands)
+}
+
+# Each source gets its own worker, status, staging directory and publication.
+manualSourceCommands <- function(project, args, batch = FALSE) {
+  analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
+  config_file <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  # Workers validate the TOML independently so a bad file cannot stop other batch analyses.
+  config <- if (file.exists(config_file)) tryCatch(RcppTOML::parseToml(config_file), error = function(e) NULL)
+  named <- !is.null(config$sources)
+  broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
+  regular <- getManualStartDatabaseName(args)
+  if (any(startsWith(args, "database-source=")) || (!batch && !named && is.null(broad))) {
+    return(stats::setNames(list(args), analysis))
+  }
+  regular_name <- if (!is.null(regular)) regular else if (named) config$sources$regular$DB_NAME else config$DB_NAME
+  broad_name <- if (!is.null(broad)) broad else config$sources$broad_consent$DB_NAME
+  same_snapshot <- length(regular_name) == 1L && nzchar(regular_name) && identical(regular_name, broad_name)
+  shared <- args[!grepl("^(db-name|broad-consent-db-name)=", args)]
+  commands <- list()
+  for (source in c("regular", "broad_consent")) {
+    override <- if (source == "regular") regular else broad
+    # A legacy single-source TOML can still supply connection settings for CLI overrides.
+    selector <- if (named || (source == "broad_consent" && is.null(override))) paste0("database-source=", source)
+    job <- paste(analysis, gsub("_", "-", source), sep = "-")
+    commands[[job]] <- c(shared, selector, if (!is.null(override)) paste0("db-name=", override))
+    if (source == "broad_consent" && same_snapshot) {
+      attr(commands[[job]], "configuration_error") <- "Separate source reports require distinct snapshot names."
+    }
+  }
+  commands
 }
 
 # Single invocations and the release batch use the same isolation and publication.
@@ -74,8 +115,9 @@ runManualAnalyses <- function(script_path, commands) {
       return(FALSE)
     }
     message("Data Processor batch: ", analysis, " failed (", failure, ").")
-    projects <- basename(list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
-    name <- projects[match(gsub("-", "_", analysis, fixed = TRUE), tolower(projects))]
+    project <- getCalledManualStartSubmoduleDirs(commands[[analysis]])
+    analysis_id <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
+    name <- if (identical(analysis, analysis_id)) basename(project) else analysis
     context <- paste(
       format(started, "%Y-%m-%d_%H-%M-%S", tz = etlutils::GLOBAL_TIMEZONE),
       paste0("toolchain-", etlutils::getReleaseVersion()),
@@ -94,6 +136,8 @@ runManualAnalyses <- function(script_path, commands) {
 }
 
 runBatchAnalysis <- function(script_path, args, analysis, started, analysis_started, log_path) {
+  configuration_error <- attr(args, "configuration_error")
+  if (!is.null(configuration_error)) stop(configuration_error, call. = FALSE)
   suppressWarnings(system2(
     file.path(R.home("bin"), "Rscript"), shQuote(c(script_path, args)),
     stdout = log_path, stderr = log_path,
