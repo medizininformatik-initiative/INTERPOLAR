@@ -263,12 +263,14 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     # addFallIdAndStudienphase(fall_fe_table) |>
     ExpandProcessingExclusionReasonToAllEncounterLevels()
 
-  frontend_table <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
+  frontend_cases <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id"),
       variable_to_check = fall_fhir_main_enc_id,
       result_variable_name = "multiple_main_encounters_per_patient"
-    ) |>
+    )
+  contact_history <- medaContactHistory(frontend_cases, FHIR_table_with_ward_name_and_record_id)
+  frontend_table <- frontend_cases |>
     restrictToDefinedWards() |>
     calculateAge(
       main_enc_period_start = fall_aufn_dat,
@@ -282,7 +284,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       result_variable_name = "multiple_wards_per_main_encounter"
     ) |>
     addVersorgungsstellenkontaktToFeData(FHIR_table_with_ward_name_and_record_id) |>
-    addMedaData(medikationsanalyse_fe_table) |>
+    addMedaData(medikationsanalyse_fe_table, contact_history) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id"),
       variable_to_check = meda_id,

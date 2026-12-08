@@ -44,6 +44,7 @@ filterFullAnalysisSet1 <- function(
   meda_id = meda_id,
   first_enc_period_start_col = first_enc_period_start_per_main_enc
 ) {
+  if (!"single_contact_undated" %in% names(data)) data$single_contact_undated <- FALSE
   full_analysis_set_1 <- data |>
     dplyr::filter({{ enc_period_start }} == {{ first_enc_period_start_col }}) |>
     dplyr::group_by({{ main_enc_id }})
@@ -65,6 +66,9 @@ filterFullAnalysisSet1 <- function(
         {{ meda_id }}, meda_dat, meda_repeat_instance,
         on_first_contact & medikationsanalyse_complete %in% "Complete"
       ),
+      # A sole completed analysis on the only historical contact needs no date to establish order.
+      first_meda = dplyr::if_else(single_contact_undated %in% TRUE, {{ meda_id }}, first_meda),
+      first_complete = dplyr::if_else(single_contact_undated %in% TRUE, {{ meda_id }}, first_complete),
       counted_meda_id = dplyr::if_else({{ meda_id }} == first_meda, {{ meda_id }}, NA),
       selected_complete = dplyr::coalesce({{ meda_id }} == first_complete, FALSE)
     ) |>
