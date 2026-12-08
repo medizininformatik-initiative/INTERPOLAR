@@ -7,6 +7,9 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   for (submodule in submodules) {
     dir.create(file.path(DATAPROCESSOR_MANUAL_START_PATH, submodule), recursive = TRUE)
   }
+  hooks_dir <- file.path(DATAPROCESSOR_MANUAL_START_PATH, "Database_Quality_Analysis", "manual")
+  dir.create(hooks_dir)
+  writeLines("separate_sources <- TRUE", file.path(hooks_dir, "Run.R"))
   writeLines(
     'analyses = ["cohort-description", "statistical-reports", "database-quality-analysis"]',
     file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml")
@@ -40,7 +43,7 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
     'writeLines(commandArgs(trailingOnly = TRUE)[-1L], "result.csv")',
     'seconds <- as.numeric(Sys.getenv("INTERPOLAR_DATAPROCESSOR_RUN_TIME"))',
     'time <- format(as.POSIXct(seconds, origin = "1970-01-01"), "%Y-%m-%d_%H-%M-%S", tz = "Europe/Berlin")',
-    'utils::zip(paste0(analysis, "_", time, ".zip"), "result.csv", flags = "-qT")',
+    'utils::zip(paste0(job, "_", time, ".zip"), "result.csv", flags = "-qT")',
     'quit(status = if (analysis == "statistical-reports") 1L else 0L)'
   ), "worker.R")
 
@@ -48,15 +51,17 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   expect_identical(processDataCommandLine("worker.R", batch_args), 1L)
   global <- "outputGlobal/dataprocessor"
   archives <- list.files(global, pattern = "[.]zip$")
-  expect_length(archives, 3L)
+  expect_length(archives, 4L)
   expect_setequal(list.files(global), archives)
   failed_archive <- grep("^Statistical_Reports_", archives, value = TRUE)
   success <- setdiff(archives, failed_archive)
-  expect_setequal(sub("_.*", "", success), c("cohort-description", "database-quality-analysis"))
-  for (analysis in c("cohort-description", "database-quality-analysis")) {
+  jobs <- c("cohort-description", "database-quality-analysis-regular", "database-quality-analysis-broad-consent")
+  expect_setequal(sub("_.*", "", success), jobs)
+  for (analysis in jobs) {
     archive <- file.path(global, grep(paste0("^", analysis, "_"), success, value = TRUE))
     utils::unzip(archive, exdir = analysis)
     expected <- "db-name=ip_regular_cli"
+    if (analysis == "database-quality-analysis-broad-consent") expected <- "db-name=ip_bc_cli"
     if (analysis == "cohort-description") expected <- c(expected, "broad-consent-db-name=ip_bc_cli")
     expect_identical(readLines(file.path(analysis, "result.csv")), expected)
   }
@@ -68,7 +73,7 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   expect_false(file.exists(file.path(global, "batch_errors.csv")))
   extracted <- "failed-archive"
   utils::unzip(file.path(global, failed_archive), exdir = extracted)
-  expect_setequal(list.files(extracted), c("run_summary.csv", "SHA256SUMS"))
+  expect_setequal(list.files(extracted), c("README.txt", "run_summary.csv", "SHA256SUMS"))
   errors <- data.table::fread(file.path(extracted, "run_summary.csv"))
   expect_identical(errors$analysis, "Statistical_Reports")
   expect_identical(errors$status, "failed")
@@ -98,4 +103,40 @@ test_that("batch configuration rejects unknown and repeated analyses before runn
   expect_error(readBatchAnalyses(config, "Statistical_Reports"), "distinct manual submodules")
   writeLines('analyses = ["statistical-reports", "statistical-reports"]', config)
   expect_error(readBatchAnalyses(config, "Statistical_Reports"), "distinct manual submodules")
+})
+
+test_that("a duplicate snapshot fails only the second source job", {
+  project <- tempfile("paired")
+  dir.create(project)
+  withr::defer(unlink(project, recursive = TRUE))
+  writeLines(
+    c("[sources.regular]", 'DB_NAME = "ip_same"', "[sources.broad_consent]", 'DB_NAME = "ip_other"'),
+    file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  )
+  jobs <- manualSourceCommands(project, c("paired", "db-name=ip_same", "broad-consent-db-name=ip_same"))
+  expect_null(attr(jobs[[1L]], "configuration_error"))
+  expect_error(runBatchAnalysis("worker.R", jobs[[2L]], "paired-broad-consent", Sys.time(), Sys.time(), tempfile()), "distinct snapshot names")
+})
+
+test_that("DQA plans exactly the supplied sources, including when both are configured", {
+  project <- tempfile("paired")
+  dir.create(project)
+  withr::defer(unlink(project, recursive = TRUE))
+  config <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  set_sources <- function(regular, broad) {
+    writeLines(c(
+      "[sources.regular]", sprintf('DB_NAME = "%s"', regular),
+      "[sources.broad_consent]", sprintf('DB_NAME = "%s"', broad)
+    ), config)
+  }
+  set_sources("ip_regular", "ip_bc")
+  expect_length(manualSourceCommands(project, "paired"), 2L)
+  for (source in c("regular", "broad_consent")) {
+    option <- if (source == "regular") "db-name=ip_one" else "broad-consent-db-name=ip_one"
+    jobs <- manualSourceCommands(project, c("paired", option))
+    expect_identical(unname(jobs), list(c("paired", paste0("database-source=", source), "db-name=ip_one")))
+    set_sources(if (source == "regular") "ip_regular" else "", if (source == "broad_consent") "ip_bc" else "")
+    expect_identical(unname(manualSourceCommands(project, "paired")), list(c("paired", paste0("database-source=", source))))
+    set_sources("ip_regular", "ip_bc")
+  }
 })

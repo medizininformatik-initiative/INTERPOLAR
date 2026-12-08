@@ -186,7 +186,7 @@ test_that("database quality analysis config controls filtered scope sheets", {
 
 
 test_that("the batch database selector leaves DQA options intact", {
-  args <- c("database-quality-analysis", "db-name=ip_test_pseud")
+  args <- c("database-quality-analysis", "db-name=ip_test_pseud", "database-source=regular")
   expect_identical(parseCommandLineConfig(args), list())
   expect_identical(
     parseCommandLineConfig(c(args, "count_batch_size=7", "--skip-value-datetime-columns")),

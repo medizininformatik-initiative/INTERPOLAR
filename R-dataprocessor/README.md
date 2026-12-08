@@ -56,35 +56,16 @@ die strukturelle Inkompatibilität.
 
 ### Dateinamen manueller Auswertungen
 
-Nach einem erfolgreichen manuellen Modullauf erhalten die neu geschriebenen oder
-überschriebenen Excel-, HTML-, CSV- und ZIP-Dateien in `reports`, `tables` und
-`data` einen gemeinsamen Herkunftszusatz. Dies gilt für globale und lokale
-Ausgaben, damit zusammengehörige Dateien zugeordnet werden können. Beispiel:
+Das Ausleitungs-ZIP liegt unter `outputGlobal/dataprocessor/`, die lokalen
+Ausgaben unter `outputLocal/dataprocessor/`. Der Archivname enthält Analyse,
+Laufzeitpunkt, Toolchain-Version und die ausgewertete Datenbank. Die DQA erzeugt
+je Snapshot ein Archiv, zum Beispiel `DQA_2026-11-12_12-30-00_toolchain-2.2.2_bc_20260903.zip`.
+Die gemeinsame Kohortenbeschreibung nennt beide Snapshots.
 
-```text
-<Berichtsname>_2026-11-12_12-30-00_toolchain-2.1.0_snap01_20260903_pseud.xlsx
-```
-
-Der Zeitstempel bezeichnet den Lauf in der INTERPOLAR-Zeitzone. Die Toolchain-Version
-stammt aus `release-version.txt`. Bei einem Snapshot folgt der Snapshot-Name
-entsprechend `ip-snapshot.sh list`. Bei einem Lauf auf der Live-Datenbank steht
-`live` an dieser Stelle. Die gemeinsame Kohortenbeschreibung hängt beide
-Snapshot-Namen an, zuerst Regulär und dann Broad Consent.
-
-Die bisherigen Berichtsnamen bleiben als Präfix erhalten. CSV-Namen innerhalb
-von ZIP-Archiven bleiben erhalten. Unveränderte Dateien früherer Läufe und
-Ausgaben automatischer Submodule werden nicht umbenannt. Bei einem Fehler des
-Submoduls wird kein Herkunftszusatz für einen abgeschlossenen Lauf vergeben.
-Das Ausleitungs-ZIP liegt direkt unter `outputGlobal/dataprocessor/`.
-Sein Name folgt dem Schema `<Submodul>_<Herkunftszusatz>.zip`. Lokale
-Ausgaben liegen wie bisher unter `outputLocal/dataprocessor/`.
-
-Das ZIP enthält `run_summary.csv` mit freigegebenen Schrittzeiten und einer
-Zeile für den Gesamtlauf sowie `SHA256SUMS`. Bei einem fehlgeschlagenen Lauf
-enthält das ZIP nur diese beiden Dateien. Die Kohortenbeschreibung behält im
-ZIP ihre Quellordner und CSV-Namen bei.
-
-Die endgültigen Pfade werden nach dem Umbenennen im Laufprotokoll ausgegeben.
+Öffnen Sie nach dem Entpacken zuerst `README.txt`. Die Berichte liegen direkt
+als Dateien im Archiv. `run_summary.csv` enthält den Laufstatus, die Schrittzeiten
+mit lokalem UTC-Offset und die Gesamtdauer. `SHA256SUMS` enthält die Prüfsummen.
+Bei einem Fehler enthält das Statusarchiv diese drei Begleitdateien.
 
 ### Anpassung der Codes für Körpergröße, -gewicht und BMI
 

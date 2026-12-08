@@ -60,23 +60,29 @@ getManualOutputFiles <- function(module_dirs) {
   file.info(files)[, c("size", "mtime", "ctime"), drop = FALSE]
 }
 
-#' Apply provenance to newly created or overwritten manual report files
-#'
-#' Run only after successful completion so partially written reports are not
-#' presented as completed exports. Archive members keep their existing CSV schema.
-nameManualOutputs <- function(previous_outputs, module_dirs, output_context) {
+#' Find reports produced by the current manual analysis
+getChangedManualOutputFiles <- function(previous_outputs, module_dirs) {
   current_outputs <- getManualOutputFiles(module_dirs)
   changed <- vapply(rownames(current_outputs), function(path) {
     !path %in% rownames(previous_outputs) ||
       !identical(current_outputs[path, ], previous_outputs[path, ])
   }, logical(1))
-  paths <- rownames(current_outputs)[changed]
+  rownames(current_outputs)[changed]
+}
+
+# The archive carries the full run context. Loose report names only need its source suffix.
+manualOutputSource <- function(output_context) {
+  sub("^[0-9-]+_[0-9-]+Z?_toolchain-[^_]+_", "", output_context)
+}
+
+nameManualOutputs <- function(previous_outputs, module_dirs, output_context) {
+  paths <- getChangedManualOutputFiles(previous_outputs, module_dirs)
   if (!length(paths)) {
     return(invisible(character()))
   }
   extensions <- tools::file_ext(paths)
   destinations <- file.path(dirname(paths), paste0(
-    tools::file_path_sans_ext(basename(paths)), "_", output_context, ".", extensions
+    tools::file_path_sans_ext(basename(paths)), "_", manualOutputSource(output_context), ".", extensions
   ))
   # Check the entire batch first: never silently overwrite an earlier run.
   if (any(file.exists(destinations)) || anyDuplicated(destinations)) {
@@ -93,7 +99,7 @@ nameManualOutputs <- function(previous_outputs, module_dirs, output_context) {
 
 #' Bundle each audience's reports
 archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_context, member_directory = NULL,
-                                 keep_files = FALSE) {
+                                 keep_files = FALSE, descriptions = character()) {
   if (!length(paths)) {
     return(invisible(NULL))
   }
@@ -117,7 +123,7 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
     writeCheckedManualZip(
       destination, member_root, members,
       flatten = is.null(member_directory),
-      summary = summary
+      summary = summary, audience = target, descriptions = descriptions
     )
     # ZIP has passed its integrity test and is in place before removing the inputs.
     if (!keep_files && !all(file.remove(file.path(member_root, members)))) {
@@ -213,7 +219,8 @@ manualRunSummary <- function(name, started = manualAnalysisStart(), status = "co
                              exit_code = 0L, error_category = "", steps_path = manualStepsPath()) {
   finished <- Sys.time()
   timestamp <- function(time) {
-    format(as.POSIXct(time, origin = "1970-01-01", tz = "UTC"), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
+    stamp <- format(as.POSIXct(time, origin = "1970-01-01"), "%Y-%m-%dT%H:%M:%OS3%z", tz = etlutils::GLOBAL_TIMEZONE)
+    sub("([+-][0-9]{2})([0-9]{2})$", "\\1:\\2", stamp)
   }
   total <- data.table::data.table(
     analysis = name, record_type = "run", phase = "", started_at = timestamp(started),
@@ -250,12 +257,22 @@ manualAnalysisStart <- function() {
   if (is.finite(seconds)) as.POSIXct(seconds, origin = "1970-01-01", tz = "UTC") else manualRunTime()
 }
 
-writeCheckedManualZip <- function(destination, member_root, members, flatten, summary) {
+writeCheckedManualZip <- function(destination, member_root, members, flatten, summary, audience = "global", descriptions = character()) {
   destination <- file.path(normalizePath(dirname(destination), mustWork = TRUE), basename(destination))
   if (file.exists(destination)) {
     stop("Manual archive filename collision: ", destination, call. = FALSE)
   }
   member_root <- normalizePath(member_root, mustWork = TRUE)
+  zip_paths <- if (flatten) basename(members) else members
+  if (any(grepl("[.]zip$", zip_paths, ignore.case = TRUE))) {
+    stop("Manual output must supply individual reports for archiving.", call. = FALSE)
+  }
+  reserved <- c("README.txt", "run_summary.csv", "SHA256SUMS")
+  if (anyDuplicated(tolower(zip_paths)) || any(tolower(zip_paths) %in% tolower(reserved))) {
+    stop("Manual archive member filename collision.", call. = FALSE)
+  }
+  readme_path <- file.path(member_root, "README.txt")
+  if (file.exists(readme_path)) stop("Reserved archive member: README.txt", call. = FALSE)
   summary_path <- file.path(member_root, "run_summary.csv")
   checksum_path <- file.path(member_root, "SHA256SUMS")
   if (file.exists(summary_path)) stop("Reserved archive member: run_summary.csv", call. = FALSE)
@@ -267,12 +284,29 @@ writeCheckedManualZip <- function(destination, member_root, members, flatten, su
   on.exit(
     {
       setwd(original_dir)
-      unlink(c(temporary_zip, summary_path, checksum_path))
+      unlink(c(temporary_zip, readme_path, summary_path, checksum_path))
     },
     add = TRUE
   )
   data.table::fwrite(summary, summary_path, na = "")
-  members <- c(members, "run_summary.csv")
+  # List only files and directories that actually made it into this archive.
+  contents <- unique(sub("/.*", "/", zip_paths))
+  descriptions <- descriptions[intersect(names(descriptions), contents)]
+  entry <- c(
+    intersect(names(descriptions), zip_paths),
+    grep("[.]html$|cohort_manifest[.]csv$|/README[.]txt$", zip_paths, value = TRUE),
+    zip_paths, "run_summary.csv"
+  )[1L]
+  writeLines(c(
+    paste(unique(summary$analysis), if (audience == "local") "(Standortausgabe)" else "(globale Ausgabe)"),
+    paste("Zuerst öffnen:", entry),
+    paste(names(descriptions), unname(descriptions)),
+    setdiff(contents, names(descriptions)),
+    if (!length(members)) "Die Analyse konnte keine Ergebnisse veröffentlichen.",
+    "run_summary.csv enthält Laufstatus, Schrittzeiten und Gesamtdauer.",
+    "SHA256SUMS enthält die SHA-256-Prüfsumme jeder Ergebnis- und Begleitdatei."
+  ), readme_path, useBytes = TRUE)
+  members <- c(members, "README.txt", "run_summary.csv")
   hashes <- vapply(file.path(member_root, members), function(path) digest::digest(file = path, algo = "sha256"), character(1))
   zip_paths <- if (flatten) basename(members) else members
   writeLines(paste(hashes, zip_paths, sep = "  "), checksum_path)
