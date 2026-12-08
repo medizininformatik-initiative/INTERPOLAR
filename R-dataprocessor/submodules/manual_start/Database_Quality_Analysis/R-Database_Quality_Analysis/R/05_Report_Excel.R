@@ -216,6 +216,13 @@ getSheetDescription <- function(sheet_name, config = list()) {
   filtered_scope_fhir_sheet_name <- getFilteredScopeSheetName("FHIR", config)
   filtered_scope_detail_sheet_suffix <- getFilteredScopeDetailSheetSuffix(config)
 
+  if (identical(sheet_name, "Code System Coverage")) {
+    return(list(
+      description = "Code system combinations per resource, including direct and referenced medication codings.",
+      filter_scope = "Adult main cases (all) and adult INTERPOLAR main cases (interpolar).",
+      count_logic = "Each distinct resource ID contributes to one combination in each eligible scope."
+    ))
+  }
   if (identical(sheet_name, "FHIR")) {
     return(list(
       description = "FHIR resource availability counts from last-version views.",
@@ -283,6 +290,25 @@ createSheetDescriptionSheet <- function(sheet_names, config = list()) {
     )
   })
   data.table::rbindlist(rows, use.names = TRUE)
+}
+
+getCodeSystemCoverageLegend <- function() {
+  meanings <- c(
+    "resource" = "FHIR resource type whose distinct IDs are counted.",
+    "combination" = "Systems with complete Codings on the same ID at the configured paths, e.g. LOINC + SNOMED.",
+    "all" = "Distinct IDs in this combination across all adult main cases in this database.",
+    "interpolar" = "Distinct IDs in this combination across the selected adult INTERPOLAR main cases.",
+    "Other system" = "A complete Coding uses a system outside the configured list for that path.",
+    "Incomplete coding only" = "Coding fields are present, but no Coding has both a system and a code.",
+    "No coding" = "No mapped Coding field contains a value at the evaluated paths.",
+    "Unresolved reference" = "No complete Coding was found and a medication reference could not be resolved.",
+    "Unavailable" = "Required source or case-selection data is unavailable. Counts are blank.",
+    "Total" = "All eligible IDs of this resource type in the column, each counted once.",
+    "0" = "The combination was evaluated and had zero matching IDs.",
+    "<5" = "One to four matching IDs.",
+    "Blank count" = "The count could not be determined."
+  )
+  data.frame("Code System Coverage" = names(meanings), Meaning = unname(meanings), check.names = FALSE)
 }
 
 #' Prepend the sheet description tab
@@ -372,14 +398,14 @@ createMetadataSheet <- function(
 
   for (row_index in seq_len(nrow(table_counts_by_family))) {
     family_row <- table_counts_by_family[row_index]
-    rows <- c(rows, list(add_count(
+    rows <- c(rows, list(add_row(
       paste0("tables in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
   }
   for (row_index in seq_len(nrow(result_rows_by_family))) {
     family_row <- result_rows_by_family[row_index]
-    rows <- c(rows, list(add_count(
+    rows <- c(rows, list(add_row(
       paste0("report rows in ", family_row$TABLE_FAMILY),
       family_row$N
     )))
@@ -483,6 +509,9 @@ writeExcelFile <- function(
     }
     openxlsx::addWorksheet(workbook, sheet_name)
     openxlsx::writeData(workbook, sheet_name, sheet, colNames = TRUE)
+    if (sheet_name == "Sheet Description" && "Code System Coverage" %in% names(sheets)) {
+      openxlsx::writeData(workbook, sheet_name, getCodeSystemCoverageLegend(), startRow = nrow(sheet) + 3L)
+    }
     # Write literal text for small counts. Other count cells keep their numeric Excel type.
     if (target == "global") {
       for (column in intersect(count_columns, names(sheet))) {
@@ -579,6 +608,9 @@ createReport <- function(config = getConfig()) {
     createResourceDetailSheets(metadata, result, config, history_metadata = history_metadata),
     createFilteredScopeResourceDetailSheets(metadata, result, config, history_metadata = history_metadata)
   )
+  if (isTRUE(config$include_code_summary)) {
+    sheets[["Code System Coverage"]] <- createCoverageSheet(metadata, config)
+  }
   sheets <- prependSheetDescriptionSheet(sheets, config)
   sheets$Metadata <- createMetadataSheet(
     result,
@@ -594,7 +626,7 @@ createReport <- function(config = getConfig()) {
     getCountSummaryOutputFilename(config),
     subdir = member_directory, timestamp = analysis_start_time,
     count_columns = c(
-      DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS,
+      DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS, "all", "interpolar",
       unlist(lapply(config$resource_detail_sheets, "[[", "count_group_count_columns"), use.names = FALSE)
     )
   )

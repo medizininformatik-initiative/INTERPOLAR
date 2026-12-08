@@ -1603,14 +1603,14 @@ test_that("database quality analysis metadata sheet contains neutral run metadat
     grouping_overrides = parseGroupingOverrides(c("patient_fe|pat_id|record_id|"))
   )
   result <- data.table::data.table(
-    TABLE_FAMILY = c("FHIR", "Frontend"),
-    TABLE_NAME = c("observation", "patient_fe"),
-    COLUMN_NAME = c("obs_id", "pat_id"),
+    TABLE_FAMILY = c("Other", "Other"),
+    TABLE_NAME = c("pids_per_ward", "pids_per_ward"),
+    COLUMN_NAME = c("encounter_id", "patient_id"),
     COLUMN_DESCRIPTION = c("id", NA_character_)
   )
   source_metadata <- data.table::data.table(
     VIEW_SCHEMA = "db2dataprocessor_out",
-    VIEW_NAME = c("v_observation_last_version", "v_patient_fe_last_version"),
+    VIEW_NAME = "v_pids_per_ward",
     COLUMN_DESCRIPTION = c("id", NA_character_)
   )
   database_metadata <- data.table::data.table(
@@ -1628,6 +1628,8 @@ test_that("database quality analysis metadata sheet contains neutral run metadat
     database_metadata = database_metadata
   )
 
+  expect_equal(sheet[PROPERTY == "tables in Other", VALUE], "1")
+  expect_equal(sheet[PROPERTY == "report rows in Other", VALUE], "2")
   expect_equal(sheet[PROPERTY == "analysis duration seconds", VALUE], "2")
   expect_equal(sheet[PROPERTY == "view schema", VALUE], "db2dataprocessor_out")
   expect_equal(sheet[PROPERTY == "value datetime columns enabled", VALUE], "FALSE")
