@@ -197,14 +197,18 @@ The default `FHIR Encounter` sheet uses the configured resource detail settings:
 `count class Andere` uses the special configured value `OTHER`. It counts
 non-empty class values outside the explicitly configured class values. Empty or
 missing class values are not counted as `Andere`. The configured system columns
-must match as well.
+must match as well. The import and FHIR last-updated ranges in each block use
+historical rows of that contact level. The INTERPOLAR sheet also applies its
+case selection to these ranges.
 
 ## Value Summary folder
 
 The value summary is calculated for the table families configured in
 `VALUE_SUMMARY_TABLE_FAMILIES`, by default `FHIR` and `Frontend`. The `Value_Summary/` folder stores CSV files below one folder per table family, for example
-`FHIR/observation.csv` and `Frontend/patient_fe.csv`. It is not
-calculated for other, detail or filtered-scope sheets.
+`FHIR/observation.csv` and `Frontend/patient_fe.csv`. Alongside `FHIR/encounter.csv`, the files
+`FHIR/encounter_einrichtungskontakt.csv`, `FHIR/encounter_abteilungskontakt.csv`
+and `FHIR/encounter_versorgungsstellenkontakt.csv` describe each configured
+contact level. They use the same columns and counting rules as the full table.
 
 The value summary is resource-ID based. Values are counted per distinct resource
 ID. If one resource ID contains the same value multiple times in the same
@@ -223,6 +227,11 @@ CSV columns:
 - `SE`: standard error for numeric and datetime columns.
 - `EMPTY`: number of distinct resource IDs where the column has no available
   value.
+
+In every global Value Summary, numeric and datetime statistics appear when at
+least five distinct resources have a value for that column within the reported
+group. Below five, all seven statistics fields are blank. Repeated rows of one
+resource count once toward this threshold.
 
 For text columns, frequent values are shown as `value: count`. Values whose
 resource-ID based count is below the suppression threshold are grouped into

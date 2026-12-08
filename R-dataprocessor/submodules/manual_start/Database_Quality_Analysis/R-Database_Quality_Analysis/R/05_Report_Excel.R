@@ -69,6 +69,14 @@ fillCountAndDateRangeColumns <- function(
     applyCountQueryResult(result, table_name, count_query, count_result)
   }
 
+  fillValueDateRangeColumns(
+    result, table_name, table_metadata, data_column_batch, config,
+    history_metadata, query_fun, row_filter_condition, lock_label
+  )
+}
+
+fillValueDateRangeColumns <- function(result, table_name, table_metadata, data_column_batch, config,
+                                      history_metadata, query_fun, row_filter_condition, lock_label) {
   if (isTRUE(config$include_value_datetime_columns)) {
     date_range_query <- buildValueDateRangeQuery(
       table_metadata,
@@ -568,8 +576,8 @@ createReport <- function(config = getConfig()) {
   }
   sheets <- c(
     sheets,
-    createResourceDetailSheets(metadata, result, config),
-    createFilteredScopeResourceDetailSheets(metadata, result, config)
+    createResourceDetailSheets(metadata, result, config, history_metadata = history_metadata),
+    createFilteredScopeResourceDetailSheets(metadata, result, config, history_metadata = history_metadata)
   )
   sheets <- prependSheetDescriptionSheet(sheets, config)
   sheets$Metadata <- createMetadataSheet(
