@@ -4,6 +4,20 @@ Generell ist das Modul "dataprocessor" dazu gedacht, Daten zu transformieren und
 
 Das Modul nutzt die im [Modul "cds2db"](../R-cds2db) typisierten Daten aus der Postgres-Datenbank, um Tabellen mit relevanten Patienten und Fallinformationen zu erstellen. Diese werden auch zurück in die Postgres-Datenbank geschrieben und anschließend über das [Modul "db2frontend"](../R-db2frontend) dem Frontend zur Verfügung gestellt.
 
+## Submodule und manuelle Auswertungen auf einen Blick
+
+Die folgenden Links führen zu den Anleitungen für Einrichtung und Ausführung.
+
+| Modul oder Auswertung | Zweck | Ausführung |
+| --- | --- | --- |
+| [Study 1a](submodules/01_Study_1a/) | Patienten- und Falldaten für das Frontend bereitstellen. | Reguläre Toolchain |
+| [MRP-Berechnung](submodules/02_MRP_Calculation/README.md) | Medikationsbezogene Probleme berechnen. | Reguläre Toolchain, abhängig von der Studienphase |
+| [Datenqualitätsanalyse](submodules/manual_start/Database_Quality_Analysis/README.md) | Datenverfügbarkeit und Werteverteilungen prüfen. | Manuell |
+| [MRP-Check](submodules/manual_start/MRP_Check/README.md) | MRPs für einen historischen Zeitraum auswerten. | Manuell |
+| [Statistische Berichte](submodules/manual_start/Statistical_Reports/README.md) | Kennzahlen zu Fällen, Medikationsanalysen und MRPs erzeugen. | Manuell |
+| [WP8-Export](submodules/manual_start/WP8_export/README.md) | Fallvignetten für die Prozessevaluation exportieren. | Manuell |
+| [TOP-Studienanalyse](../TOP-Framework/README.md) | TOP-Algorithmen auf Studienfälle anwenden und einen aggregierten Bericht erzeugen. | Manuell, über das eigene TOP-Startskript |
+
 ## Konfiguration
 
 Der Data Processor kann über die Datei [dataprocessor_config.toml](https://github.com/medizininformatik-initiative/INTERPOLAR/blob/main/R-dataprocessor/dataprocessor_config.toml) konfiguriert werden. Alle Parameter sind in der Datei durch Kommentare beschrieben.
@@ -39,6 +53,38 @@ dann mit einer Warnung fortgesetzt, damit historische Snapshots auswertbar
 bleiben. Eine neuere Datenbankversion wird weiterhin abgelehnt. Fehlen einer
 Auswertung benötigte Views oder Spalten, meldet die konkrete Datenbankabfrage
 die strukturelle Inkompatibilität.
+
+### Dateinamen manueller Auswertungen
+
+Nach einem erfolgreichen manuellen Modullauf erhalten die neu geschriebenen oder
+überschriebenen Excel-, HTML-, CSV- und ZIP-Dateien in `reports`, `tables` und
+`data` einen gemeinsamen Herkunftszusatz. Dies gilt für globale und lokale
+Ausgaben, damit zusammengehörige Dateien zugeordnet werden können. Beispiel:
+
+```text
+<Berichtsname>_2026-11-12_12-30-00_toolchain-2.1.0_snap01_20260903_pseud.xlsx
+```
+
+Der Zeitstempel bezeichnet den Lauf in der INTERPOLAR-Zeitzone. Die Toolchain-Version
+stammt aus `release-version.txt`. Bei einem Snapshot folgt der Snapshot-Name
+entsprechend `ip-snapshot.sh list`. Bei einem Lauf auf der Live-Datenbank steht
+`live` an dieser Stelle. Die gemeinsame Kohortenbeschreibung hängt beide
+Snapshot-Namen an, zuerst Regulär und dann Broad Consent.
+
+Die bisherigen Berichtsnamen bleiben als Präfix erhalten. CSV-Namen innerhalb
+von ZIP-Archiven bleiben erhalten. Unveränderte Dateien früherer Läufe und
+Ausgaben automatischer Submodule werden nicht umbenannt. Bei einem Fehler des
+Submoduls wird kein Herkunftszusatz für einen abgeschlossenen Lauf vergeben.
+Das Ausleitungs-ZIP liegt direkt unter `outputGlobal/dataprocessor/`.
+Sein Name folgt dem Schema `<Submodul>_<Herkunftszusatz>.zip`. Lokale
+Ausgaben liegen wie bisher unter `outputLocal/dataprocessor/`.
+
+Das ZIP enthält `run_summary.csv` mit freigegebenen Schrittzeiten und einer
+Zeile für den Gesamtlauf sowie `SHA256SUMS`. Bei einem fehlgeschlagenen Lauf
+enthält das ZIP nur diese beiden Dateien. Die Kohortenbeschreibung behält im
+ZIP ihre Quellordner und CSV-Namen bei.
+
+Die endgültigen Pfade werden nach dem Umbenennen im Laufprotokoll ausgegeben.
 
 ### Anpassung der Codes für Körpergröße, -gewicht und BMI
 

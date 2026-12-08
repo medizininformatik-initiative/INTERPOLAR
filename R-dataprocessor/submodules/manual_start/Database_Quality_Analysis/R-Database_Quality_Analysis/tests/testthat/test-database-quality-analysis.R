@@ -185,6 +185,15 @@ test_that("database quality analysis config controls filtered scope sheets", {
 })
 
 
+test_that("the batch database selector leaves DQA options intact", {
+  args <- c("database-quality-analysis", "db-name=ip_test_pseud")
+  expect_identical(parseCommandLineConfig(args), list())
+  expect_identical(
+    parseCommandLineConfig(c(args, "count_batch_size=7", "--skip-value-datetime-columns")),
+    list(COUNT_BATCH_SIZE = 7L, INCLUDE_VALUE_DATETIME_COLUMNS = FALSE)
+  )
+})
+
 test_that("database quality analysis config can include values columns by command-line flags", {
   envir <- new.env(parent = emptyenv())
   command_arguments <- list(
@@ -467,14 +476,16 @@ test_that("database quality analysis text value summary query counts values", {
 
   result <- buildTextValueSummaryQuery(table_metadata, c("obs_id", "obs_code_code"), "obs_id")
 
-  expect_match(result, "COUNT(DISTINCT \"resource_values\".\"resource_id\")::integer", fixed = TRUE)
+  expect_match(result, "COUNT(DISTINCT s.resource_key)", fixed = TRUE)
   expect_match(result, "'FHIR' AS \"TABLE_FAMILY\"", fixed = TRUE)
   expect_match(result, "'observation' AS \"TABLE_NAME\"", fixed = TRUE)
-  expect_match(result, "CROSS JOIN LATERAL", fixed = TRUE)
-  expect_match(result, "('obs_id', CASE WHEN \"source_row\".\"obs_id\" IS NULL", fixed = TRUE)
-  expect_match(result, "('obs_code_code', CASE WHEN \"source_row\".\"obs_code_code\" IS NULL", fixed = TRUE)
-  expect_match(result, "FROM \"db2dataprocessor_out\".\"v_observation_last_version\"", fixed = TRUE)
-  expect_match(result, "GROUP BY \"resource_values\".\"column_name\", \"resource_values\".\"value\"", fixed = TRUE)
+  expect_match(result, "WHERE v.value IS NOT NULL", fixed = TRUE)
+  expect_match(result, "GROUP BY GROUPING SETS", fixed = TRUE)
+  expect_match(result, "t.total - COALESCE(v.count, 0)", fixed = TRUE)
+  expect_equal(lengths(regmatches(result, gregexpr(
+    'FROM "db2dataprocessor_out"."v_observation_last_version"', result,
+    fixed = TRUE
+  ))), 1L)
 })
 
 test_that("database quality analysis statistic value summary query batches aggregates", {
@@ -1703,7 +1714,7 @@ test_that("database quality analysis excel sheets hide FHIR-only meta dates for 
   ) %in% names(sheets$Frontend)))
 })
 
-test_that("database quality analysis excel sheets leave zero counts empty", {
+test_that("database quality analysis excel sheets distinguish measured zero counts from missing counts", {
   result <- data.table::data.table(
     TABLE_NAME = "observation",
     COLUMN_NAME = "obs_id",
@@ -1723,7 +1734,7 @@ test_that("database quality analysis excel sheets leave zero counts empty", {
 
   sheets <- splitResultForExcel(result)
 
-  expect_true(is.na(sheets$FHIR[["count per resource_id"]][[1]]))
+  expect_identical(sheets$FHIR[["count per resource_id"]][[1]], 0L)
   expect_equal(sheets$FHIR[["count per PID"]][[1]], 1L)
   expect_true(is.na(sheets$FHIR[["count per Fall-Id"]][[1]]))
 })
@@ -1831,7 +1842,7 @@ test_that("database quality analysis excel writer uses readable column widths", 
   expect_match(sheet_xml, "customWidth=\"1\"", fixed = TRUE)
 })
 
-test_that("database quality analysis value summary writer creates zip archive", {
+test_that("database quality analysis value summary writer groups CSV files by table family", {
   old_module_dirs <- if (exists("MODULE_DIRS", envir = .GlobalEnv, inherits = FALSE)) {
     get("MODULE_DIRS", envir = .GlobalEnv)
   } else {
@@ -1875,23 +1886,10 @@ test_that("database quality analysis value summary writer creates zip archive", 
   value_summaries$patient_fe <- data.table::copy(value_summaries$observation)
   attr(value_summaries$patient_fe, "table_family") <- "Frontend"
 
-  file_name <- writeValueSummaryArchive(
-    value_summaries,
-    "Database_Quality_Analysis_Test",
-    timestamp = as.POSIXct("2026-06-19 08:00:02", tz = "UTC")
-  )
-
-  expect_true(file.exists(file_name))
-  expect_match(
-    basename(file_name),
-    "Database_Quality_Analysis_Test_Value_Summary_2026-06-19_08-00-02.zip",
-    fixed = TRUE
-  )
-  archive_files <- utils::unzip(file_name, list = TRUE)
-  expect_equal(sort(archive_files$Name), c("FHIR/observation.csv", "Frontend/patient_fe.csv"))
-  extract_dir <- tempfile("value-summary-unzip-")
-  dir.create(extract_dir)
-  utils::unzip(file_name, exdir = extract_dir)
+  extract_dir <- file.path(MODULE_DIRS$global_dir, "reports", "Value_Summary")
+  files <- writeSummaryFiles(value_summaries, extract_dir)
+  expect_true(all(file.exists(files)))
+  expect_setequal(list.files(extract_dir, recursive = TRUE), c("FHIR/observation.csv", "Frontend/patient_fe.csv"))
   written_values <- data.table::fread(file.path(extract_dir, "FHIR", "observation.csv"), sep = ",")
   frontend_values <- data.table::fread(file.path(extract_dir, "Frontend", "patient_fe.csv"), sep = ",")
   expect_equal(written_values$DISTINCT_VALUES, 2L)
@@ -1946,13 +1944,25 @@ test_that("database quality analysis value summary writer handles relative outpu
     )
   )
 
-  file_name <- writeValueSummaryArchive(
-    value_summaries,
-    "Database_Quality_Analysis_Test",
-    timestamp = as.POSIXct("2026-06-19 08:00:02", tz = "UTC")
-  )
+  folder <- file.path(MODULE_DIRS$global_dir, "reports", "Value_Summary")
+  files <- writeSummaryFiles(value_summaries, folder)
+  expect_true(all(file.exists(files)))
+  expect_equal(list.files(folder, recursive = TRUE), "FHIR/observation.csv")
+})
 
-  expect_true(file.exists(file_name))
-  expect_true(grepl(normalizePath(relative_root, mustWork = TRUE), file_name, fixed = TRUE))
-  expect_equal(utils::unzip(file_name, list = TRUE)$Name, "FHIR/observation.csv")
+
+test_that("disabling code reports permits a missing code summary TOML", {
+  config_env <- new.env(parent = emptyenv())
+  config_env$INCLUDE_CODE_SUMMARY <- FALSE
+  config_env$CODE_SUMMARY_CONFIG_FILE <- tempfile(fileext = ".toml")
+
+  config <- getConfig(envir = config_env, command_arguments = character())
+  expect_false(config$include_code_summary)
+  expect_null(config$code_summary_sources)
+
+  config_env$INCLUDE_CODE_SUMMARY <- TRUE
+  expect_error(
+    getConfig(envir = config_env, command_arguments = character()),
+    "Code summary TOML file not found"
+  )
 })

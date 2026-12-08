@@ -1,0 +1,6 @@
+# Run in this order. Comment out analyses to skip them.
+analyses = [
+  "cohort-description",
+  "statistical-reports",
+  "database-quality-analysis",
+]

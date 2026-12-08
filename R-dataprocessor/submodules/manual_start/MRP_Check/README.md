@@ -44,4 +44,4 @@ docker compose run --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcess
 ### Ergebnis
 
 - Tabelle `MRP_Check_Result_local.xlsx` im Ordner `outputLocal/dataprocessor/tables` mit allen IDs, wie sie in FHIR und REDCap vorkommen
-- Tabelle `MRP_Check_Result_global.xlsx` im Ordner `outputGlobal/dataprocessor/tables` mit anonymisierten IDs (durchnummeriert)
+- Tabelle `MRP_Check_Result_global.xlsx` im Ausleitungs-ZIP unter `outputGlobal/dataprocessor/` mit anonymisierten IDs (durchnummeriert)

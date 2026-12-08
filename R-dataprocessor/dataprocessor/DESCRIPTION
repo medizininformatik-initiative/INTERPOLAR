@@ -18,7 +18,9 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Imports: 
     data.table,
+    RcppTOML,
     digest,
+    jsonlite,
     etlutils,
     base64enc,
     methods,

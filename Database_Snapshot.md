@@ -111,7 +111,10 @@ Snapshot-Datei lässt sich bei Bedarf aktivieren:
 ```
 
 `deactivate` entfernt die aktivierte Datenbank, die Datei bleibt erhalten.
-`delete` löscht die Snapshot-Datei; die genauen Optionen zeigt `./ip-snapshot.sh`.
+`delete` löscht die Snapshot-Datei; die genauen Optionen zeigt `./ip-snapshot.sh --help`.
+Mit `--docker-mode compose|swarm` wird die Docker-Aufrufvariante gewählt
+(Standard: Auto-Erkennung mit Fallback auf compose); `-y`/`--yes` beantwortet
+alle Rückfragen mit "ja".
 
 Die BC-Auswahl verwendet die Consent-Daten eines normalen oder pseudonymisierten
 Snapshots. Bei einer normalen Quelle enthält das Ergebnis weiterhin Originaldaten.
@@ -152,7 +155,23 @@ nur die Fertigstellung der Consent-Detailberichte.
 
 Manuelle Data-Processor-Projekte wählen die Datenbank über ihre lokale
 `database.toml`; Vorlage: `R-dataprocessor/submodules/manual_start/database_example.toml`.
-Mindestens `DB_NAME` setzen. Standardmäßig werden pseudonymisierte Snapshots
+Optional kann die Datenbank für einen einzelnen Lauf beim Docker-Aufruf übergeben
+werden:
+
+```bash
+docker compose run --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R statistical-reports db-name=ip_snap01_20260915_pseud
+```
+
+`db-name=<Datenbankname>` überschreibt für das ausgewählte manuelle Submodul
+`DB_NAME` aus dessen `database.toml`, auch wenn dieser Wert dort leer ist. Ohne
+`db-name` gilt unverändert der TOML-Wert. Die Datei wird nicht verändert;
+die übrigen Verbindungseinstellungen werden wie bisher übernommen. Die
+projektbezogene `database.toml` muss weiterhin vorhanden sein. Die verwendete
+Datenbank wird nach erfolgreicher Prüfung protokolliert. Bei mehreren benannten
+Quellen muss zusätzlich `database-source=<name>` die zu überschreibende Quelle
+festlegen.
+
+Ohne CLI-Übergabe mindestens `DB_NAME` setzen. Standardmäßig werden pseudonymisierte Snapshots
 akzeptiert; andere kompatible Datenbanken erfordern `--force`.
 
 Ein älterer Snapshot führt zu einer Versionswarnung, ein neuerer wird abgelehnt.
