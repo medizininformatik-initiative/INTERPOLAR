@@ -436,7 +436,11 @@ prepareFeSummaryData <- function(frontend_table, report_period_start, report_per
   if (first_ward_stay_and_meda_filter) {
     uncertain_first <- frontend_summary_prep |>
       dplyr::filter(is.na(ward_name), possible_first_contact, unresolved_in_period | uncertain_period, is.na(enc_id) | uncertain_period) |>
-      dplyr::mutate(uncertain_period = TRUE, counted_meda_id = meda_id)
+      dplyr::mutate(
+        uncertain_period = TRUE, counted_meda_id = meda_id,
+        dplyr::across(c(mrp_id, ret_id, retrolektive_mrpbewertung_complete), ~
+          dplyr::if_else(!is.na(meda_id) & medikationsanalyse_complete %in% "Complete", .x, NA))
+      )
     # Tied first contacts can establish case membership even when the analysis is indeterminate.
     first_cases <- uncertain_first |>
       dplyr::filter(unresolved_in_period, all_contacts_first) |>

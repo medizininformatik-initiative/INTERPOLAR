@@ -173,6 +173,24 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     expect_true(is.na(summary$medication_analyses[summary$ward_name == "Ward assignment unresolved"]))
     expect_identical(summary$medication_analyses[summary$ward_name == "all"], 0L)
   }
+  # MRP records on incomplete analyses cannot contribute, even with tied first contacts.
+  expect_warning(
+    incomplete_first <- prepareFeSummaryData(
+      dplyr::mutate(both, medikationsanalyse_complete = "Incomplete"),
+      "2026-01-01", "2026-02-01", "ward_stay", first_enc_period_start_per_main_enc, TRUE
+    ),
+    "Tied first INTERPOLAR contacts"
+  )
+  for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
+    summary <- calculateFeSummary(incomplete_first, groups, includeFAS2_1_counting = TRUE)
+    for (metric in c("medication_analyses_complete", "MRP", "MRP_resolved", "algorithmic_MRP", "retrolective_MRP_evaluation_complete")) {
+      expect_identical(summary[[metric]], rep(0L, nrow(summary)), label = metric)
+    }
+    possible <- calculateFeSummary(first, groups, includeFAS2_1_counting = TRUE)
+    for (metric in c("MRP", "algorithmic_MRP")) {
+      expect_true(is.na(possible[[metric]][possible$ward_name == "Ward assignment unresolved"]))
+    }
+  }
   # Hospital membership can be established by the discharge even when the admission week is unknown.
   no_week <- dplyr::mutate(unresolved, fall_aufn_dat = as.POSIXct(NA_character_))
   weekly <- prepareFeSummaryData(no_week, "2026-01-01", "2026-02-01", "hospital_stay", fall_aufn_dat) |>
