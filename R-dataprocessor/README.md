@@ -62,6 +62,10 @@ Laufzeitpunkt, Toolchain-Version und die ausgewertete Datenbank. Die DQA erzeugt
 je Snapshot ein Archiv, zum Beispiel `DQA_2026-11-12_12-30-00_toolchain-2.2.2_bc_20260903.zip`.
 Die gemeinsame Kohortenbeschreibung nennt beide Snapshots.
 
+Verwenden Sie für Standortexporte die von `ip-snapshot.sh` vergebenen Snapshot-Namen.
+So steht im Archivnamen zum Beispiel `snap01_20260915` für den Rohsnapshot vom
+15. September 2026 und `snap01_20260915_pseud` für seine pseudonymisierte Variante.
+
 Öffnen Sie nach dem Entpacken zuerst `README.txt`. Die Berichte liegen direkt
 als Dateien im Archiv. `run_summary.csv` enthält den Laufstatus, die Schrittzeiten
 mit lokalem UTC-Offset und die Gesamtdauer. `SHA256SUMS` enthält die Prüfsummen.
