@@ -171,12 +171,13 @@ resolveReportingPeriod <- function(data, report_period_start, report_period_end,
   assigned <- dplyr::mutate(assigned, unresolved_in_period = FALSE, uncertain_period = FALSE, possible_first_contact = FALSE, all_contacts_first = FALSE)
   if (!nrow(unresolved)) return(assigned)
 
+  if (!"excluded_ward_possible" %in% names(unresolved)) unresolved$excluded_ward_possible <- FALSE
   contacts <- assigned |>
     dplyr::distinct(pat_id, main_enc_id, ward_name, ward_start, ward_end, enc_id, enc_period_start, curated_enc_period_end)
   unresolved_keys <- unresolved |>
     dplyr::select(
       pat_id, main_enc_id, meda_dat, fall_aufn_dat, fall_ent_dat, first_enc_period_start_per_main_enc,
-      enc_id, enc_period_start, curated_enc_period_end
+      enc_id, enc_period_start, curated_enc_period_end, excluded_ward_possible
     ) |>
     dplyr::distinct() |>
     dplyr::mutate(unresolved_row = dplyr::row_number())
@@ -207,7 +208,10 @@ resolveReportingPeriod <- function(data, report_period_start, report_period_end,
   if (report_period_boundary == "ward_stay") {
     candidates <- candidates |>
       dplyr::filter(is.na(meda_dat) | is.na(contact_matches) | contact_matches) |>
-      dplyr::mutate(in_period = enc_period_start >= period_start & enc_period_start < period_end)
+      dplyr::mutate(
+        in_period = enc_period_start >= period_start & enc_period_start < period_end,
+        in_period = dplyr::if_else(excluded_ward_possible %in% TRUE & in_period %in% TRUE, NA, in_period)
+      )
   } else {
     candidates <- dplyr::mutate(candidates, in_period = hospital_in_period)
   }

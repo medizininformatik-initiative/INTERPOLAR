@@ -1030,6 +1030,63 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 
 #------------------------------------------------------------------------------#
 
+# Include FHIR-only ward assignments and named frontend wards without a dated FHIR contact.
+medaContactHistory <- function(cases, encounters) {
+  case_keys <- cases |>
+    dplyr::distinct(record_id, fall_id_cis, pat_id, fall_fhir_main_enc_id)
+  contacts <- encounters |>
+    dplyr::filter(enc_type_code_Kontaktebene == "versorgungsstellenkontakt") |>
+    dplyr::distinct(
+      pat_id,
+      fall_fhir_main_enc_id = main_enc_id, fall_station = ward_name,
+      enc_id, enc_period_start, curated_enc_period_end
+    ) |>
+    dplyr::inner_join(case_keys, by = c("pat_id", "fall_fhir_main_enc_id"), na_matches = "never", relationship = "many-to-many")
+  case_wards <- cases |>
+    dplyr::filter(!is.na(fall_station), fall_station != "") |>
+    dplyr::distinct(record_id, fall_id_cis, pat_id, fall_fhir_main_enc_id, fall_station)
+  wards <- etlutils::extractVariablesListValues("PHASES_WARD", "ward_name")
+  contacts |>
+    dplyr::bind_rows(dplyr::anti_join(case_wards, contacts, by = names(case_wards))) |>
+    dplyr::mutate(
+      excluded = !is.na(fall_station) & fall_station != "" & !fall_station %in% wards,
+      has_excluded_ward = any(excluded),
+      only_contact = dplyr::n() == 1L & !is.na(enc_id) & fall_station %in% wards,
+      .by = c(record_id, fall_id_cis)
+    )
+}
+
+# Decide before removing excluded wards. Unknown interval boundaries cannot prove a unique match.
+classifyMedaContacts <- function(medas, history) {
+  history <- dplyr::filter(history, has_excluded_ward | only_contact)
+  medas |>
+    dplyr::distinct(record_id, fall_meda_id, meda_id, meda_dat, medikationsanalyse_complete) |>
+    dplyr::mutate(
+      sole_undated_complete = dplyr::n_distinct(meda_id) == 1L & all(is.na(meda_dat)) &
+        all(medikationsanalyse_complete %in% "Complete"),
+      .by = c(record_id, fall_meda_id)
+    ) |>
+    dplyr::inner_join(
+      history,
+      by = c("record_id", "fall_meda_id" = "fall_id_cis"),
+      relationship = "many-to-many", na_matches = "never"
+    ) |>
+    dplyr::filter(has_excluded_ward | (only_contact & sole_undated_complete)) |>
+    dplyr::mutate(
+      matches = dplyr::between(meda_dat, enc_period_start, curated_enc_period_end),
+      possible = is.na(matches) | matches
+    ) |>
+    dplyr::summarise(
+      single_contact_undated = all(only_contact),
+      excluded_ward_possible = any(excluded & possible),
+      excluded_meda = any(matches %in% TRUE) & all(excluded[possible]),
+      unique_contact = single_contact_undated | (sum(possible) == 1L & any(matches %in% TRUE)),
+      enc_id = if (unique_contact) dplyr::first(enc_id[possible]) else NA_character_,
+      fall_station = if (unique_contact) dplyr::first(fall_station[possible]) else NA_character_,
+      .by = c(record_id, fall_meda_id, meda_id)
+    )
+}
+
 #' Add Medication Analysis Data to Front-End Data
 #'
 #' Merges medication analysis front-end data into a merged patient and fall
@@ -1038,6 +1095,7 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #'
 #' @param merged_fe_pat_fall_table_with_enc_id A data frame containing merged
 #'   patient and fall front-end data enriched with encounter information.
+#' @param contact_history Optional ward contacts from before the reporting cohort filter.
 #' @param medikationsanalyse_fe_table A data frame containing medication
 #'   analysis front-end data, including medication analysis identifiers,
 #'   dates, and fall identifiers.
@@ -1080,11 +1138,7 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #' @importFrom dplyr anti_join arrange bind_rows between case_when distinct filter left_join mutate select
 #'
 #' @export
-addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse_fe_table) {
-  meda_with_date <- medikationsanalyse_fe_table |>
-    dplyr::filter(!is.na(meda_dat)) |>
-    dplyr::distinct()
-
+addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse_fe_table, contact_history = NULL) {
   # Only infer a missing case reference when the patient had one case before ward filtering.
   single_case_keys <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(
@@ -1098,6 +1152,16 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     dplyr::inner_join(single_case_keys, by = "record_id", na_matches = "never") |>
     dplyr::bind_rows(dplyr::filter(medikationsanalyse_fe_table, !is.na(fall_meda_id))) |>
     dplyr::distinct()
+
+  # Keep the existing linkage scenarios for cases outside the historical contact decision.
+  all_case_medas <- single_case_medas
+  regular_medas <- medikationsanalyse_fe_table
+  if (!is.null(contact_history)) {
+    decisions <- classifyMedaContacts(single_case_medas, contact_history)
+    regular_medas <- dplyr::anti_join(medikationsanalyse_fe_table, decisions, by = c("record_id", "meda_id"))
+    single_case_medas <- dplyr::anti_join(single_case_medas, decisions, by = c("record_id", "meda_id"))
+  }
+  meda_with_date <- dplyr::filter(regular_medas, !is.na(meda_dat)) |> dplyr::distinct()
 
   one_encounter_one_ward <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(multiple_main_encounters_per_patient == FALSE &
@@ -1125,7 +1189,7 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
       multiple_wards_per_main_encounter == FALSE) |>
     # use assigment depending on record_id and fall_meda_id
     dplyr::left_join(
-      medikationsanalyse_fe_table |>
+      regular_medas |>
         dplyr::distinct(),
       by = c(
         "record_id",
@@ -1233,6 +1297,22 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     rbind(multiple_encounters_multiple_wards) |>
     dplyr::distinct()
 
+  if (!is.null(contact_history)) {
+    strict_links <- decisions |>
+      dplyr::filter(!excluded_meda, !is.na(enc_id), !is.na(fall_station)) |>
+      dplyr::inner_join(all_case_medas, by = c("record_id", "fall_meda_id", "meda_id")) |>
+      dplyr::inner_join(
+        merged_fe_pat_fall_table_with_enc_id,
+        by = c("record_id", "fall_meda_id" = "fall_id_cis", "enc_id", "fall_station"),
+        na_matches = "never"
+      ) |>
+      dplyr::rename(fall_id_cis = fall_meda_id) |>
+      dplyr::select(-excluded_meda, -unique_contact, -excluded_ward_possible)
+    merged_fe_pat_fall_meda_table <- dplyr::bind_rows(merged_fe_pat_fall_meda_table, strict_links)
+    medikationsanalyse_fe_table <- medikationsanalyse_fe_table |>
+      dplyr::anti_join(dplyr::filter(decisions, excluded_meda), by = c("record_id", "meda_id"))
+  }
+
   ambiguous_medas <- findAmbiguousWardLinks(merged_fe_pat_fall_meda_table, "meda_id")
   meda_links <- merged_fe_pat_fall_meda_table |>
     dplyr::filter(!is.na(fall_station)) |>
@@ -1290,9 +1370,18 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
   unmatched_medas_to_add <- dplyr::bind_rows(
     unmatched_medas_with_fall_meda_id,
     unmatched_medas_without_fall_meda_id
-  ) |>
+  )
+  if (!is.null(contact_history)) {
+    unmatched_medas_to_add <- unmatched_medas_to_add |>
+      dplyr::left_join(dplyr::select(decisions, record_id, meda_id, excluded_ward_possible), by = c("record_id", "meda_id"))
+  } else {
+    unmatched_medas_to_add <- dplyr::mutate(unmatched_medas_to_add, excluded_ward_possible = FALSE)
+  }
+  unmatched_medas_to_add <- unmatched_medas_to_add |>
     dplyr::mutate(
       processing_exclusion_reason = dplyr::case_when(
+        # With an excluded alternative, retain the case reason; the unresolved ward is flagged below.
+        excluded_ward_possible %in% TRUE ~ processing_exclusion_reason,
         # Multiple encounters + multiple wards:
         # both fall_meda_id and meda_dat are needed.
         multiple_main_encounters_per_patient == TRUE &
@@ -1396,12 +1485,21 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
   # Preserve a known reporting case independently of the unresolved ward contact.
   case_context <- reportingCaseContext(merged_fe_pat_fall_table_with_enc_id, "fall_id_cis") |>
     dplyr::rename(fall_meda_id = fall_id_cis)
-  unresolved_case_context <- single_case_medas |>
+  unresolved_case_context <- all_case_medas |>
     dplyr::select(record_id, meda_id, fall_meda_id) |>
     dplyr::distinct() |>
     dplyr::filter(dplyr::n() == 1L, .by = c(record_id, meda_id)) |>
     dplyr::inner_join(case_context, by = c("record_id", "fall_meda_id"), na_matches = "never") |>
     dplyr::rename(fall_id_cis = fall_meda_id)
+
+  if (!is.null(contact_history)) {
+    # Date-less mixed cases remain eligible for a hospital-period count; a ward stay is unproven.
+    unresolved_case_context <- unresolved_case_context |>
+      dplyr::left_join(
+        dplyr::select(decisions, record_id, meda_id, excluded_ward_possible),
+        by = c("record_id", "meda_id")
+      )
+  }
 
   unresolved_medas <- unmatched_medas |>
     dplyr::distinct(record_id, meda_id, .keep_all = TRUE) |>
