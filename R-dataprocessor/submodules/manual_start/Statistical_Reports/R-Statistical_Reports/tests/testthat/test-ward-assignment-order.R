@@ -66,7 +66,7 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
   testthat::local_mocked_bindings(getWardStartsAndEnds = function() {
     data.frame(
       ward_name = c("A", "B", "C"),
-      ward_start = as.Date("2025-12-01"), ward_end = as.Date("2026-03-01")
+      ward_start = as.Date(c("2025-12-01", "2026-01-02", "2025-12-01")), ward_end = as.Date("2026-03-01")
     )
   })
   canonical <- function(data) {
@@ -112,6 +112,17 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
   expect_true(any(grepl("-2$", expected$ward$meda_id)))
   expect_false(any(grepl("-2$", expected$first$meda_id)))
   expect_true(any(expected$first_summary$encounters_FAS2_1 > 0))
+  # Both contacts of case 2-m2 start on January 1, before ward B begins participation.
+  tied_contacts <- dplyr::filter(expected$linked, fall_fhir_main_enc_id == "2-m2")
+  expect_setequal(tied_contacts$enc_id, c("2-e3", "2-e4"))
+  expect_equal(dplyr::n_distinct(tied_contacts$enc_period_start), 1L)
+  retained <- dplyr::filter(expected$ward, main_enc_id == "2-m2")
+  expect_identical(unique(retained$ward_name), "A")
+  expect_true(any(!is.na(retained$meda_id)))
+  selected <- dplyr::filter(expected$first, main_enc_id == "2-m2")
+  expect_identical(unique(selected$ward_name), "A")
+  expect_true(all(is.na(selected$counted_meda_id)))
+  expect_false(any(selected$sub_enc_any_completed_medication_analysis))
   # Exercise tie order and different database collation without a site database.
   for (indices in list(seq_len(nrow(old_assignments)), rev(seq_len(nrow(old_assignments))))) {
     sql_assignments <- old_assignments[indices, ]
