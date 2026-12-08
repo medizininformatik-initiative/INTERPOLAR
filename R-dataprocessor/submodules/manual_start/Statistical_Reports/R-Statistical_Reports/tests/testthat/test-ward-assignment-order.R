@@ -44,6 +44,7 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
       patient_complete = "Complete", fall_complete = "Complete",
       actual_fall_studienphase = "PhaseB",
       processing_exclusion_reason = NA_character_,
+      meda_dat = fall_aufn_dat, meda_repeat_instance = 1L,
       meda_id = paste0(pat_id, "-1"), medikationsanalyse_complete = "Complete",
       meda_mrp_detekt = "Ja", mrp_id = paste0(pat_id, "-mrp"),
       mrpdokumentation_validierung_complete = "Complete",
@@ -61,7 +62,7 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     ))
   # A second MedA must be removed only by the first-stay/first-MedA variant.
   frontend <- dplyr::bind_rows(frontend, frontend |>
-    dplyr::mutate(meda_id = paste0(pat_id, "-2")))
+    dplyr::mutate(meda_id = paste0(pat_id, "-2"), meda_repeat_instance = 2L))
   testthat::local_mocked_bindings(getWardStartsAndEnds = function() {
     data.frame(
       ward_name = c("A", "B", "C"),
@@ -86,12 +87,12 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
       report_period_boundary = "ward_stay",
       calendar_week_reference_date_col = first_enc_period_start_per_main_enc
     )
-    first <- prepareFeSummaryData(
+    expect_warning(first <- prepareFeSummaryData(
       linked, "2025-12-01", "2026-02-01",
       report_period_boundary = "ward_stay",
       calendar_week_reference_date_col = first_enc_period_start_per_main_enc,
       first_ward_stay_and_meda_filter = TRUE
-    )
+    ), "Tied first INTERPOLAR contacts")
     lapply(list(
       linked = linked, hospital = hospital, ward = ward, first = first,
       hospital_summary = calculateFeSummary(hospital),

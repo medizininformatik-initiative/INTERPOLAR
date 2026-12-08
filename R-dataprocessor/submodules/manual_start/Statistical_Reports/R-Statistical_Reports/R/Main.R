@@ -193,7 +193,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     # table_name = "v_medikationsanalyse_fe"
     table_name = "v_medikationsanalyse_fe_last_version"
   ) |>
-    dplyr::select(-redcap_repeat_instance) |>
+    dplyr::rename(meda_repeat_instance = redcap_repeat_instance) |>
     dplyr::distinct() |>
     CheckMissingFallMedaId() |>
     CheckMissingMedaDat()
@@ -564,9 +564,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
         collapse = "; "
       ), ")"
     ),
-    footnote = c("Medication analysis and mrp counts: for only the first documented medication analysis of the first
-                 INTERPOLAR ward contact for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
+                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
+                 first completed analysis on that contact."),
     colnames = c("ward", colnames_reporting_counts, "encounters in FAS2_1")
   )
 
@@ -583,9 +583,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
         collapse = "; "
       ), ")"
     ),
-    footnote = c("Medication analysis and mrp counts: for only the first documented medication analysis of the first
-                 INTERPOLAR ward contact for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
+                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
+                 first completed analysis on that contact."),
     colnames = c("ward", "calendar week", colnames_reporting_counts, "encounters in FAS2_1")
   )
 
