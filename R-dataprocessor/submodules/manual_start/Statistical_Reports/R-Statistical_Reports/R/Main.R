@@ -8,8 +8,8 @@
 #'
 #' By default, the reporting period starts at the earliest defined INTERPOLAR
 #' ward start date and ends at the earlier of the latest defined INTERPOLAR
-#' ward end date and the current date. REPORT_PERIOD_START and
-#' REPORT_PERIOD_END can be set via command line arguments.
+#' ward end date and the current date. Set the period with `start-date=YYYY-MM-DD`
+#' and `end-date=YYYY-MM-DD`; use `--local` to also write the local control tables.
 #'
 #' @param REPORT_PERIOD_START Character string in "YYYY-MM-DD" format.
 #' Start date of the reporting period. Defaults to the earliest start date
@@ -99,9 +99,9 @@
 #' and processing exclusions.
 #'
 #' @seealso
-#' [getPatientData()], [getEncounterData()], [getPidsPerWardData()],
+#' [getPatientData()], [getEncounterData()], [etlutils::getPidsPerWardData()],
 #' [getPatientFeData()], [getFallFeData()],
-#' [getMedikationsanalyseFeData()],
+#' [etlutils::getMedikationsanalyseFeData()],
 #' [getMRPDokumentationValidierungFeData()],
 #' [getRetrolektiveMRPBewertungFeData()], [getConsentData()],
 #' [mergePatEnc()], [restrictToDefinedWards()],
@@ -164,7 +164,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     CheckEncountersWithoutCalculatedMainEncounterRef()
   # --> this table can have multiple rows per encounter
 
-  pids_per_ward_table <- getPidsPerWardData(
+  pids_per_ward_table <- etlutils::getPidsPerWardData(
     lock_id = "statistical reports[3]",
     table_name = "v_pids_per_ward"
   )
@@ -188,11 +188,13 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
   # --> this table shows the trajectory of each case in the front-end system
   #     (multiple rows per case possible, if the case was treated on different INTERPOLAR wards)
 
-  medikationsanalyse_fe_table <- getMedikationsanalyseFeData(
+  medikationsanalyse_fe_table <- etlutils::getMedikationsanalyseFeData(
     lock_id = "statistical reports[6]",
     # table_name = "v_medikationsanalyse_fe"
     table_name = "v_medikationsanalyse_fe_last_version"
   ) |>
+    dplyr::select(-redcap_repeat_instance) |>
+    dplyr::distinct() |>
     CheckMissingFallMedaId() |>
     CheckMissingMedaDat()
   # --> this table should show only the last version of each medikationsanalyse_fe entry
@@ -262,6 +264,11 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ExpandProcessingExclusionReasonToAllEncounterLevels()
 
   frontend_table <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
+    detectMultipleEntries(
+      grouping_vars = c("pat_id"),
+      variable_to_check = fall_fhir_main_enc_id,
+      result_variable_name = "multiple_main_encounters_per_patient"
+    ) |>
     restrictToDefinedWards() |>
     calculateAge(
       main_enc_period_start = fall_aufn_dat,
@@ -269,11 +276,6 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       age_at_admission = "fall_age_at_admission"
     ) |>
     CheckMultipleRowsPerMainEncAndWardInMergedPatFallFe() |>
-    detectMultipleEntries(
-      grouping_vars = c("pat_id"),
-      variable_to_check = fall_fhir_main_enc_id,
-      result_variable_name = "multiple_main_encounters_per_patient"
-    ) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id", "fall_fhir_main_enc_id"),
       variable_to_check = fall_station,
@@ -325,6 +327,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     first_ward_stay_and_meda_filter = TRUE
   )
 
+  # Before reactivating this F1 path, supply the required exclusion level and type
+  # in prepareF1data()'s addMultipleRowsProcessingExclusionReason() call. Otherwise,
+  # multiple rows with the same main encounter and contact start cause an error.
   # statistical_report_data <- prepareF1data(
   #   full_analysis_set_1, REPORT_PERIOD_START,
   #   REPORT_PERIOD_END

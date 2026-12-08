@@ -20,10 +20,10 @@
      ```php
      $salt = '32534739';
      ```
-  1. wechseln Sie in das Hauptverzeichnis und führen Sie 'docker compose up' aus:
+  1. wechseln Sie in das Hauptverzeichnis und führen Sie 'docker compose --profile redcap up' aus:
      ```console
      cd ../..
-     docker compose up
+     docker compose --profile redcap up
      ```
   1. Rufen Sie im Browser die REDCap Install-Seite auf: <a href="http://127.0.0.1:8082/redcap/install.php" target="_blank" rel="noopener noreferrer">http://127.0.0.1:8082/redcap/install.php</a> (REDCap-URL)
      * Hinweis: _Sie können die REDCap-URL ggf. über einen Reverse-Proxy oder einen SSH-Tunnel auf dem Client-PC verfügbar machen._

@@ -52,7 +52,9 @@ calculateBroadConsentPatient <- function(provisions, encounters, evaluation_date
   ) {
     stop("Consent declaration timestamps and period dates must be typed.")
   }
+  if ("level" %in% names(provisions)) required <- c(required, "level")
   provisions <- unique(data.table::as.data.table(data.table::copy(provisions))[, required, with = FALSE])
+  if (!"level" %in% names(provisions)) provisions$level <- 2L
   audit <- data.table::data.table(
     consent_id = character(), code = character(), action = character(),
     related_id = character(), start = as.Date(character()), end = as.Date(character())
@@ -72,13 +74,39 @@ calculateBroadConsentPatient <- function(provisions, encounters, evaluation_date
   }
   provisions <- provisions[provisions$status == "active", ]
   if (!nrow(provisions)) return(finish("no_active_consent"))
+  if (anyNA(provisions$declared_at)) return(finish("missing_consent_declaration_time"))
+  declaration_counts <- unique(provisions[, c("consent_id", "declared_at"), with = FALSE])
+  if (anyDuplicated(declaration_counts$consent_id)) return(finish("inconsistent_declaration_time"))
+  codes <- paste0(BROAD_CONSENT_CODE_PREFIX, c("6", "8", "45", "46"))
+  # A root deny is a fallback for the whole signing event, not for individual
+  # documents or missing codes in an event that already contains child provisions.
+  child_events <- provisions$declared_at[provisions$level == 2L]
+  roots <- provisions[provisions$level == 1L & !provisions$declared_at %in% child_events, ]
+  provisions <- provisions[provisions$level == 2L, ]
+  for (i in seq_len(nrow(roots))) {
+    root <- data.table::copy(roots[i, ])
+    if (
+      is.na(root$type) || root$type != "deny" ||
+      xor(is.na(root$start), is.na(root$end))
+    ) {
+      return(finish("invalid_level_one_provision"))
+    }
+    if (is.na(root$start) && is.na(root$end)) {
+      root$start <- etlutils::as.DateWithTimezone(root$declared_at)
+      root$end <- as.Date(Inf, origin = "1970-01-01")
+    }
+    root$system <- BROAD_CONSENT_CODE_SYSTEM
+    virtual <- root[rep(1L, length(codes)), ]
+    virtual$code <- codes
+    for (j in seq_len(nrow(virtual))) record(virtual[j, ], "level_one_deny_applied")
+    provisions <- data.table::rbindlist(list(provisions, virtual))
+  }
   if (
     anyNA(provisions$system) || anyNA(provisions$code) ||
     any(!nzchar(provisions$system)) || any(!nzchar(provisions$code))
   ) {
     return(finish("unclassified_consent_policy"))
   }
-  codes <- paste0(BROAD_CONSENT_CODE_PREFIX, c("6", "8", "45", "46"))
   provisions <- provisions[provisions$system == BROAD_CONSENT_CODE_SYSTEM & provisions$code %in% codes, ]
   if (!nrow(provisions)) return(finish("no_relevant_consent"))
   invalid <- is.na(provisions$consent_id) | !nzchar(provisions$consent_id) |
@@ -90,8 +118,6 @@ calculateBroadConsentPatient <- function(provisions, encounters, evaluation_date
   if (any(etlutils::as.DateWithTimezone(provisions$declared_at) > evaluation_date)) {
     return(finish("future_consent_declaration"))
   }
-  declaration_counts <- unique(provisions[, c("consent_id", "declared_at"), with = FALSE])
-  if (anyDuplicated(declaration_counts$consent_id)) return(finish("inconsistent_declaration_time"))
   data.table::setorder(provisions, declared_at, consent_id, code, type, start, end)
   code_6 <- codes[1L]
   code_8 <- codes[2L]
@@ -117,34 +143,28 @@ calculateBroadConsentPatient <- function(provisions, encounters, evaluation_date
   }
 
   permits <- provisions[provisions$type == "permit", ]
-  full_documents <- intersect(permits$consent_id[permits$code == code_6], permits$consent_id[permits$code == code_8])
-  if (!length(full_documents)) return(finish("missing_complete_consent_document"))
+  full_events <- intersect(permits$declared_at[permits$code == code_6], permits$declared_at[permits$code == code_8])
+  if (!length(full_events)) return(finish("missing_complete_consent_event"))
   gate <- emptyBroadConsentPeriods()
   periods <- emptyBroadConsentPeriods()
   # Fold declarations by timestamp, not document ID. Simultaneous restrictions
-  # win: apply all .6/.8 denies after grants; a retro reset keeps contributions
-  # only from the resetting documents, just as a later reset would do.
+  # win: reset earlier history before adding this event's grants, then subtract denies.
   for (declaration_time in unique(provisions$declared_at)) {
     current <- provisions[provisions$declared_at == declaration_time, ]
     denies <- current[current$type == "deny", ]
-    current_permits <- current[current$type == "permit" & current$consent_id %in% full_documents, ]
+    current_permits <- current[current$type == "permit" & current$declared_at %in% full_events, ]
     retro_denies <- denies[denies$code %in% retro_codes, ]
     if (nrow(retro_denies)) {
       periods <- emptyBroadConsentPeriods()
       for (i in seq_len(nrow(retro_denies))) record(retro_denies[i, ], "retrospective_history_reset")
     }
     data_permits <- current_permits[current_permits$code == code_6, ]
-    if (nrow(retro_denies)) {
-      data_permits <- data_permits[data_permits$consent_id %in% retro_denies$consent_id, ]
-    }
     contributions <- list(periods, data_permits[, c("start", "end"), with = FALSE])
     for (i in seq_len(nrow(data_permits))) {
-      own <- current[current$consent_id == data_permits$consent_id[i], ]
+      own <- current
       retro_permits <- own[own$type == "permit" & own$code %in% retro_codes, ]
       overlaps <- retro_permits$start <= data_permits$end[i] & retro_permits$end >= data_permits$start[i]
-      # A simultaneous retro deny in another document wins over this extension.
-      other_deny <- any(retro_denies$consent_id != data_permits$consent_id[i])
-      if (any(overlaps) && !other_deny) {
+      if (any(overlaps)) {
         extension <- data.table::copy(data_permits[i, ])
         extension$start <- as.Date("1900-01-01")
         contributions[[length(contributions) + 1L]] <- subtractBroadConsentPeriods(

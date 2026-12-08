@@ -36,6 +36,12 @@ behavior.
   Prefer documented example files such as `*_config_example.toml` when adding
   reusable configuration guidance.
 
+## Output Directories
+
+- `outputGlobal` is for artifacts approved for external transfer. Check the contents of archives and all files they include against the applicable disclosure rules before placing them there.
+- `outputLocal` is for on-site use at the DIZ, including local review artifacts and diagnostics. It may contain sensitive data. Place artifacts intended only for local review here.
+- Use `etlutils::getModuleDirNames()` and the existing module output paths when assigning new artifacts to these directories.
+
 ## Existing Code First
 
 - Before adding new helper functions, scripts, generators, or workflow code,
@@ -130,6 +136,14 @@ behavior.
 - Include `refs #<ticket-number>` in commit messages for ticket-related work,
   and push branches with that ticket reference preserved in the committed
   history.
+- Submit changes to `develop` through a pull request. Push the ticket branch,
+  prepare the pull request for review, and verify CI. A human maintainer
+  reviews and merges the pull request. Agents must never merge it or push
+  directly to `develop`.
+- Group related changes into cohesive commits. Consolidate iterative edits
+  for the same change before the first push rather than publishing a series
+  of intermediate commits. Rewrite published history only with explicit
+  approval.
 
 ## Repository Metadata
 

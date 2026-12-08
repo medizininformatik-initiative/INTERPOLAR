@@ -23,13 +23,13 @@ title: Installationsanleitung
   1. Nehmen Sie Anpassungen in der [docker-compose.yml](docker-compose.yml) vor,
     falls erforderlich, z.B. um self-signed Zertifikate einzubinden. Führen Sie
     anschließend Docker Compose aus, falls Sie es noch nicht ausgeführt haben: \
-    ```docker compose up``` \
+    ```docker compose --profile redcap up``` \
     Die CDS_HUB-Datenbank verwendet die versionierten SQL-Skripte unter
     `Postgres-cds_hub/sql/`. Falls Sie Änderungen z.B. an Dockerfiles oder am
     R-Code vorgenommen haben, nutzen Sie bitte den `--build` Parameter, um die
     erneute Erstellung der Docker Images zu erzwingen. Der Build-Vorgang kann
     mehrere Minuten in Anspruch nehmen: \
-    ```docker compose up --build```
+    ```docker compose --profile redcap up --build```
   1. Datenbank einrichten (Neuinstallation) oder anpassen (Migration). Dieser Schritt muss manuell über den folgenden Befehl erfolgen:
      ```cmd
      docker compose exec -w /cds_hub-initdb.d cds_hub psql -U cds_hub_db_admin -d cds_hub_db -f ./start.sql
