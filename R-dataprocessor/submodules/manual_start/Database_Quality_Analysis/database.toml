@@ -1,6 +1,9 @@
 # Use distinct regular and Broad Consent snapshots. Connection settings inherit from the base database configuration.
+
+# Command-line argument: db-name=<database>
 [sources.regular]
 DB_NAME = ""
 
+# Command-line argument: broad-consent-db-name=<database>
 [sources.broad_consent]
 DB_NAME = ""
