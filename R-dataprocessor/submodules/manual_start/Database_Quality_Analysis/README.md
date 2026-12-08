@@ -135,6 +135,16 @@ The workbook can contain these sheets:
   per configured encounter class.
 - `FHIR Encounter <suffix>`: optional filtered variant of the encounter detail
   sheet, for example `FHIR Encounter INTERPOLAR`.
+- `Code System Coverage`: each eligible resource ID counts once in its observed
+  combination of code systems. The columns `all` and `interpolar` use the
+  adult main-case selections of the code reports. A system requires a code and
+  system on the same configured Coding. Other systems share the label
+  `Other system`. Medication usage combines direct and referenced codes,
+  including configured ingredient codes. Medication itself enters a case
+  selection through a reference from an eligible usage resource.
+  Without a complete Coding, a broken medication reference takes precedence
+  over incomplete Codings, followed by `No coding` when no mapped Coding
+  field supplies evidence. Counts are blank when required data is unavailable.
 - `Metadata`: technical run metadata such as analysis start/end, duration and
   row counts. Connection details such as host, port, database name and user are
   intentionally not written.

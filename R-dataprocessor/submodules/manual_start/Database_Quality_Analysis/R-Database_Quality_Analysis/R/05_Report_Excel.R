@@ -208,6 +208,13 @@ getSheetDescription <- function(sheet_name, config = list()) {
   filtered_scope_fhir_sheet_name <- getFilteredScopeSheetName("FHIR", config)
   filtered_scope_detail_sheet_suffix <- getFilteredScopeDetailSheetSuffix(config)
 
+  if (identical(sheet_name, "Code System Coverage")) {
+    return(list(
+      description = "Code system combinations per resource, including direct and referenced medication codings.",
+      filter_scope = "Adult main cases (all) and adult INTERPOLAR main cases (interpolar).",
+      count_logic = "Each distinct resource ID contributes to one combination in each eligible scope."
+    ))
+  }
   if (identical(sheet_name, "FHIR")) {
     return(list(
       description = "FHIR resource availability counts from last-version views.",
@@ -571,6 +578,9 @@ createReport <- function(config = getConfig()) {
     createResourceDetailSheets(metadata, result, config),
     createFilteredScopeResourceDetailSheets(metadata, result, config)
   )
+  if (isTRUE(config$include_code_summary)) {
+    sheets[["Code System Coverage"]] <- createCoverageSheet(metadata, config)
+  }
   sheets <- prependSheetDescriptionSheet(sheets, config)
   sheets$Metadata <- createMetadataSheet(
     result,
@@ -586,7 +596,7 @@ createReport <- function(config = getConfig()) {
     getCountSummaryOutputFilename(config),
     subdir = member_directory, timestamp = analysis_start_time,
     count_columns = c(
-      DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS,
+      DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS, "all", "interpolar",
       unlist(lapply(config$resource_detail_sheets, "[[", "count_group_count_columns"), use.names = FALSE)
     )
   )
