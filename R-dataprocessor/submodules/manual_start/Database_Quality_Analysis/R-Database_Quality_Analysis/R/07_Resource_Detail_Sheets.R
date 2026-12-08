@@ -113,7 +113,8 @@ createResourceDetailSheet <- function(
   config,
   detail_config,
   query_fun = etlutils::dbGetReadOnlyQuery,
-  row_filter_condition = NA_character_
+  row_filter_condition = NA_character_,
+  history_metadata = NULL
 ) {
   table_metadata <- metadata[TABLE_NAME == detail_config$table_name][order(ORDINAL_POSITION)]
   if (!nrow(table_metadata)) {
@@ -157,6 +158,21 @@ createResourceDetailSheet <- function(
   for (row_group_label in names(detail_config$row_group_values)) {
     row_group_value <- detail_config$row_group_values[[row_group_label]]
     row_group_rows <- data.table::copy(base_rows)
+    if (isTRUE(config$include_value_datetime_columns)) {
+      row_group_rows[, (DATABASE_QUALITY_ANALYSIS_VALUE_DATETIME_COLUMNS) := as.POSIXct(NA)]
+      level_columns <- c(detail_config$row_group_system_column, detail_config$row_group_value_column)
+      history_view <- getHistoryViewName(detail_config$table_name, config)
+      if (!is.null(history_metadata) && all(level_columns %in% history_metadata[
+        VIEW_SCHEMA == table_metadata$VIEW_SCHEMA[[1L]] & VIEW_NAME == history_view, COLUMN_NAME
+      ])) {
+        conditions <- c(getDetailRowGroupCondition(detail_config, row_group_value), row_filter_condition)
+        fillValueDateRangeColumns(
+          row_group_rows, detail_config$table_name, table_metadata, data_columns,
+          config, history_metadata, query_fun, paste(conditions[!is.na(conditions)], collapse = " AND "),
+          paste(detail_config$table_name, row_group_label)
+        )
+      }
+    }
     row_group_rows[, TABLE_NAME := paste(detail_config$table_name, row_group_label, sep = " - ")]
     count_query <- buildResourceDetailCountQuery(
       table_metadata,
@@ -201,7 +217,8 @@ createResourceDetailSheets <- function(
   metadata,
   result,
   config,
-  query_fun = etlutils::dbGetReadOnlyQuery
+  query_fun = etlutils::dbGetReadOnlyQuery,
+  history_metadata = NULL
 ) {
   sheets <- list()
   resource_detail_sheets <- config$resource_detail_sheets
@@ -215,7 +232,7 @@ createResourceDetailSheets <- function(
       result,
       config,
       detail_config,
-      query_fun = query_fun
+      query_fun = query_fun, history_metadata = history_metadata
     )
     if (!is.null(detail_sheet) && nrow(detail_sheet)) {
       sheets[[detail_config$sheet_name]] <- detail_sheet
