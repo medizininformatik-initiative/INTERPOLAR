@@ -1314,18 +1314,29 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
   }
 
   ambiguous_medas <- findAmbiguousWardLinks(merged_fe_pat_fall_meda_table, "meda_id")
+  ambiguous_links <- dplyr::semi_join(merged_fe_pat_fall_meda_table, ambiguous_medas, by = c("record_id", "meda_id"))
+  # On repeated stays on one ward, use the date only when it identifies a single contact.
+  dated_links <- ambiguous_links |>
+    dplyr::group_by(record_id, meda_id) |>
+    dplyr::filter(
+      dplyr::n_distinct(fall_fhir_main_enc_id, fall_station, meda_dat) == 1L,
+      !is.na(fall_fhir_main_enc_id), !is.na(fall_station), !is.na(meda_dat), all(!is.na(enc_id))
+    ) |>
+    dplyr::mutate(in_contact = dplyr::between(meda_dat, enc_period_start, curated_enc_period_end)) |>
+    dplyr::filter(is.na(in_contact) | in_contact) |>
+    dplyr::filter(dplyr::n_distinct(enc_id) == 1L, in_contact) |>
+    dplyr::ungroup() |>
+    dplyr::select(-in_contact)
   meda_links <- merged_fe_pat_fall_meda_table |>
     dplyr::filter(!is.na(fall_station)) |>
     dplyr::anti_join(ambiguous_medas, by = c("record_id", "meda_id"))
 
   merged_fe_pat_fall_meda_table <- meda_links |>
     dplyr::bind_rows(
+      dated_links,
       merged_fe_pat_fall_meda_table |>
         dplyr::filter(is.na(fall_station)) |>
-        dplyr::bind_rows(dplyr::semi_join(
-          merged_fe_pat_fall_meda_table, ambiguous_medas,
-          by = c("record_id", "meda_id")
-        )) |>
+        dplyr::bind_rows(dplyr::anti_join(ambiguous_links, dated_links, by = c("record_id", "meda_id", "enc_id"))) |>
         dplyr::select(-dplyr::any_of(setdiff(names(medikationsanalyse_fe_table), "record_id")))
     ) |>
     dplyr::distinct()
