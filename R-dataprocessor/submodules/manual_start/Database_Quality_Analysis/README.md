@@ -18,7 +18,12 @@ The main configuration is
 `R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/database_quality_analysis_config.toml`.
 Set `DB_NAME` under `[sources.regular]` and `[sources.broad_consent]` in this project's
 `database.toml` to the corresponding snapshot names. Each source produces its own report.
-Append `database-source=regular` or `database-source=broad_consent` to select one source. Other connection values are inherited from the normal database
+With no database argument, DQA runs each source with a configured database name.
+With database arguments, it runs exactly the supplied sources, also in a batch.
+Use `db-name=<database>` for Regular, `broad-consent-db-name=<database>` for Broad Consent,
+or pass both. To select a source by its configured name, append `database-source=regular`
+or `database-source=broad_consent` to the standalone command.
+Other connection values are inherited from the normal database
 configuration. Non-empty values in `database.toml` override them; missing or
 empty optional values leave them unchanged. The repository Compose configuration
 mounts `manual_start` into `r-env`, including this file, the DQA code and its

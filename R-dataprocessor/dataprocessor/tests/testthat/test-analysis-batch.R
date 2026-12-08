@@ -113,7 +113,30 @@ test_that("a duplicate snapshot fails only the second source job", {
     c("[sources.regular]", 'DB_NAME = "ip_same"', "[sources.broad_consent]", 'DB_NAME = "ip_other"'),
     file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
   )
-  jobs <- manualSourceCommands(project, c("paired", "broad-consent-db-name=ip_same"), batch = TRUE)
+  jobs <- manualSourceCommands(project, c("paired", "db-name=ip_same", "broad-consent-db-name=ip_same"))
   expect_null(attr(jobs[[1L]], "configuration_error"))
   expect_error(runBatchAnalysis("worker.R", jobs[[2L]], "paired-broad-consent", Sys.time(), Sys.time(), tempfile()), "distinct snapshot names")
+})
+
+test_that("DQA plans exactly the supplied sources, including when both are configured", {
+  project <- tempfile("paired")
+  dir.create(project)
+  withr::defer(unlink(project, recursive = TRUE))
+  config <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  set_sources <- function(regular, broad) {
+    writeLines(c(
+      "[sources.regular]", sprintf('DB_NAME = "%s"', regular),
+      "[sources.broad_consent]", sprintf('DB_NAME = "%s"', broad)
+    ), config)
+  }
+  set_sources("ip_regular", "ip_bc")
+  expect_length(manualSourceCommands(project, "paired"), 2L)
+  for (source in c("regular", "broad_consent")) {
+    option <- if (source == "regular") "db-name=ip_one" else "broad-consent-db-name=ip_one"
+    jobs <- manualSourceCommands(project, c("paired", option))
+    expect_identical(unname(jobs), list(c("paired", paste0("database-source=", source), "db-name=ip_one")))
+    set_sources(if (source == "regular") "ip_regular" else "", if (source == "broad_consent") "ip_bc" else "")
+    expect_identical(unname(manualSourceCommands(project, "paired")), list(c("paired", paste0("database-source=", source))))
+    set_sources("ip_regular", "ip_bc")
+  }
 })

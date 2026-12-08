@@ -27,7 +27,7 @@ runAnalysisBatch <- function(
     project <- getCalledManualStartSubmoduleDirs(analysis)
     hooks <- loadManualSubmodule(project)
     if (isTRUE(hooks$separate_sources)) {
-      commands <- c(commands, manualSourceCommands(project, c(analysis, args), batch = TRUE))
+      commands <- c(commands, manualSourceCommands(project, c(analysis, args)))
       accepts_broad <- TRUE
     } else {
       joint_sources <- analysis == "cohort-description"
@@ -42,7 +42,7 @@ runAnalysisBatch <- function(
 }
 
 # Each source gets its own worker, status, staging directory and publication.
-manualSourceCommands <- function(project, args, batch = FALSE) {
+manualSourceCommands <- function(project, args) {
   analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
   config_file <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
   # Workers validate the TOML independently so a bad file cannot stop other batch analyses.
@@ -50,18 +50,28 @@ manualSourceCommands <- function(project, args, batch = FALSE) {
   named <- !is.null(config$sources)
   broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
   regular <- getManualStartDatabaseName(args)
-  if (any(startsWith(args, "database-source=")) || (!batch && !named && is.null(broad))) {
+  if (any(startsWith(args, "database-source=")) || (!named && is.null(broad))) {
     return(stats::setNames(list(args), analysis))
   }
-  regular_name <- if (!is.null(regular)) regular else if (named) config$sources$regular$DB_NAME else config$DB_NAME
+  overrides <- list(regular = regular, broad_consent = broad)
+  sources <- names(overrides)[!vapply(overrides, is.null, logical(1))]
+  if (!length(sources)) {
+    sources <- intersect(names(overrides), names(config$sources))
+    configured <- vapply(config$sources[sources], function(section) {
+      length(section$DB_NAME) == 1L && nzchar(trimws(section$DB_NAME))
+    }, logical(1))
+    # With no selected database, let the worker report the configuration error.
+    if (!any(configured)) return(stats::setNames(list(args), analysis))
+    sources <- sources[configured]
+  }
+  regular_name <- if (!is.null(regular)) regular else config$sources$regular$DB_NAME
   broad_name <- if (!is.null(broad)) broad else config$sources$broad_consent$DB_NAME
-  same_snapshot <- length(regular_name) == 1L && nzchar(regular_name) && identical(regular_name, broad_name)
+  same_snapshot <- length(sources) == 2L && identical(regular_name, broad_name)
   shared <- args[!grepl("^(db-name|broad-consent-db-name)=", args)]
   commands <- list()
-  for (source in c("regular", "broad_consent")) {
-    override <- if (source == "regular") regular else broad
-    # A legacy single-source TOML can still supply connection settings for CLI overrides.
-    selector <- if (named || (source == "broad_consent" && is.null(override))) paste0("database-source=", source)
+  for (source in sources) {
+    override <- overrides[[source]]
+    selector <- if (named) paste0("database-source=", source)
     job <- paste(analysis, gsub("_", "-", source), sep = "-")
     commands[[job]] <- c(shared, selector, if (!is.null(override)) paste0("db-name=", override))
     if (source == "broad_consent" && same_snapshot) {
