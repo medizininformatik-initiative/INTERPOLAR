@@ -171,6 +171,10 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
             Please use either 'ward_name' or c('ward_name', 'calendar_week').")
   }
 
+  if (!"counted_meda_id" %in% names(frontend_summary_data)) {
+    frontend_summary_data <- frontend_summary_data |>
+      dplyr::mutate(counted_meda_id = meda_id)
+  }
   frontend_summary_data <- frontend_summary_data |>
     dplyr::mutate(valid_for_table_counting = valid_for_counting &
       !table_count_less_than_5_patients) |>
@@ -178,7 +182,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       !overall_count_less_than_5) |>
     # restict to variables that are needed for counting
     dplyr::select(c(
-      pat_id, main_enc_id, meda_id, mrp_id, ret_id,
+      pat_id, main_enc_id, meda_id, counted_meda_id, mrp_id, ret_id,
       dplyr::all_of(grouping_variables),
       valid_for_table_counting, valid_for_overall_counting,
       main_enc_any_processing_exclusion_fe, sub_enc_any_processing_exclusion_fe,
@@ -247,7 +251,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         na.rm = TRUE
       ),
       medication_analyses = dplyr::n_distinct(
-        meda_id[valid_for_table_counting & medikationsanalyse_complete != "Unverified"],
+        counted_meda_id[valid_for_table_counting & medikationsanalyse_complete != "Unverified"],
         na.rm = TRUE
       ),
       medication_analyses_complete = dplyr::n_distinct(
@@ -467,7 +471,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         na.rm = TRUE
       ),
       medication_analyses = dplyr::n_distinct(
-        meda_id[valid_for_overall_counting & medikationsanalyse_complete != "Unverified"],
+        counted_meda_id[valid_for_overall_counting & medikationsanalyse_complete != "Unverified"],
         na.rm = TRUE
       ),
       medication_analyses_complete = dplyr::n_distinct(

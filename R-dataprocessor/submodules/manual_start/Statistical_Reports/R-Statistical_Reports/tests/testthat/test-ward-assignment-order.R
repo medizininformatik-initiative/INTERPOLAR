@@ -44,7 +44,8 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
       patient_complete = "Complete", fall_complete = "Complete",
       actual_fall_studienphase = "PhaseB",
       processing_exclusion_reason = NA_character_,
-      meda_id = paste0(pat_id, "-1"), medikationsanalyse_complete = "Complete",
+      meda_dat = fall_aufn_dat, meda_repeat_instance = 1L,
+      meda_id = paste0(pat_id, "-1"), medikationsanalyse_complete = "Incomplete",
       meda_mrp_detekt = "Ja", mrp_id = paste0(pat_id, "-mrp"),
       mrpdokumentation_validierung_complete = "Complete",
       mrp_pigrund___21 = "Checked", mrp_ip_klasse_01 = "Drug-Drug",
@@ -61,11 +62,13 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     ))
   # A second MedA must be removed only by the first-stay/first-MedA variant.
   frontend <- dplyr::bind_rows(frontend, frontend |>
-    dplyr::mutate(meda_id = paste0(pat_id, "-2")))
+    dplyr::mutate(meda_id = paste0(pat_id, "-2"), meda_repeat_instance = 2L, medikationsanalyse_complete = "Complete"))
+  # The same analysis ID with a different repeat instance still counts once.
+  frontend <- dplyr::bind_rows(frontend, dplyr::mutate(dplyr::slice_head(frontend, n = 1), meda_repeat_instance = 99L))
   testthat::local_mocked_bindings(getWardStartsAndEnds = function() {
     data.frame(
       ward_name = c("A", "B", "C"),
-      ward_start = as.Date("2025-12-01"), ward_end = as.Date("2026-03-01")
+      ward_start = as.Date(c("2025-12-01", "2026-01-02", "2025-12-01")), ward_end = as.Date("2026-03-01")
     )
   })
   canonical <- function(data) {
@@ -86,12 +89,12 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
       report_period_boundary = "ward_stay",
       calendar_week_reference_date_col = first_enc_period_start_per_main_enc
     )
-    first <- prepareFeSummaryData(
+    expect_warning(first <- prepareFeSummaryData(
       linked, "2025-12-01", "2026-02-01",
       report_period_boundary = "ward_stay",
       calendar_week_reference_date_col = first_enc_period_start_per_main_enc,
       first_ward_stay_and_meda_filter = TRUE
-    )
+    ), "Tied first INTERPOLAR contacts")
     lapply(list(
       linked = linked, hospital = hospital, ward = ward, first = first,
       hospital_summary = calculateFeSummary(hospital),
@@ -103,14 +106,32 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     ), canonical)
   }
   expected <- report(old_assignments)
+  # Counts from before #1552, including each independently calculated overall row.
+  for (table in c("hospital_summary", "hospital_weekly", "ward_summary", "ward_weekly")) {
+    baseline <- utils::read.csv(testthat::test_path("fixtures", paste0(table, ".csv")))
+    actual <- as.data.frame(expected[[table]])
+    expect_equal(actual[actual$ward_name != "all", ], baseline[baseline$ward_name != "all", ], label = table)
+    expect_equal(actual[actual$ward_name == "all", ], baseline[baseline$ward_name == "all", ], label = paste(table, "All"))
+  }
   expect_true(any(expected$hospital_summary$patients > 0))
   expect_true(any(expected$hospital$main_enc_any_processing_exclusion_fe))
   expect_true(all(expected$ward$ward_count_less_than_5[expected$ward$ward_name == "C"]))
   expect_equal(expected$ward_summary$patients[expected$ward_summary$ward_name == "C"], 0L)
   expect_false("C" %in% expected$first$ward_name)
   expect_true(any(grepl("-2$", expected$ward$meda_id)))
-  expect_false(any(grepl("-2$", expected$first$meda_id)))
+  expect_false(any(grepl("-2$", expected$first$counted_meda_id)))
   expect_true(any(expected$first_summary$encounters_FAS2_1 > 0))
+  # Both contacts of case 2-m2 start on January 1, before ward B begins participation.
+  tied_contacts <- dplyr::filter(expected$linked, fall_fhir_main_enc_id == "2-m2")
+  expect_setequal(tied_contacts$enc_id, c("2-e3", "2-e4"))
+  expect_equal(dplyr::n_distinct(tied_contacts$enc_period_start), 1L)
+  retained <- dplyr::filter(expected$ward, main_enc_id == "2-m2")
+  expect_identical(unique(retained$ward_name), "A")
+  expect_true(any(!is.na(retained$meda_id)))
+  selected <- dplyr::filter(expected$first, main_enc_id == "2-m2")
+  expect_identical(unique(selected$ward_name), "A")
+  expect_true(all(is.na(selected$counted_meda_id)))
+  expect_false(any(selected$sub_enc_any_completed_medication_analysis))
   # Exercise tie order and different database collation without a site database.
   for (indices in list(seq_len(nrow(old_assignments)), rev(seq_len(nrow(old_assignments))))) {
     sql_assignments <- old_assignments[indices, ]
