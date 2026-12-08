@@ -351,17 +351,6 @@ createFilteredScopeFhirSheet <- function(
     }
   }
 
-  for (count_column in DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS) {
-    if (!count_column %in% names(sheet)) {
-      next
-    }
-    data.table::set(
-      sheet,
-      i = which(!is.na(sheet[[count_column]]) & sheet[[count_column]] == 0L),
-      j = count_column,
-      value = NA_integer_
-    )
-  }
   sheet
 }
 

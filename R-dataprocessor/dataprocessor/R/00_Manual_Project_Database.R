@@ -21,10 +21,32 @@ getCalledManualStartSubmoduleDirs <- function(
   ]
 }
 
+# Keep database names as text; the generic CLI helper converts dates and numbers.
+getManualStartDatabaseName <- function(command_line_args, parameter = "db-name") {
+  if (!length(command_line_args)) return(NULL)
+  prefix <- paste0(parameter, "=")
+  database_arguments <- command_line_args[
+    command_line_args == parameter | startsWith(command_line_args, prefix)
+  ]
+  if (!length(database_arguments)) return(NULL)
+  if (
+    length(database_arguments) != 1L ||
+    !startsWith(database_arguments, prefix) ||
+    !nzchar(trimws(substring(database_arguments, nchar(prefix) + 1L)))
+  ) {
+    stop(
+      paste0("Specify ", parameter, "=<database_name> exactly once with a non-empty value."),
+      call. = FALSE
+    )
+  }
+  substring(database_arguments, nchar(prefix) + 1L)
+}
+
 validateManualStartInvocation <- function(
   command_line_args,
   manual_start_submodule_dirs
 ) {
+  database_name <- getManualStartDatabaseName(command_line_args)
   called_submodule_dirs <- getCalledManualStartSubmoduleDirs(
     command_line_args,
     manual_start_submodule_dirs
@@ -37,10 +59,20 @@ validateManualStartInvocation <- function(
       call. = FALSE
     )
   }
+  broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
+  if (!is.null(broad_consent_name) && !identical(basename(called_submodule_dirs), "Cohort_Description")) {
+    stop("broad-consent-db-name is only valid for cohort-description.", call. = FALSE)
+  }
   if (length(called_submodule_dirs)) {
     return(called_submodule_dirs)
   }
 
+  if (!is.null(database_name)) {
+    stop(
+      "db-name is only valid when starting a manual Data Processor project.",
+      call. = FALSE
+    )
+  }
   positional_arguments <- command_line_args[
     !startsWith(command_line_args, "-") &
       !grepl("=", command_line_args, fixed = TRUE)
@@ -60,6 +92,9 @@ validateManualStartInvocation <- function(
       ". Omit the project argument to run the regular Data Processor.",
       call. = FALSE
     )
+  }
+  if (any(startsWith(command_line_args, "database-source="))) {
+    stop("database-source is only valid when starting a manual Data Processor project.", call. = FALSE)
   }
   if ("--force" %in% command_line_args) {
     stop(
@@ -97,7 +132,7 @@ validateManualStartDatabaseConfig <- function(db_config, project_name) {
       "' is incomplete. Missing or empty parameter",
       if (length(invalid_parameters) > 1L) "s" else "",
       ": ", paste(invalid_parameters, collapse = ", "), ". ",
-      "Set DB_NAME in the project's database.toml; configure the remaining ",
+      "Set DB_NAME in the project's database.toml or pass db-name=<database_name>; configure the remaining ",
       "connection values in the normal database configuration.",
       call. = FALSE
     )
@@ -288,12 +323,17 @@ setManualStartDatabaseContext <- function(db_config) {
   )
 }
 
-readManualStartDatabaseConfig <- function(base_config_path, project_config_path) {
-  etlutils::dbReadConfigWithOverrides(
+readManualStartDatabaseConfig <- function(
+  base_config_path, project_config_path, source = NULL, database_name = NULL
+) {
+  db_config <- etlutils::dbReadConfigWithOverrides(
     path_to_db_toml = base_config_path,
     path_to_override_toml = project_config_path,
-    mandatory_override_parameters = "DB_NAME"
+    mandatory_override_parameters = if (is.null(database_name)) "DB_NAME" else character(),
+    override_section = if (is.null(source)) NULL else c("sources", source)
   )
+  if (!is.null(database_name)) db_config[["DB_NAME"]] <- database_name
+  db_config
 }
 
 configureManualStartDatabase <- function(
@@ -329,38 +369,84 @@ configureManualStartDatabase <- function(
     )
   }
 
-  db_config <- tryCatch(
-    readManualStartDatabaseConfig(
-      config[["PATH_TO_DB_CONFIG_TOML"]],
-      project_db_config_path
-    ),
-    error = function(error) {
+  source_sections <- RcppTOML::parseToml(project_db_config_path)$sources
+  source_args <- command_line_args[startsWith(command_line_args, "database-source=")]
+  if (length(source_args) > 1L) stop("Specify database-source only once.", call. = FALSE)
+  if (is.null(source_sections)) {
+    if (length(source_args)) stop("database-source requires named sources in database.toml.", call. = FALSE)
+    source_names <- "default"
+  } else {
+    if (
+      !is.list(source_sections) || !length(source_sections) ||
+      any(!grepl("^[a-z][a-z0-9_]*$", names(source_sections)))
+    ) {
+      stop("Database sources must have non-empty lowercase names.", call. = FALSE)
+    }
+    source_names <- names(source_sections)
+    if (length(source_args)) {
+      selected <- sub("^database-source=", "", source_args)
+      if (!selected %in% source_names) stop("Unknown database-source: ", selected, call. = FALSE)
+      source_names <- selected
+    }
+  }
+  database_name <- getManualStartDatabaseName(command_line_args)
+  broad_consent_name <- getManualStartDatabaseName(command_line_args, "broad-consent-db-name")
+  cohort_sources <- identical(project_name, "Cohort_Description") &&
+    setequal(names(source_sections), c("regular", "broad_consent"))
+  if (!is.null(broad_consent_name) && (!cohort_sources || !"broad_consent" %in% source_names)) {
+    stop("broad-consent-db-name requires the Broad Consent cohort source.", call. = FALSE)
+  }
+  if (!is.null(database_name) && length(source_names) > 1L && !cohort_sources) {
+    stop("Use database-source=<name> with db-name when multiple sources are configured.", call. = FALSE)
+  }
+  if (!is.null(database_name) && !is.null(broad_consent_name) && identical(source_names, "broad_consent")) {
+    stop("Specify only one database override for the selected Broad Consent source.", call. = FALSE)
+  }
+  # Resolve and validate every selected configuration before connecting or analysing.
+  databases <- setNames(lapply(source_names, function(source) {
+    override <- if (source == "broad_consent" && !is.null(broad_consent_name)) {
+      broad_consent_name
+    } else if (length(source_names) == 1L || source == "regular") {
+      database_name
+    }
+    db_config <- if (!is.null(override)) {
+      readManualStartDatabaseConfig(
+        config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path,
+        source = if (is.null(source_sections)) NULL else source,
+        database_name = override
+      )
+    } else if (is.null(source_sections)) {
+      readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path)
+    } else {
+      readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path, source)
+    }
+    validateManualStartDatabaseConfig(db_config, project_name)
+    db_config
+  }), source_names)
+  identities <- vapply(databases, function(db) paste(db$DB_HOST, db$DB_PORT, db$DB_NAME, sep = "/"), character(1))
+  if (anyDuplicated(identities)) stop("Named database sources must select distinct databases.", call. = FALSE)
+  force_database <- "--force" %in% command_line_args
+  content_types <- character(length(databases))
+  for (index in seq_along(databases)) {
+    db_config <- databases[[index]]
+    setManualStartDatabaseContext(db_config)
+    validateManualStartDatabaseConnection(db_config, project_name)
+    database_content_type <- getManualStartDatabaseContentType()
+    content_types[index] <- database_content_type
+    if (!identical(database_content_type, "pseudonymized_snapshot") && !force_database) {
       stop(
-        "Invalid database configuration for manual project '",
-        project_name, "': ", conditionMessage(error),
+        "Manual Data Processor projects must run on a pseudonymized snapshot database by default. ",
+        "Use --force only when running this project on another database is intentional.",
         call. = FALSE
       )
     }
-  )
-  validateManualStartDatabaseConfig(db_config, project_name)
-  force_database <- "--force" %in% command_line_args
-
-  setManualStartDatabaseContext(db_config)
-  validateManualStartDatabaseConnection(db_config, project_name)
-  database_content_type <- getManualStartDatabaseContentType()
-  if (
-    !identical(database_content_type, "pseudonymized_snapshot") &&
-    !force_database
-  ) {
-    stop(
-      "Manual Data Processor projects must run on a pseudonymized snapshot database by default. ",
-      "Use --force only when running this project on another database is intentional.",
-      call. = FALSE
-    )
+    message("Manual Data Processor project '", project_name, "' database verified: ", db_config[["DB_NAME"]])
   }
-  message(
-    "Manual Data Processor project '", project_name,
-    "' database verified: ", db_config[["DB_NAME"]]
-  )
-  invisible(db_config)
+  if (length(databases) > 1L) setManualStartDatabaseContext(databases[[1]])
+  result <- databases[[1]]
+  if (!is.null(source_sections)) {
+    attr(result, "sources") <- databases
+    attr(result, "content_types") <- setNames(content_types, source_names)
+  }
+  invisible(result)
 }

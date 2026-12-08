@@ -1,3 +1,6 @@
+# Enable data.table dispatch when the automatic submodule is loaded as a package.
+.datatable.aware <- TRUE
+
 ###########
 # General #
 ###########
@@ -299,7 +302,11 @@ getResourcesFromDB <- function(
 ) {
   patient_ref_column_name <- etlutils::fhirdbGetPIDColumn(resource_name)
   patient_references <- etlutils::fhirdataGetPatientReference(patient_references)
-  patient_references <- etlutils::fhirdbGetQueryList(patient_references)
+  # Patient resources are keyed by bare ID. Other resources store a reference.
+  patient_references <- etlutils::fhirdbGetQueryList(
+    patient_references,
+    remove_ref_type = tolower(resource_name) == "patient"
+  )
   status_exclusion <- etlutils::fhirdbGetQueryList(status_exclusion, return_NA_if_empty = TRUE)
 
   where_clause <- paste0("WHERE ", patient_ref_column_name, " IN ", patient_references, "\n")
@@ -334,12 +341,18 @@ addMedicationIdColumn <- function(medication_resources) {
   return(medication_resources)
 }
 
-#
-# MedicationRequest
-#
+#' Load medication requests and derive their documented event intervals
+#'
+#' @param patient_references Patient IDs or FHIR references.
+#' @param lock_id Read-only database operation identifier.
+#' @param status_exclusion FHIR statuses excluded from the query. The MRP default
+#'   excludes held, cancelled, erroneous and stopped requests. Retrospective
+#'   event analyses can retain stopped and held requests explicitly.
+#' @return Medication requests with medication IDs and start/end timestamps.
 getMedicationRequestsFromDB <- function(
   patient_references,
-  lock_id = "getResourcesFromDB(MedicationRequest)"
+  lock_id = "getResourcesFromDB(MedicationRequest)",
+  status_exclusion = c("draft", "on-hold", "cancelled", "entered-in-error", "stopped")
 ) {
   medication_requests <- getResourcesFromDB(
     resource_name = "MedicationRequest",
@@ -357,7 +370,7 @@ getMedicationRequestsFromDB <- function(
       "medreq_doseinstruc_timing_repeat_boundsperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("on-hold", "cancelled", "entered-in-error", "stopped"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2832805)
+    status_exclusion = status_exclusion,
     lock_id = lock_id
   )
   medication_requests <- addMedicationIdColumn(medication_requests)
@@ -461,7 +474,7 @@ getMedicationStatementsFromDB <- function(patient_references) {
       "medstat_effectiveperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("entered-in-error") # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834331
+    status_exclusion = c("not-taken", "entered-in-error") # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834331
   )
   medication_statements <- addMedicationIdColumn(medication_statements)
   medication_statements[, start_datetime := pmin(medstat_effectivedatetime, medstat_effectiveperiod_start, na.rm = TRUE)]
@@ -583,7 +596,8 @@ getATCMedicationsFromDB <- function(
 #
 getObservationsFromDB <- function(
   patient_references,
-  lock_id = "getResourcesFromDB(Observation)"
+  lock_id = "getResourcesFromDB(Observation)",
+  include_status = FALSE
 ) {
   observations <- getResourcesFromDB(
     resource_name = "Observation",
@@ -604,10 +618,11 @@ getObservationsFromDB <- function(
       "obs_referencerange_high_code",
       "obs_referencerange_low_system",
       "obs_referencerange_high_system",
-      "obs_referencerange_type_code"
+      "obs_referencerange_type_code",
+      if (include_status) "obs_status"
     ),
     patient_references = patient_references,
-    status_exclusion = c("on-hold", "registered", "cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
+    status_exclusion = c("cancelled", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2999037
     additional_conditions = c(
       "obs_category_code = 'laboratory'",
       "obs_code_system = 'http://loinc.org'"
@@ -639,7 +654,7 @@ getProceduresFromDB <- function(
       "proc_performedperiod_end"
     ),
     patient_references = patient_references,
-    status_exclusion = c("entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
+    status_exclusion = c("not-done", "entered-in-error"), # https://simplifier.net/packages/hl7.fhir.r4.core/4.0.1/files/2834739
     additional_conditions = "proc_code_system = 'http://fhir.de/CodeSystem/bfarm/ops'",
     lock_id = lock_id
   )
@@ -658,7 +673,8 @@ getProceduresFromDB <- function(
 #
 getConditionsFromDB <- function(
   patient_references,
-  lock_id = "getResourcesFromDB(Condition)"
+  lock_id = "getResourcesFromDB(Condition)",
+  include_status = FALSE
 ) {
   conditions <- getResourcesFromDB(
     resource_name = "Condition",
@@ -667,10 +683,12 @@ getConditionsFromDB <- function(
       "con_encounter_calculated_ref",
       "con_patient_ref",
       "con_code_code",
+      "con_code_version",
       "con_code_system",
       "con_code_display",
       "con_onsetperiod_start",
-      "con_recordeddate"
+      "con_recordeddate",
+      if (include_status) "con_verificationstatus_code"
     ),
     patient_references = patient_references,
     status_exclusion = NULL, # Status is considered in additional_conditions

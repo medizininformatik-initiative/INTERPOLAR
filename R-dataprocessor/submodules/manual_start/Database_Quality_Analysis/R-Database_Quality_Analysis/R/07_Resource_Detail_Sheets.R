@@ -191,14 +191,6 @@ createResourceDetailSheet <- function(
   }
 
   sheet <- data.table::rbindlist(sheets, use.names = TRUE)
-  for (count_column in c(DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS, detail_config$count_group_count_columns)) {
-    data.table::set(
-      sheet,
-      i = which(!is.na(sheet[[count_column]]) & sheet[[count_column]] == 0L),
-      j = count_column,
-      value = NA_integer_
-    )
-  }
   sheet
 }
 

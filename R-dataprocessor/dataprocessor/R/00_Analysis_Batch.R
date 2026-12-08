@@ -1,0 +1,148 @@
+readBatchAnalyses <- function(config_path, submodule_dirs) {
+  config <- RcppTOML::parseToml(config_path)
+  analyses <- config$analyses
+  available <- gsub("_", "-", tolower(basename(submodule_dirs)), fixed = TRUE)
+  if (
+    !identical(names(config), "analyses") || !is.character(analyses) ||
+    !length(analyses) || anyNA(analyses) || anyDuplicated(analyses) ||
+    any(!analyses %in% available)
+  ) {
+    stop("Batch TOML must list distinct manual submodules in analyses.", call. = FALSE)
+  }
+  analyses
+}
+
+runAnalysisBatch <- function(
+  script_path,
+  args = character(),
+  config_path = file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml")
+) {
+  analyses <- readBatchAnalyses(config_path, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
+  getManualStartDatabaseName(args)
+  broad_consent_name <- getManualStartDatabaseName(args, "broad-consent-db-name")
+  if (!is.null(broad_consent_name) && !"cohort-description" %in% analyses) {
+    stop("broad-consent-db-name requires cohort-description in the batch.", call. = FALSE)
+  }
+  regular_args <- args[!startsWith(args, "broad-consent-db-name=")]
+  commands <- setNames(lapply(analyses, function(analysis) {
+    c(analysis, if (analysis == "cohort-description") args else regular_args)
+  }), analyses)
+  runManualAnalyses(script_path, commands)
+}
+
+# Single invocations and the release batch use the same isolation and publication.
+runManualAnalyses <- function(script_path, commands) {
+  started <- as.POSIXct(floor(as.numeric(Sys.time())), origin = "1970-01-01", tz = "UTC")
+  # Load the configured retention limit before rotating any result directories.
+  init()
+  module_dirs <- etlutils::createDIRS("dataprocessor", manual_output = TRUE)
+  local_dir <- file.path(module_dirs$local_dir, ".work")
+  global_dir <- module_dirs$global_dir
+  dir.create(local_dir, recursive = TRUE)
+  failed <- vapply(names(commands), function(analysis) {
+    analysis_started <- Sys.time()
+    message("Data Processor batch: ", analysis)
+    job_dir <- file.path(local_dir, analysis)
+    dir.create(job_dir)
+    log_path <- file.path(job_dir, "console.log")
+    status <- tryCatch(
+      runBatchAnalysis(
+        script_path, commands[[analysis]], analysis, started, analysis_started,
+        log_path
+      ),
+      error = function(error) {
+        cat(conditionMessage(error), "\n", file = log_path, append = TRUE)
+        NA_integer_
+      }
+    )
+    failure <- if (is.na(status)) {
+      "start_failed"
+    } else if (status != 0L) {
+      "analysis_failed"
+    } else {
+      publishBatchArchives(job_dir, global_dir)
+    }
+    local_published <- publishBatchLocalFiles(job_dir, module_dirs$local_dir, analysis)
+    if (!local_published) {
+      warning(
+        "Some local files for ", analysis, " remain in ", normalizePath(job_dir, mustWork = TRUE),
+        call. = FALSE
+      )
+    }
+    if (is.null(failure)) {
+      if (local_published) unlink(job_dir, recursive = TRUE)
+      return(FALSE)
+    }
+    message("Data Processor batch: ", analysis, " failed (", failure, ").")
+    projects <- basename(list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
+    name <- projects[match(gsub("-", "_", analysis, fixed = TRUE), tolower(projects))]
+    context <- paste(
+      format(started, "%Y-%m-%d_%H-%M-%S", tz = etlutils::GLOBAL_TIMEZONE),
+      paste0("toolchain-", etlutils::getReleaseVersion()),
+      sep = "_"
+    )
+    tryCatch(writeCheckedManualZip(
+      file.path(global_dir, paste0(name, "_", context, ".zip")),
+      job_dir, character(),
+      flatten = TRUE,
+      summary = manualRunSummary(name, analysis_started, "failed", status, failure, file.path(job_dir, "steps.csv"))
+    ), error = function(error) warning(conditionMessage(error), call. = FALSE))
+    TRUE
+  }, logical(1))
+  if (!length(list.files(local_dir))) unlink(local_dir, recursive = TRUE)
+  as.integer(any(failed))
+}
+
+runBatchAnalysis <- function(script_path, args, analysis, started, analysis_started, log_path) {
+  suppressWarnings(system2(
+    file.path(R.home("bin"), "Rscript"), shQuote(c(script_path, args)),
+    stdout = log_path, stderr = log_path,
+    env = c(
+      paste0("INTERPOLAR_DATAPROCESSOR_BATCH_JOB=", shQuote(analysis)),
+      paste0("INTERPOLAR_DATAPROCESSOR_RUN_TIME=", sprintf("%.0f", as.numeric(started))),
+      paste0("INTERPOLAR_DATAPROCESSOR_ANALYSIS_START=", sprintf("%.6f", as.numeric(analysis_started)))
+    )
+  ))
+}
+
+publishBatchArchives <- function(job_dir, destination) {
+  archives <- list.files(file.path(job_dir, "staging"), pattern = "[.]zip$", full.names = TRUE)
+  if (!length(archives)) return("missing_archive")
+  targets <- file.path(destination, basename(archives))
+  if (any(file.exists(targets))) return("publish_failed")
+  temporary_zip <- vapply(archives, function(path) {
+    tempfile(".batch-", tmpdir = destination, fileext = ".zip")
+  }, character(1))
+  on.exit(unlink(temporary_zip), add = TRUE)
+  copied <- vapply(seq_along(archives), function(index) {
+    file.copy(archives[index], temporary_zip[index])
+  }, logical(1))
+  if (!all(copied)) return("publish_failed")
+  published <- file.rename(temporary_zip, targets)
+  if (!all(published)) {
+    unlink(targets[published])
+    return("publish_failed")
+  }
+  NULL
+}
+
+publishBatchLocalFiles <- function(job_dir, local_dir, analysis) {
+  work_local <- file.path(job_dir, "local")
+  files <- list.files(work_local, recursive = TRUE, all.files = TRUE, no.. = TRUE)
+  moved <- TRUE
+  for (file in files) {
+    target <- file.path(local_dir, file)
+    if (startsWith(file, "log/") || file.exists(target)) {
+      target <- file.path(dirname(target), paste0(analysis, "-", basename(target)))
+    }
+    dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
+    if (file.exists(target) || !file.rename(file.path(work_local, file), target)) {
+      moved <- FALSE
+      warning("Could not move local batch output: ", file, call. = FALSE)
+    }
+  }
+  path <- file.path(job_dir, "console.log")
+  target <- file.path(local_dir, "log", paste0(analysis, "-console.log"))
+  if (file.exists(path) && (file.exists(target) || !file.rename(path, target))) moved <- FALSE
+  moved
+}
