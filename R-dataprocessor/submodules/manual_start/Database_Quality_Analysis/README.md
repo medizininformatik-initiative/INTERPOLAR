@@ -135,16 +135,8 @@ The workbook can contain these sheets:
   per configured encounter class.
 - `FHIR Encounter <suffix>`: optional filtered variant of the encounter detail
   sheet, for example `FHIR Encounter INTERPOLAR`.
-- `Code System Coverage`: each eligible resource ID counts once in its observed
-  combination of code systems. The columns `all` and `interpolar` use the
-  adult main-case selections of the code reports. A system requires a code and
-  system on the same configured Coding. Other systems share the label
-  `Other system`. Medication usage combines direct and referenced codes,
-  including configured ingredient codes. Medication itself enters a case
-  selection through a reference from an eligible usage resource.
-  Without a complete Coding, a broken medication reference takes precedence
-  over incomplete Codings, followed by `No coding` when no mapped Coding
-  field supplies evidence. Counts are blank when required data is unavailable.
+- `Code System Coverage`: counts distinct resource IDs by code system combination.
+  The legend at the bottom of `Sheet Description` explains its columns and values.
 - `Metadata`: technical run metadata such as analysis start/end, duration and
   row counts. Connection details such as host, port, database name and user are
   intentionally not written.
@@ -152,6 +144,33 @@ The workbook can contain these sheets:
 Filtered-scope sheets are enabled by `FILTERED_SCOPE_SHEET_NAMES`. The default
 INTERPOLAR scope is derived from `pids_per_ward` and `encounter`: scoped ward
 encounters are mapped to main encounter IDs and patient references.
+
+### Reading Code System Coverage
+
+Each `resource` is a FHIR resource type. Each ID counts once per case selection.
+The `combination` lists the systems with a complete Coding (system and code
+together) on that ID at the evaluated paths. For example, `LOINC + SNOMED`
+means that both systems were found. A further system outside the configured
+list for its path adds `Other system` to the combination.
+
+| Count column | Case selection in the database being analysed |
+| --- | --- |
+| `all` | All adult main cases |
+| `interpolar` | Adult main cases in the INTERPOLAR selection |
+
+Medication usage combines direct and referenced codes, including configured
+ingredient codes. Medication itself enters the selection through a reference
+from an eligible usage resource.
+
+If there is no complete Coding, `Unresolved reference` takes precedence when
+a medication reference cannot be resolved. Otherwise, `Incomplete coding only`
+means that at least one mapped Coding field is filled, and `No coding` means
+all evaluated Coding fields are empty.
+
+`Total` counts all eligible IDs of the resource type for each selection.
+A measured zero appears as `0`, one to four as `<5`, and an unavailable
+count as a blank cell. An `Unavailable` row indicates missing data required
+to evaluate that resource.
 
 ## Availability Columns
 

@@ -284,6 +284,25 @@ createSheetDescriptionSheet <- function(sheet_names, config = list()) {
   data.table::rbindlist(rows, use.names = TRUE)
 }
 
+getCodeSystemCoverageLegend <- function() {
+  meanings <- c(
+    "resource" = "FHIR resource type whose distinct IDs are counted.",
+    "combination" = "Systems with complete Codings on the same ID at the configured paths, e.g. LOINC + SNOMED.",
+    "all" = "Distinct IDs in this combination across all adult main cases in this database.",
+    "interpolar" = "Distinct IDs in this combination across the selected adult INTERPOLAR main cases.",
+    "Other system" = "A complete Coding uses a system outside the configured list for that path.",
+    "Incomplete coding only" = "Coding fields are present, but no Coding has both a system and a code.",
+    "No coding" = "No mapped Coding field contains a value at the evaluated paths.",
+    "Unresolved reference" = "No complete Coding was found and a medication reference could not be resolved.",
+    "Unavailable" = "Required source or case-selection data is unavailable. Counts are blank.",
+    "Total" = "All eligible IDs of this resource type in the column, each counted once.",
+    "0" = "The combination was evaluated and had zero matching IDs.",
+    "<5" = "One to four matching IDs.",
+    "Blank count" = "The count could not be determined."
+  )
+  data.frame("Code System Coverage" = names(meanings), Meaning = unname(meanings), check.names = FALSE)
+}
+
 #' Prepend the sheet description tab
 #'
 #' Places the sheet description table before all generated report sheets.
@@ -482,6 +501,9 @@ writeExcelFile <- function(
     }
     openxlsx::addWorksheet(workbook, sheet_name)
     openxlsx::writeData(workbook, sheet_name, sheet, colNames = TRUE)
+    if (sheet_name == "Sheet Description" && "Code System Coverage" %in% names(sheets)) {
+      openxlsx::writeData(workbook, sheet_name, getCodeSystemCoverageLegend(), startRow = nrow(sheet) + 3L)
+    }
     # Write literal text for small counts. Other count cells keep their numeric Excel type.
     if (target == "global") {
       for (column in intersect(count_columns, names(sheet))) {
