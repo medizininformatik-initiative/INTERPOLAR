@@ -160,6 +160,43 @@ calculateF1 <- function(F1_prep) {
 #' @export
 calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("ward_name"),
                                includeFAS2_1_counting = FALSE) {
+  # Compare known membership with possible membership only where contact timing is indeterminate.
+  if ("uncertain_period" %in% names(frontend_summary_data) && any(frontend_summary_data$uncertain_period)) {
+    known <- calculateFeCounts(setReportingThresholds(dplyr::filter(frontend_summary_data, !uncertain_period)), grouping_variables, includeFAS2_1_counting)
+    possible <- calculateFeCounts(frontend_summary_data, grouping_variables, includeFAS2_1_counting)
+    unresolved <- "Ward assignment unresolved"
+    upper <- dplyr::filter(possible, ward_name == unresolved)
+    lower <- dplyr::filter(known, ward_name == unresolved)
+    if ("calendar_week" %in% grouping_variables && all(is.na(lower$calendar_week))) lower <- lower[0, ]
+    counts <- setdiff(names(upper), grouping_variables)
+    lower <- upper |>
+      dplyr::select(dplyr::all_of(grouping_variables)) |>
+      dplyr::left_join(lower, by = grouping_variables) |>
+      dplyr::mutate(dplyr::across(dplyr::all_of(counts), ~ dplyr::coalesce(.x, 0L)))
+    for (column in counts) {
+      lower[[column]][lower[[column]] != upper[[column]]] <- NA_integer_
+    }
+    return(dplyr::bind_rows(
+      dplyr::filter(known, !ward_name %in% c(unresolved, "all")), lower, dplyr::filter(known, ward_name == "all")
+    ))
+  }
+  calculateFeCounts(frontend_summary_data, grouping_variables, includeFAS2_1_counting)
+}
+
+calculateFeCounts <- function(frontend_summary_data, grouping_variables, includeFAS2_1_counting) {
+  # Unresolved forms from the same case can qualify for different reporting periods.
+  if (anyNA(frontend_summary_data$ward_name)) {
+    unresolved_forms <- frontend_summary_data |>
+      dplyr::filter(is.na(ward_name)) |>
+      dplyr::mutate(
+        sub_enc_any_completed_medication_analysis = any(!is.na(meda_id) & medikationsanalyse_complete == "Complete", na.rm = TRUE),
+        sub_enc_any_MRP = any(!is.na(mrp_id) & mrpdokumentation_validierung_complete == "Complete", na.rm = TRUE),
+        sub_enc_any_algorithmic_MRP = any(!is.na(ret_id) & retrolektive_mrpbewertung_complete != "Unverified", na.rm = TRUE),
+        eligible_for_algorithmic_MRP_calculation = eligible_for_algorithmic_MRP_calculation & sub_enc_any_completed_medication_analysis,
+        .by = c(main_enc_id, dplyr::all_of(grouping_variables))
+      )
+    frontend_summary_data <- dplyr::bind_rows(dplyr::filter(frontend_summary_data, !is.na(ward_name)), unresolved_forms)
+  }
   if (identical(grouping_variables, "ward_name")) {
     frontend_summary_data <- frontend_summary_data |>
       dplyr::mutate(table_count_less_than_5_patients = ward_count_less_than_5)
@@ -658,7 +695,20 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       !!!fas2_1_total_count_expr
     )
 
-  frontend_summary <- dplyr::bind_rows(fe_grouped_counts, fe_total_counts)
+  unresolved_label <- "Ward assignment unresolved"
+  unresolved_counts <- dplyr::filter(fe_grouped_counts, is.na(ward_name))
+  if (nrow(unresolved_counts) == 0L) {
+    unresolved_counts <- fe_total_counts |>
+      dplyr::mutate(
+        dplyr::across(-dplyr::all_of(grouping_variables), ~0L),
+        dplyr::across(dplyr::any_of("calendar_week"), ~NA_character_)
+      )
+  }
+  frontend_summary <- dplyr::bind_rows(
+    dplyr::filter(fe_grouped_counts, !is.na(ward_name)),
+    dplyr::mutate(unresolved_counts, ward_name = unresolved_label),
+    fe_total_counts
+  )
 
   return(frontend_summary)
 }

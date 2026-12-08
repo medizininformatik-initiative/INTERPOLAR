@@ -147,7 +147,7 @@ mergeWardStartsAndEnds <- function(data, ward_name_col = "ward_name") {
       by = setNames("ward_name", ward_name_col)
     )
 
-  if (any(is.na(data$ward_start) | is.na(data$ward_end))) {
+  if (any(!is.na(data[[ward_name_col]]) & (is.na(data$ward_start) | is.na(data$ward_end)))) {
     warning(paste0(
       "Some records could not be matched to a defined ward start/end period. ",
       "Run the statistical report with local output and inspect the generated frontend_table_XXX.html ",
@@ -559,7 +559,8 @@ restrictToDefinedWards <- function(merged_pat_fall_fe_table) {
   }
 
   merged_pat_fall_fe_table_restricted_to_defined_wards <- merged_pat_fall_fe_table |>
-    dplyr::filter(fall_station %in% interpolar_wards) |>
+    dplyr::mutate(fall_station = dplyr::na_if(fall_station, "")) |>
+    dplyr::filter(fall_station %in% interpolar_wards | (is.na(fall_station) & !is.na(fall_fhir_main_enc_id))) |>
     dplyr::distinct()
 
   return(merged_pat_fall_fe_table_restricted_to_defined_wards)
@@ -1392,9 +1393,20 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
       .by = c(record_id, meda_id)
     )
 
+  # Preserve a known reporting case independently of the unresolved ward contact.
+  case_context <- reportingCaseContext(merged_fe_pat_fall_table_with_enc_id, "fall_id_cis") |>
+    dplyr::rename(fall_meda_id = fall_id_cis)
+  unresolved_case_context <- single_case_medas |>
+    dplyr::select(record_id, meda_id, fall_meda_id) |>
+    dplyr::distinct() |>
+    dplyr::filter(dplyr::n() == 1L, .by = c(record_id, meda_id)) |>
+    dplyr::inner_join(case_context, by = c("record_id", "fall_meda_id"), na_matches = "never") |>
+    dplyr::rename(fall_id_cis = fall_meda_id)
+
   unresolved_medas <- unmatched_medas |>
     dplyr::distinct(record_id, meda_id, .keep_all = TRUE) |>
     dplyr::select(-fall_meda_id) |>
+    dplyr::left_join(unresolved_case_context, by = c("record_id", "meda_id"), na_matches = "never") |>
     dplyr::left_join(unresolved_reasons, by = c("record_id", "meda_id")) |>
     dplyr::left_join(
       dplyr::mutate(ambiguous_medas, ambiguous = TRUE),
@@ -1518,9 +1530,7 @@ addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
   mrp_source <- mrp_dokumentation_validierung_fe_table |>
     dplyr::filter(!is.na(mrp_id)) |>
     dplyr::distinct()
-  ward_medas <- merged_fe_pat_fall_meda_table_with_enc_id |>
-    dplyr::filter(!is.na(fall_station))
-  linked <- ward_medas |>
+  linked <- merged_fe_pat_fall_meda_table_with_enc_id |>
     dplyr::left_join(
       mrp_source,
       by = c("record_id", "meda_id" = "mrp_meda_id"),
@@ -1529,6 +1539,9 @@ addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
     dplyr::distinct()
 
   ambiguous_mrps <- findAmbiguousWardLinks(linked, "mrp_id")
+  ambiguous_context <- linked |>
+    dplyr::semi_join(ambiguous_mrps, by = c("record_id", "mrp_id")) |>
+    reportingCaseContext("mrp_id")
   linked <- linked |>
     dplyr::anti_join(ambiguous_mrps, by = c("record_id", "mrp_id")) |>
     dplyr::bind_rows(
@@ -1544,6 +1557,7 @@ addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
       dplyr::mutate(ambiguous_mrps, ambiguous = TRUE),
       by = c("record_id", "mrp_id")
     ) |>
+    dplyr::left_join(ambiguous_context, by = c("record_id", "mrp_id"), na_matches = "never") |>
     dplyr::distinct(record_id, mrp_id, .keep_all = TRUE) |>
     dplyr::mutate(
       processing_exclusion_reason = addProcessingExclusionReason(
@@ -1559,10 +1573,25 @@ addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
     ) |>
     dplyr::select(-ambiguous)
 
-  linked |>
-    dplyr::bind_rows(
-      dplyr::filter(merged_fe_pat_fall_meda_table_with_enc_id, is.na(fall_station)),
-      unresolved
+  dplyr::bind_rows(linked, unresolved)
+}
+
+# Retain a common case across competing links without choosing a ward or patient by row order.
+reportingCaseContext <- function(data, id) {
+  data |>
+    dplyr::select(
+      record_id, dplyr::all_of(id), fall_fhir_main_enc_id,
+      dplyr::any_of(c("pat_id", "fall_aufn_dat", "fall_ent_dat", "patient_complete", "fall_complete", "actual_fall_studienphase"))
+    ) |>
+    dplyr::distinct() |>
+    dplyr::group_by(record_id, dplyr::across(dplyr::all_of(id))) |>
+    dplyr::filter(dplyr::n_distinct(fall_fhir_main_enc_id) == 1L) |>
+    dplyr::summarise(
+      dplyr::across(dplyr::any_of(c("patient_complete", "fall_complete")), ~
+        if ("Unverified" %in% .x) "Unverified" else dplyr::first(.x)),
+      dplyr::across(-dplyr::any_of(c("patient_complete", "fall_complete")), ~
+        if (dplyr::n_distinct(.x) == 1L) dplyr::first(.x) else .x[NA_integer_]),
+      .groups = "drop"
     )
 }
 
@@ -1629,9 +1658,7 @@ findAmbiguousWardLinks <- function(data, id) {
 #' @export
 addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku,
                                             retrolektive_mrpbewertung_fe_table) {
-  ward_mrps <- merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
-    dplyr::filter(!is.na(fall_station))
-  merged_matching_ret_data <- ward_mrps |>
+  merged_matching_ret_data <- merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
     dplyr::inner_join(
       retrolektive_mrpbewertung_fe_table |>
         dplyr::filter(!is.na(ret_id)) |>
@@ -1650,7 +1677,7 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
 
   matching_ret_ids <- merged_matching_ret_data |>
     dplyr::distinct(record_id, ret_id)
-  merged_not_matching_ret_data <- ward_mrps |>
+  merged_not_matching_ret_data <- merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
     dplyr::left_join(
       retrolektive_mrpbewertung_fe_table |>
         dplyr::filter(!is.na(ret_id)) |>
@@ -1663,6 +1690,9 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
 
   linked <- dplyr::bind_rows(merged_matching_ret_data, merged_not_matching_ret_data)
   ambiguous_ret <- findAmbiguousWardLinks(linked, "ret_id")
+  ambiguous_context <- linked |>
+    dplyr::semi_join(ambiguous_ret, by = c("record_id", "ret_id")) |>
+    reportingCaseContext("ret_id")
   linked <- linked |>
     dplyr::anti_join(ambiguous_ret, by = c("record_id", "ret_id")) |>
     dplyr::bind_rows(
@@ -1678,6 +1708,7 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
       dplyr::mutate(ambiguous_ret, ambiguous = TRUE),
       by = c("record_id", "ret_id")
     ) |>
+    dplyr::left_join(ambiguous_context, by = c("record_id", "ret_id"), na_matches = "never") |>
     dplyr::distinct(record_id, ret_id, .keep_all = TRUE) |>
     dplyr::mutate(
       processing_exclusion_reason = addProcessingExclusionReason(
@@ -1692,10 +1723,7 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
     dplyr::select(-ambiguous)
 
   merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku_retrolektive <- linked |>
-    dplyr::bind_rows(
-      dplyr::filter(merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku, is.na(fall_station)),
-      unresolved
-    ) |>
+    dplyr::bind_rows(unresolved) |>
     dplyr::distinct() |>
     dplyr::arrange(record_id, meda_dat, mrp_id, ret_id)
 

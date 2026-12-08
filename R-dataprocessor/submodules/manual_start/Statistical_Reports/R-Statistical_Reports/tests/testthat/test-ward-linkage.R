@@ -54,6 +54,17 @@ test_that("medication analyses require one distinct ward contact", {
 
   expect_identical(linked$fall_station, "A")
   expect_identical(ambiguous$fall_station, NA_character_)
+  expect_identical(ambiguous$fall_fhir_main_enc_id, "case1")
+  expect_identical(unmatched$pat_id, "patient1")
+  mrps <- tibble::tibble(record_id = "p1", mrp_meda_id = "overlap", mrp_id = "mrp1")
+  evaluations <- tibble::tibble(record_id = "p1", ret_meda_id = "overlap", ret_mrp_zuordnung1 = "mrp1", ret_id = "ret1")
+  evaluated <- result |>
+    addMRPDokuData(mrps) |>
+    addRetrolektiveMRPBewertungData(evaluations) |>
+    dplyr::filter(ret_id == "ret1")
+  expect_identical(evaluated$fall_fhir_main_enc_id, "case1")
+  expect_identical(evaluated$fall_station, NA_character_)
+  expect_identical(evaluated$mrp_id, "mrp1")
   expect_match(ambiguous$processing_exclusion_reason, "ambiguous_meda_ward_link")
   expect_identical(unmatched$fall_station, NA_character_)
   expect_match(unmatched$processing_exclusion_reason, "no_matching_ward_stay_period_information")
@@ -145,6 +156,8 @@ test_that("ward filtering cannot turn a different case into a medication analysi
   expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, NA_character_)
   expect_identical(dplyr::filter(result, mrp_id == "mrp1")$fall_station, NA_character_)
 
+  expect_true(is.na(dplyr::filter(result, meda_id == "excluded")$fall_fhir_main_enc_id))
+
   # An explicit reference must still match when the patient had only one eligible case.
   for (multiple_wards in c(FALSE, TRUE)) {
     single_case <- retained |>
@@ -157,4 +170,15 @@ test_that("ward filtering cannot turn a different case into a medication analysi
     expect_identical(dplyr::filter(result, meda_id == "included")$fall_station, "B")
     expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, "B")
   }
+})
+
+test_that("ward restriction retains cases with an unknown ward and drops explicit exclusions", {
+  testthat::local_mocked_bindings(extractVariablesListValues = function(...) "included", .package = "etlutils")
+  cases <- tibble::tibble(
+    fall_fhir_main_enc_id = c("in", "out", "missing", "blank", NA_character_),
+    fall_station = c("included", "excluded", NA_character_, "", NA_character_)
+  )
+  expect_warning(retained <- restrictToDefinedWards(cases), "fall_station")
+  expect_identical(retained$fall_fhir_main_enc_id, c("in", "missing", "blank"))
+  expect_identical(retained$fall_station, c("included", NA_character_, NA_character_))
 })

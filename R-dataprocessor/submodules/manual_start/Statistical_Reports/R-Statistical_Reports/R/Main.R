@@ -477,6 +477,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     "evaluation: always clinically irrelevant"
   )
 
+  unresolved_note <- "For unresolved ward assignments, a blank count means that membership in this analysis cannot be determined."
   frontend_summary_html_table <- etlutils::buildHtmlTable(
     frontend_summary,
     filename_without_extension = paste0("frontend_summary_", format(Sys.Date(), "%Y%m%d")),
@@ -491,7 +492,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       ), ")"
     ),
     footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case"),
+                 INTERPOLAR ward contacts for each case", unresolved_note),
     colnames = c("ward", colnames_reporting_counts)
   )
 
@@ -509,7 +510,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       ), ")"
     ),
     footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case"),
+                 INTERPOLAR ward contacts for each case", unresolved_note),
     colnames = c("ward", "calendar week", colnames_reporting_counts)
   )
 
@@ -528,7 +529,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ),
     footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
                  INTERPOLAR ward contacts for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+                 the ward stay boundaries of each case", unresolved_note),
     colnames = c("ward", colnames_reporting_counts)
   )
 
@@ -547,7 +548,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ),
     footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
                  INTERPOLAR ward contacts for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+                 the ward stay boundaries of each case", unresolved_note),
     colnames = c("ward", "calendar week", colnames_reporting_counts)
   )
 
@@ -566,7 +567,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ),
     footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
                  first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
-                 first completed analysis on that contact."),
+                 first completed analysis on that contact.", unresolved_note),
     colnames = c("ward", colnames_reporting_counts, "encounters in FAS2_1")
   )
 
@@ -585,7 +586,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     ),
     footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
                  first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
-                 first completed analysis on that contact."),
+                 first completed analysis on that contact.", unresolved_note),
     colnames = c("ward", "calendar week", colnames_reporting_counts, "encounters in FAS2_1")
   )
 

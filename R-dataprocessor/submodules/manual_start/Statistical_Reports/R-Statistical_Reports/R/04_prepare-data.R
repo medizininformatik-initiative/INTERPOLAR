@@ -162,6 +162,78 @@ CombineWardsForAnalysis <- function(frontend_table) {
 }
 
 #------------------------------------------------------------------------------#
+# Check all plausible contacts before attributing an unresolved item to a reporting period.
+# Candidate wards are used only for the period check, never as the item's reporting ward.
+resolveReportingPeriod <- function(data, report_period_start, report_period_end, report_period_boundary) {
+  unresolved <- data |>
+    dplyr::filter(is.na(ward_name), !is.na(main_enc_id), !is.na(pat_id), !main_enc_not_in_inclusion_criteria)
+  assigned <- dplyr::filter(data, !is.na(ward_name))
+  assigned <- dplyr::mutate(assigned, unresolved_in_period = FALSE, uncertain_period = FALSE, possible_first_contact = FALSE, all_contacts_first = FALSE)
+  if (!nrow(unresolved)) return(assigned)
+
+  contacts <- assigned |>
+    dplyr::distinct(pat_id, main_enc_id, ward_name, ward_start, ward_end, enc_id, enc_period_start, curated_enc_period_end)
+  unresolved_keys <- unresolved |>
+    dplyr::select(
+      pat_id, main_enc_id, meda_dat, fall_aufn_dat, fall_ent_dat, first_enc_period_start_per_main_enc,
+      enc_id, enc_period_start, curated_enc_period_end
+    ) |>
+    dplyr::distinct() |>
+    dplyr::mutate(unresolved_row = dplyr::row_number())
+  unresolved <- dplyr::left_join(unresolved, unresolved_keys, by = setdiff(names(unresolved_keys), "unresolved_row"))
+  candidates <- dplyr::bind_rows(
+    unresolved_keys |>
+      dplyr::filter(is.na(enc_period_start)) |>
+      dplyr::select(-enc_id, -enc_period_start, -curated_enc_period_end) |>
+      dplyr::left_join(contacts, by = c("pat_id", "main_enc_id"), relationship = "many-to-many"),
+    dplyr::filter(unresolved_keys, !is.na(enc_period_start))
+  )
+  # With no known ward, membership must hold for every possible participation window.
+  candidates <- dplyr::bind_rows(
+    dplyr::filter(candidates, !is.na(ward_name)),
+    candidates |>
+      dplyr::filter(is.na(ward_name)) |>
+      dplyr::select(-ward_name, -ward_start, -ward_end) |>
+      dplyr::cross_join(getWardStartsAndEnds())
+  ) |>
+    dplyr::mutate(
+      period_start = pmax(as.POSIXct(ward_start), as.POSIXct(report_period_start)),
+      period_end = pmin(as.POSIXct(ward_end), as.POSIXct(report_period_end)),
+      hospital_in_period = period_start < period_end &
+        (is.na(fall_ent_dat) | fall_ent_dat >= period_start) &
+        dplyr::coalesce(fall_aufn_dat < period_end, fall_ent_dat < period_end),
+      contact_matches = dplyr::between(meda_dat, enc_period_start, curated_enc_period_end)
+    )
+  if (report_period_boundary == "ward_stay") {
+    candidates <- candidates |>
+      dplyr::filter(is.na(meda_dat) | is.na(contact_matches) | contact_matches) |>
+      dplyr::mutate(in_period = enc_period_start >= period_start & enc_period_start < period_end)
+  } else {
+    candidates <- dplyr::mutate(candidates, in_period = hospital_in_period)
+  }
+  membership <- candidates |>
+    dplyr::summarise(
+      unresolved_in_period = all(in_period %in% TRUE),
+      uncertain_period = !unresolved_in_period & any(in_period %in% TRUE | (is.na(in_period) & hospital_in_period %in% TRUE)),
+      possible_first_contact = any(is.na(enc_period_start) | enc_period_start == first_enc_period_start_per_main_enc, na.rm = TRUE),
+      all_contacts_first = all(!is.na(enc_period_start) & enc_period_start == first_enc_period_start_per_main_enc) %in% TRUE,
+      contact_id = if (dplyr::n_distinct(enc_id) == 1L) dplyr::first(enc_id) else NA_character_,
+      contact_start = if (dplyr::n_distinct(enc_period_start) == 1L) dplyr::first(enc_period_start) else enc_period_start[NA_integer_],
+      contact_end = if (dplyr::n_distinct(curated_enc_period_end) == 1L) dplyr::first(curated_enc_period_end) else curated_enc_period_end[NA_integer_],
+      .by = unresolved_row
+    )
+  unresolved <- unresolved |>
+    dplyr::inner_join(membership, by = "unresolved_row") |>
+    dplyr::mutate(
+      enc_id = dplyr::coalesce(enc_id, contact_id),
+      enc_period_start = dplyr::coalesce(enc_period_start, contact_start),
+      curated_enc_period_end = dplyr::coalesce(curated_enc_period_end, contact_end),
+      ward_stay_period = as.numeric(difftime(curated_enc_period_end, enc_period_start, units = "days"))
+    ) |>
+    dplyr::select(-unresolved_row, -contact_id, -contact_start, -contact_end)
+  dplyr::bind_rows(assigned, unresolved)
+}
+
 #' Prepare Front-End Summary Data for a Reporting Period
 #'
 #' Enriches front-end data with summary variables and restricts the
@@ -266,6 +338,15 @@ prepareFeSummaryData <- function(frontend_table, report_period_start, report_per
                                  first_ward_stay_and_meda_filter = FALSE) {
   frontend_summary_prep <- frontend_table |>
     CombineWardsForAnalysis() |>
+    dplyr::mutate(
+      processing_exclusion_reason = dplyr::if_else(is.na(fall_station),
+        stringr::str_remove_all(
+          processing_exclusion_reason,
+          "(?:^|;)(?:ambiguous_(?:meda|mrp|ret)_ward_link|unresolved_meda_ward_link|no_matching_ward_stay_period_information|no_matching_Versorgungsstellenkontakt_enc_id_for_ward|missing_Versorgungsstellenkontakt_start_or_end_date)\\|sub_encounter\\|linkage_issues(?=;|$)"
+        ),
+        processing_exclusion_reason
+      )
+    ) |>
     addFirstEncPeriodStartPerMainEnc(
       grouping_vars = c("pat_id", "fall_fhir_main_enc_id"),
       time_var = enc_period_start
@@ -349,17 +430,35 @@ prepareFeSummaryData <- function(frontend_table, report_period_start, report_per
       main_enc_id = fall_fhir_main_enc_id,
       ward_name = fall_station
     ) |>
-    mergeWardStartsAndEnds()
+    mergeWardStartsAndEnds() |>
+    resolveReportingPeriod(report_period_start, report_period_end, report_period_boundary)
 
   if (first_ward_stay_and_meda_filter) {
+    uncertain_first <- frontend_summary_prep |>
+      dplyr::filter(is.na(ward_name), possible_first_contact, unresolved_in_period | uncertain_period, is.na(enc_id) | uncertain_period) |>
+      dplyr::mutate(uncertain_period = TRUE, counted_meda_id = meda_id)
+    # Tied first contacts can establish case membership even when the analysis is indeterminate.
+    first_cases <- uncertain_first |>
+      dplyr::filter(unresolved_in_period, all_contacts_first) |>
+      dplyr::mutate(
+        uncertain_period = FALSE,
+        dplyr::across(c(
+          meda_id, counted_meda_id, mrp_id, ret_id, medikationsanalyse_complete,
+          retrolektive_mrpbewertung_complete
+        ), ~ .x[NA_integer_]),
+        sub_enc_any_completed_medication_analysis = FALSE,
+        sub_enc_any_MRP = FALSE, sub_enc_any_algorithmic_MRP = FALSE,
+        eligible_for_algorithmic_MRP_calculation = FALSE
+      )
     frontend_summary_prep <- filterFullAnalysisSet1(
-      frontend_summary_prep,
+      dplyr::filter(frontend_summary_prep, !is.na(ward_name) | (unresolved_in_period & !is.na(enc_id))),
       main_enc_id = main_enc_id,
       sub_enc_id = enc_id,
       enc_period_start = enc_period_start,
       meda_id = meda_id,
       first_enc_period_start_col = first_enc_period_start_per_main_enc
     ) |>
+      dplyr::bind_rows(first_cases, uncertain_first) |>
       # include patient in analysis set fas2.1 if the ward stay >= 7 days & or if its is less
       # but medication analysis was recorded
       dplyr::mutate(
@@ -381,22 +480,30 @@ prepareFeSummaryData <- function(frontend_table, report_period_start, report_per
     # (as approximation the hospital stay is used and therefore the fall_ent_dat is used to determine if the encounter
     # is on the ward within the reporting period)
     frontend_summary_prep <- frontend_summary_prep |>
-      dplyr::filter(is.na(fall_ent_dat) | fall_ent_dat >= pmax(as.POSIXct(ward_start), as.POSIXct(report_period_start))) |>
-      dplyr::filter(fall_aufn_dat < pmin(as.POSIXct(ward_end), as.POSIXct(report_period_end))) |>
+      dplyr::filter(uncertain_period | unresolved_in_period | is.na(fall_ent_dat) | fall_ent_dat >= pmax(as.POSIXct(ward_start), as.POSIXct(report_period_start))) |>
+      dplyr::filter(uncertain_period | unresolved_in_period | fall_aufn_dat < pmin(as.POSIXct(ward_end), as.POSIXct(report_period_end))) |>
       dplyr::distinct()
   } else if (report_period_boundary == "ward_stay") {
     # Filter for encounters that start within the reporting period based on enc_period_start and curated_enc_period_end
     frontend_summary_prep <- frontend_summary_prep |>
-      dplyr::filter(enc_period_start >= pmax(as.POSIXct(ward_start), as.POSIXct(report_period_start))) |>
-      dplyr::filter(enc_period_start < pmin(as.POSIXct(ward_end), as.POSIXct(report_period_end))) |>
+      dplyr::filter(uncertain_period | unresolved_in_period | enc_period_start >= pmax(as.POSIXct(ward_start), as.POSIXct(report_period_start))) |>
+      dplyr::filter(uncertain_period | unresolved_in_period | enc_period_start < pmin(as.POSIXct(ward_end), as.POSIXct(report_period_end))) |>
       dplyr::distinct()
   }
 
   frontend_summary_prep <- frontend_summary_prep |>
+    dplyr::mutate(calendar_week = dplyr::if_else(is.na(ward_name) & is.na({{ calendar_week_reference_date_col }}), "Unknown", calendar_week)) |>
     dplyr::mutate(valid_for_counting = !main_enc_any_processing_exclusion_fe &
       !sub_enc_any_processing_exclusion_fe &
       !main_enc_not_in_inclusion_criteria &
       !unverified_pat_or_sub_enc) |>
+    dplyr::ungroup()
+
+  return(frontend_summary_prep |> setReportingThresholds())
+}
+
+setReportingThresholds <- function(data) {
+  data |>
     dplyr::mutate(overall_count_less_than_5 = dplyr::n_distinct(
       pat_id[valid_for_counting],
       na.rm = TRUE
@@ -413,8 +520,6 @@ prepareFeSummaryData <- function(frontend_table, report_period_start, report_per
       na.rm = TRUE
     ) < 5) |>
     dplyr::ungroup()
-
-  return(frontend_summary_prep)
 }
 
 # ----------------------------------------------------------------------------------#
