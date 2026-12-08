@@ -45,7 +45,7 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
       actual_fall_studienphase = "PhaseB",
       processing_exclusion_reason = NA_character_,
       meda_dat = fall_aufn_dat, meda_repeat_instance = 1L,
-      meda_id = paste0(pat_id, "-1"), medikationsanalyse_complete = "Complete",
+      meda_id = paste0(pat_id, "-1"), medikationsanalyse_complete = "Incomplete",
       meda_mrp_detekt = "Ja", mrp_id = paste0(pat_id, "-mrp"),
       mrpdokumentation_validierung_complete = "Complete",
       mrp_pigrund___21 = "Checked", mrp_ip_klasse_01 = "Drug-Drug",
@@ -62,7 +62,9 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     ))
   # A second MedA must be removed only by the first-stay/first-MedA variant.
   frontend <- dplyr::bind_rows(frontend, frontend |>
-    dplyr::mutate(meda_id = paste0(pat_id, "-2"), meda_repeat_instance = 2L))
+    dplyr::mutate(meda_id = paste0(pat_id, "-2"), meda_repeat_instance = 2L, medikationsanalyse_complete = "Complete"))
+  # The same analysis ID with a different repeat instance still counts once.
+  frontend <- dplyr::bind_rows(frontend, dplyr::mutate(dplyr::slice_head(frontend, n = 1), meda_repeat_instance = 99L))
   testthat::local_mocked_bindings(getWardStartsAndEnds = function() {
     data.frame(
       ward_name = c("A", "B", "C"),
@@ -104,13 +106,20 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     ), canonical)
   }
   expected <- report(old_assignments)
+  # Counts from before #1552, including each independently calculated overall row.
+  for (table in c("hospital_summary", "hospital_weekly", "ward_summary", "ward_weekly")) {
+    baseline <- utils::read.csv(testthat::test_path("fixtures", paste0(table, ".csv")))
+    actual <- as.data.frame(expected[[table]])
+    expect_equal(actual[actual$ward_name != "all", ], baseline[baseline$ward_name != "all", ], label = table)
+    expect_equal(actual[actual$ward_name == "all", ], baseline[baseline$ward_name == "all", ], label = paste(table, "All"))
+  }
   expect_true(any(expected$hospital_summary$patients > 0))
   expect_true(any(expected$hospital$main_enc_any_processing_exclusion_fe))
   expect_true(all(expected$ward$ward_count_less_than_5[expected$ward$ward_name == "C"]))
   expect_equal(expected$ward_summary$patients[expected$ward_summary$ward_name == "C"], 0L)
   expect_false("C" %in% expected$first$ward_name)
   expect_true(any(grepl("-2$", expected$ward$meda_id)))
-  expect_false(any(grepl("-2$", expected$first$meda_id)))
+  expect_false(any(grepl("-2$", expected$first$counted_meda_id)))
   expect_true(any(expected$first_summary$encounters_FAS2_1 > 0))
   # Both contacts of case 2-m2 start on January 1, before ward B begins participation.
   tied_contacts <- dplyr::filter(expected$linked, fall_fhir_main_enc_id == "2-m2")
