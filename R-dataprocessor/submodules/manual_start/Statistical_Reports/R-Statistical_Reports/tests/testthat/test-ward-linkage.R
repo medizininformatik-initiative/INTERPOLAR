@@ -182,3 +182,42 @@ test_that("ward restriction retains cases with an unknown ward and drops explici
   expect_identical(retained$fall_fhir_main_enc_id, c("in", "missing", "blank"))
   expect_identical(retained$fall_station, c("included", NA_character_, NA_character_))
 })
+
+test_that("a MedA on repeated stays on one ward requires a unique contact period", {
+  contacts <- tibble::tibble(
+    fall_id_cis = "case", fall_fhir_main_enc_id = "case",
+    fall_station = "B", enc_id = c("b1", "b2", "b3"),
+    enc_period_start = as.Date(c("2026-05-01", "2026-05-08", "2026-05-10")),
+    curated_enc_period_end = as.Date(c("2026-05-03", "2026-05-12", "2026-05-14")),
+    multiple_main_encounters_per_patient = FALSE, multiple_wards_per_main_encounter = FALSE,
+    processing_exclusion_reason = NA_character_
+  )
+  medas <- tibble::tibble(
+    fall_meda_id = "case", medikationsanalyse_complete = "Complete",
+    meda_id = c("first", "second", "gap", "overlap", "undated"), record_id = meda_id,
+    meda_dat = as.Date(c("2026-05-02", "2026-05-09", "2026-05-06", "2026-05-10", NA))
+  )
+  # Each case has the same three stays and one analysis.
+  contacts <- dplyr::cross_join(contacts, dplyr::distinct(medas, record_id)) |>
+    dplyr::mutate(pat_id = record_id)
+  testthat::local_mocked_bindings(extractVariablesListValues = function(...) "B", .package = "etlutils")
+  history <- medaContactHistory(contacts, dplyr::mutate(
+    contacts,
+    main_enc_id = fall_fhir_main_enc_id, ward_name = fall_station,
+    enc_type_code_Kontaktebene = "versorgungsstellenkontakt"
+  ))
+  result <- addMedaData(contacts, medas, history) |>
+    dplyr::filter(!is.na(meda_id)) |>
+    dplyr::arrange(meda_id)
+  expect_identical(result$meda_id, c("first", "gap", "overlap", "second", "undated"))
+  expect_identical(result$enc_id, c("b1", NA, NA, "b2", NA))
+  expect_identical(result$fall_station, c("B", NA, NA, "B", NA))
+  expect_true(all(result$fall_id_cis == "case"))
+
+  # An unknown end on the first stay could also cover the date on the second stay.
+  contacts$curated_enc_period_end[contacts$enc_id == "b1"] <- NA
+  uncertain <- addMedaData(contacts, dplyr::filter(medas, meda_id == "second")) |>
+    dplyr::filter(!is.na(meda_id))
+  expect_identical(uncertain$enc_id, NA_character_)
+  expect_identical(uncertain$fall_station, NA_character_)
+})
