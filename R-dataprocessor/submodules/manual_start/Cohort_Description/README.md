@@ -103,13 +103,12 @@ Broad Consent diagnostics folder.
 
 ### Recreate the HTML from an extracted ZIP
 
-Copy `R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R` into
-the directory containing `SHA256SUMS` and the extracted source directories.
-With R and the packages `data.table`, `jsonlite`, `base64enc` and `digest` installed,
-run this command from that directory:
+From the INTERPOLAR checkout, run the renderer with the extracted result directory.
+It reads the counting rules from the adjacent `viewer/` directory. The required
+R packages are `data.table`, `jsonlite`, `base64enc`, `digest` and `openxlsx`.
 
 ```sh
-Rscript render-cohort-html.R
+Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R /path/to/extracted-result
 ```
 
 Open the resulting `Kohortenbeschreibung.html` in your browser. To retain the run
@@ -123,9 +122,14 @@ and relative path for each exported CSV.
 
 ### Maintain the cohort template
 
-Keep one Excel workbook in `R-Cohort_Description/inst/extdata`. The export
-uses the first `.xlsx` it finds, regardless of its filename. In
+Keep cohort workbooks in `R-Cohort_Description/inst/extdata/viewer`. At the start of each cohort run, the last `.xlsx` in filename order is selected for both the CSV exports and the HTML viewer. In
 `IP-weit (lokal expandiert)`, the labels are in column A and the `x` markers
 in B–N select the statistics to export. Columns X–Z identify the metric,
 gender group and age group for each result row. A group of 0 includes all
 cases for that dimension.
+
+
+The viewer reads columns Q–S of the selected workbook in `inst/extdata/viewer` for
+Missing Information, N and n. In each rule cell, a line containing `---`
+separates the explanation from its technical definition. Expanded age and
+gender rows use the corresponding rule with their subgroup filter.

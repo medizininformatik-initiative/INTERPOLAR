@@ -22,15 +22,47 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   expect_equal(missing$m339, 0)
 })
 
-test_that("the export uses the first Excel workbook regardless of its name", {
-  directory <- tempfile("cohort-template-")
-  dir.create(directory)
-  on.exit(unlink(directory, recursive = TRUE))
-  expect_error(readCohortTemplate(directory), "No Excel cohort template")
-  workbook <- list.files(cohortAssetDirectory(), pattern = "[.]xlsx$", full.names = TRUE)[1L]
-  expect_true(file.copy(workbook, file.path(directory, "a-template.xlsx")))
-  writeLines("", file.path(directory, "z-template_v99.xlsx"))
+test_that("export and viewer use the last workbook by filename, including renamed templates", {
+  assets <- tempfile("cohort-assets-")
+  directory <- file.path(assets, "viewer")
+  dir.create(directory, recursive = TRUE)
+  on.exit(unlink(assets, recursive = TRUE))
+  source_dir <- cohortAssetDirectory()
+  renderer <- new.env(parent = baseenv())
+  sys.source(file.path(source_dir, "render-cohort-html.R"), renderer)
+  expect_true(file.copy(file.path(source_dir, "select-cohort-template.R"), assets))
+  render <- function() renderer$writeCohortHTML(list(), "test", file.path(assets, "result.html"), asset_dir = assets)
+  workbook <- file.path(source_dir, "viewer", "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")
+  active <- file.path(directory, basename(workbook))
+  older <- file.path(directory, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v18.xlsx")
+  writeLines("", older)
+  expect_true(file.copy(workbook, active))
+  writeLines("", file.path(directory, "~$lock.xlsx"))
   expect_identical(readCohortTemplate(directory), readCohortTemplate())
+  expect_no_error(render())
+
+  # Both readers keep the parent's choice even if a later file appears mid-run.
+  expected <- readCohortTemplate(directory)
+  later <- file.path(directory, "z-later.xlsx")
+  writeLines("invalid workbook", later)
+  withr::with_envvar(c(INTERPOLAR_COHORT_WORKBOOK = normalizePath(active)), {
+    expect_identical(readCohortTemplate(directory), expected)
+    expect_no_error(render())
+  })
+  unlink(later)
+
+  # With no file named v19, the last available workbook still wins.
+  expect_true(file.rename(active, file.path(directory, "z-next.xlsx")))
+  expect_identical(readCohortTemplate(directory), readCohortTemplate())
+  expect_no_error(render())
+  # An older workbook can still define export columns but lack the viewer rules.
+  unlink(file.path(directory, "z-next.xlsx"))
+  expect_true(file.copy(file.path(source_dir, basename(older)), older, overwrite = TRUE))
+  expect_identical(readCohortTemplate(directory)$specification[excel_row == 6L, substr(mask, 4L, 4L)], "1")
+  expect_error(render(), "Missing counting rule")
+  unlink(older)
+  expect_error(readCohortTemplate(directory), "No Excel cohort template")
+  expect_error(render(), "No Excel cohort template")
 })
 
 test_that("invalid Excel assignments and markers identify the original worksheet position", {
@@ -45,6 +77,8 @@ test_that("invalid Excel assignments and markers identify the original worksheet
     startCol = 24, startRow = 4, colNames = FALSE
   )
   openxlsx::writeData(workbook, 1, rbind(c("Overall", "x", "x")), startRow = 8, colNames = FALSE)
+  headers <- readCohortTemplate()$headers[-1L]
+  openxlsx::writeData(workbook, 1, rbind(headers), startCol = 2, startRow = 4, colNames = FALSE)
   assignment <- rbind(c(373, 0, 3))
   openxlsx::writeData(workbook, 1, assignment, startCol = 24, startRow = 8, colNames = FALSE)
   openxlsx::saveWorkbook(workbook, path, overwrite = TRUE)
@@ -212,4 +246,94 @@ test_that("Charlson and laboratory statistics use eligible resources from the sh
   expect_false(is.na(result$m76))
   expect_true(result$m166)
   expect_true(result$m274)
+})
+
+test_that("female gender counts missing, evaluable and female cases separately", {
+  cases <- data.table::data.table(
+    patient_id = c("p", "p", "q", "r", "s", "t"), age = 50,
+    gender = c("female", "female", "male", "other", "other", NA_character_)
+  )
+  # Both 'other' and 'unknown' enter the calculation as 'other' after case preparation.
+  spec <- readCohortTemplate()$specification[metric_row == 31L]
+  cells <- calculateCohortCells(cases, spec)
+  expect_equal(cells[address %in% c("B31", "C31", "D31"), value], c(1, 5, 2))
+  cases[, gender := NA_character_]
+  cells <- calculateCohortCells(cases, spec)
+  expect_equal(cells[address %in% c("B31", "C31", "D31"), value], c(6, 0, 0))
+})
+
+test_that("export and viewer identify moved worksheet fields and report ambiguous headers", {
+  directory <- withr::local_tempdir()
+  path <- file.path(directory, "fixture.xlsx")
+  source(file.path(cohortAssetDirectory(), "select-cohort-template.R"), local = TRUE)
+  wb <- openxlsx::createWorkbook()
+  expanded <- "IP-weit (lokal expandiert)"
+  compact <- "IP-weite Population (lokal)"
+  for (sheet in c(expanded, compact)) {
+    openxlsx::addWorksheet(wb, sheet)
+    openxlsx::writeData(wb, sheet, "Characteristic", startCol = 3)
+    openxlsx::writeData(wb, sheet, "Example", startRow = 5, startCol = 3)
+  }
+  writeRow <- function(sheet, row, values, column = 1L) {
+    openxlsx::writeData(wb, sheet, rbind(values), startRow = row, startCol = column, colNames = FALSE)
+  }
+  writeRow(expanded, 4, c("Age group", "Metric ID", "", "Gender group", rev(names(cohortResultFields))))
+  writeRow(expanded, 5, c(0, 6))
+  openxlsx::writeData(wb, expanded, 0, startCol = 4, startRow = 5)
+  openxlsx::writeData(wb, expanded, "x", startCol = 16, startRow = 5)
+  writeRow(compact, 4, c(
+    "n — Cases meeting the criterion, or the MRP total where indicated",
+    "Missing Information — Cases without an evaluable value", "", "N — Cases with an evaluable value, unless stated otherwise"
+  ))
+  openxlsx::writeData(wb, compact, "Cases\n---\nCount once.", startRow = 5, startCol = 4)
+  openxlsx::saveWorkbook(wb, path, overwrite = TRUE)
+  spec <- readCohortTemplate(directory)$specification
+  expect_identical(spec$metric_row, 6L)
+  expect_identical(spec$mask, "0100000000000")
+  expect_identical(readCohortViewerRules(path)$texts[["5"]]$N, "Cases\n---\nCount once.")
+  expect_null(readCohortViewerRules(path)$texts[["5"]][["Proportion (estimate)"]])
+  openxlsx::writeData(wb, expanded, 328L, startRow = 5, startCol = 2)
+  openxlsx::writeData(wb, compact, "MedA inclusion criterion", startRow = 5, startCol = 1)
+  openxlsx::saveWorkbook(wb, path, overwrite = TRUE)
+  expect_identical(readCohortViewerRules(path)$texts[["5"]][["Proportion (estimate)"]], "MedA inclusion criterion")
+
+
+  openxlsx::writeData(wb, expanded, "Gender group", startRow = 4)
+  openxlsx::saveWorkbook(wb, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "Duplicate column Gender group")
+  expect_error(readCohortViewerRules(path), "Duplicate column Gender group")
+  openxlsx::writeData(wb, expanded, "Unknown field", startRow = 4)
+  openxlsx::saveWorkbook(wb, path, overwrite = TRUE)
+  expect_error(readCohortTemplate(directory), "Missing column Age group")
+  expect_error(readCohortViewerRules(path), "Missing column Age group")
+})
+
+test_that("each published ATC group and OPS chapter counts only its own matches", {
+  cases <- cohortFixture()$cases[1L]
+  groups <- strsplit("ABCDGHJLMNPRSV", "", fixed = TRUE)[[1L]]
+  chapters <- c("1", "3", "5", "8", "9")
+  # Each group has one full-length and one short ATC code, in different cases.
+  cases <- cases[rep(1L, 2L * length(groups))]
+  cases[, patient_id := paste0("patient-", seq_len(.N))]
+  group <- rep(groups, each = 2L)
+  full <- rep(c(TRUE, FALSE), length(groups))
+  atc <- cases[, .(patient_id, start_datetime = hospital_start, code = ifelse(full, paste0(group, "01AA01"), group))]
+  chapter <- rep(chapters, length.out = nrow(cases))
+  ops <- cases[, .(patient_id, start_datetime = hospital_start, proc_code_code = paste0(chapter, "-123"), ops_terminal = full)]
+  diagnoses <- atc[0, .(patient_id, start_datetime, code, icd_terminal = logical())]
+  observations <- atc[0, .(patient_id, start_datetime, code,
+    relevant = logical(), unit_ok = logical(),
+    numeric_ok = logical(), normal = logical(), abnormal = logical(), egfr = logical(), value_reference = numeric()
+  )]
+  features <- calculateCohortCodeFeatures(cases, diagnoses, atc, observations, ops)
+  for (i in seq_along(groups)) {
+    metric <- 91L + 5L * (i - 1L)
+    expect_identical(features[[paste0("m", metric)]], group == groups[i])
+    expect_identical(features[[paste0("m", metric + 2L)]], group == groups[i] & full)
+  }
+  for (i in seq_along(chapters)) {
+    metric <- 297L + 5L * (i - 1L)
+    expect_identical(features[[paste0("m", metric)]], chapter == chapters[i])
+    expect_identical(features[[paste0("m", metric + 2L)]], chapter == chapters[i] & full)
+  }
 })

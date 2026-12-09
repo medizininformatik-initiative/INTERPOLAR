@@ -55,6 +55,8 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   script <- file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R")
   script_copy <- file.path(extracted, basename(script))
   expect_true(file.copy(script, script_copy))
+  expect_true(file.copy(file.path(dirname(script), "select-cohort-template.R"), extracted))
+  expect_true(file.copy(file.path(dirname(script), "viewer"), extracted, recursive = TRUE))
   withr::with_dir(extracted, {
     expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
   })
@@ -62,6 +64,13 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
   expect_identical(standalone$run, data$run)
   expect_identical(standalone$views, data$views)
+  expect_identical(standalone$countRules, data$countRules)
+  expect_equal(data$countRules$rows[[227L]], 82)
+  expect_equal(data$countRules$rows[[2581L]], 367)
+  expect_match(data$countRules$texts[["82"]]$N, "enc_period_start", fixed = TRUE)
+  # Excel comparison operators must survive both workbook parsing and HTML embedding.
+  expect_match(data$countRules$texts[["82"]]$N, "enc_period_start <= meda_dat < enc_period_end", fixed = TRUE)
+  expect_match(data$countRules$texts[["367"]]$n, "ret_id", fixed = TRUE)
 
   writeLines(c("Characteristic,N", "Cases,999"), file.path(extracted, "regular", "example.csv"))
   unlink(file.path(extracted, "broad_consent", "example.csv"))
