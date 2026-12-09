@@ -3,4 +3,5 @@ analyses = [
   "cohort-description",
   "statistical-reports",
   "database-quality-analysis",
+  "mrp-check",
 ]

@@ -17,8 +17,13 @@ ein MRP auslösen.
   `R-dataprocessor/submodules/manual_start/database_example.toml`. Ein
   Image-Neubau ist nach einer Änderung nicht erforderlich.
 - abgefragter Zeitraum konfigurierbar über Start- und Enddatum als Argument
-- fehlt das Enddatum, wird der aktuelle Ausführungszeitpunkt genommen
-- fehlt das Startdatum, wird der aktuelle Ausführungszeitpunkt - 60 Tage genommen
+- fehlt das Startdatum, wird der früheste `phase_a_start` aller Stationen aus
+  `PHASES_WARD_*` in der `dataprocessor_config.toml` verwendet
+- fehlt das Enddatum, wird der späteste `phase_b_end` verwendet
+- wie bei den statistischen Berichten werden die Phasengrenzen als Kalendertage
+  verwendet; explizite `start-date`- und `end-date`-Argumente haben jeweils Vorrang
+- fehlt für eine benötigte Grenze jeder gültige Konfigurationswert, bricht der
+  Aufruf mit einem Hinweis auf das entsprechende Datumsargument ab
 - Enddatum muss gleich dem Startdatum oder größer als dieses sein
 
 ### Ausführung
