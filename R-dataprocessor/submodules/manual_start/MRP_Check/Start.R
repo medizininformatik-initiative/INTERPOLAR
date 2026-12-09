@@ -7,13 +7,24 @@ etlutils::runLevel2("Calculate MRPs", {
   # }
 
   # load the command line arguments and rename them
-  command_arguments <- etlutils::initCommandLineArguments(
-    defaults = c(
-      start_date = etlutils::as.POSIXctWithTimezone(Sys.Date() - 60),
-      end_date = etlutils::as.POSIXctWithTimezone(Sys.time())
-    ),
-    command_arguments = command_arguments
-  )
+  command_arguments <- etlutils::initCommandLineArguments(command_arguments = command_arguments)
+
+  # Use calendar dates, matching the study-period defaults of Statistical Reports.
+  phase_keys <- c(start_date = "phase_a_start", end_date = "phase_b_end")
+  for (argument in names(phase_keys)) {
+    if (!is.null(command_arguments[[argument]])) next
+    phase_dates <- as.Date(etlutils::extractVariablesListValues("PHASES_WARD", phase_keys[[argument]]))
+    phase_dates <- phase_dates[!is.na(phase_dates)]
+    if (!length(phase_dates)) {
+      stop(
+        "No valid ", phase_keys[[argument]], " in PHASES_WARD; supply ",
+        gsub("_", "-", argument), " explicitly."
+      )
+    }
+    command_arguments[[argument]] <- if (argument == "start_date") min(phase_dates) else max(phase_dates)
+  }
+  command_arguments$start_date <- etlutils::as.POSIXctWithTimezone(command_arguments$start_date)
+  command_arguments$end_date <- etlutils::as.POSIXctWithTimezone(command_arguments$end_date)
 
   if (command_arguments$start_date > command_arguments$end_date) {
     stop("Parameter end_date (", command_arguments$end_date, ") must be greater than start_date (", command_arguments$start_date, ").")
