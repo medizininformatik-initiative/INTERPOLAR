@@ -5,6 +5,10 @@ Die [Übersicht der Submodule und manuellen Auswertungen](../../README.md#submod
 ## Release-Batch
 
 In `batch.toml` stehen die Analysen in der Reihenfolge, in der sie laufen.
+Voreingestellt sind Kohortenbeschreibung, statistische Berichte,
+Datenqualitätsanalyse und MRP-Check. Der MRP-Check verwendet ohne Datumsargumente
+die letzten 60 Tage; sein Ergebnis und seine Run-Summary stehen im eigenen
+Batch-ZIP.
 Nicht benötigte Einträge können vor dem Start auskommentiert werden. Die
 Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
 
