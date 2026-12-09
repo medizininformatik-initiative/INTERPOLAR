@@ -66,7 +66,67 @@ test_that("Encounter detail dates intersect contact level and case scope", {
   for (scope in c("TRUE", "enc_main_encounter_calculated_ref = 'a'")) {
     sheet <- createResourceDetailSheet(metadata, result, config, detail, run_query, scope, history)
     dates <- sheet[COLUMN_NAME == "enc_id", as.character(as.Date(`last value import datetime`))]
-    expect_identical(dates, c("2026-01-01", if (scope == "TRUE") "2026-03-01" else "2026-02-01"))
+    expect_true(all(is.na(dates)))
     expect_equal(sheet[COLUMN_NAME == "enc_id", `count per resource_id`], c(1L, if (scope == "TRUE") 2L else 1L))
   }
+})
+
+test_that("workbook time ranges require five contributing IDs for each source and field", {
+  fixture <- codeSummaryFixture()
+  config <- fixture$config
+  config$include_value_datetime_columns <- TRUE
+  fixture$extra_sql <- c(
+    "CREATE TEMP TABLE v_observation (obs_id text, obs_zero text, obs_one text, obs_four text, obs_five text, input_datetime timestamp, obs_meta_lastupdated timestamp);",
+    "INSERT INTO v_observation SELECT n::text, NULL, CASE WHEN n=1 THEN 'x' END, CASE WHEN n<=4 THEN 'x' END, 'x', timestamp '2026-01-01' + n * interval '1 day', CASE WHEN n<=4 THEN timestamp '2026-01-01' END FROM generate_series(1,5) n;",
+    "INSERT INTO v_observation SELECT * FROM v_observation WHERE obs_id='1';",
+    "INSERT INTO v_observation SELECT '', obs_zero, obs_one, obs_four, obs_five, input_datetime, obs_meta_lastupdated FROM v_observation WHERE obs_id='1';",
+    "CREATE TEMP VIEW v_observation_last_version AS SELECT DISTINCT * FROM v_observation;"
+  )
+  columns <- c("obs_id", "obs_zero", "obs_one", "obs_four", "obs_five", "input_datetime", "obs_meta_lastupdated")
+  metadata <- data.table::data.table(
+    TABLE_FAMILY = "FHIR", VIEW_SCHEMA = "pg_temp", VIEW_NAME = "v_observation_last_version",
+    TABLE_NAME = "observation", COLUMN_NAME = columns, COLUMN_DESCRIPTION = columns, ORDINAL_POSITION = seq_along(columns),
+    DATA_TYPE = c(rep("text", 5), rep("timestamp without time zone", 2))
+  )
+  history <- data.table::copy(metadata)[, VIEW_NAME := "v_observation"]
+  query <- function(query, lock_id = NULL) {
+    rows <- runCodeSummaryFixtureQuery(fixture, query)
+    for (column in grep("^(first|last)_value_datetime_", names(rows), value = TRUE)) {
+      rows[, (column) := as.POSIXct(get(column), tz = "UTC", origin = "1970-01-01")]
+    }
+    rows
+  }
+  result <- calculateCounts(metadata, config, query_fun = query, history_metadata = history)
+  rlang::local_bindings(MODULE_DIRS = list(global_dir = withr::local_tempdir()), .env = .GlobalEnv)
+  path <- writeExcelFile(list(FHIR = result), "ranges")
+  sheet <- openxlsx::read.xlsx(path, check.names = FALSE, sep.names = " ")
+  rows <- match(c("obs_zero", "obs_one", "obs_four", "obs_five"), sheet$COLUMN_NAME)
+  for (column in c("first value import datetime", "last value import datetime")) {
+    expect_identical(is.na(sheet[[column]][rows]), c(TRUE, TRUE, TRUE, FALSE))
+  }
+  expect_true(all(is.na(sheet[["last value meta last updated"]][rows])))
+})
+
+test_that("written Encounter summaries select both contact type code and system", {
+  fixture <- codeSummaryFixture()
+  config <- fixture$config
+  config$resource_detail_sheets <- list(list(
+    table_name = "encounter", row_group_system_column = "enc_type_system",
+    row_group_value_column = "enc_type_code", row_group_system = "contact", row_group_values = c(Hospital = "hospital")
+  ))
+  fixture$extra_sql <- c(
+    "CREATE TEMP TABLE encounters (enc_id text, enc_type_system text, enc_type_code text, amount numeric);",
+    "INSERT INTO encounters SELECT n::text, 'contact','hospital',10 FROM generate_series(1,5) n;",
+    "INSERT INTO encounters VALUES ('foreign','other','hospital',70);"
+  )
+  columns <- c("enc_id", "enc_type_system", "enc_type_code", "amount")
+  metadata <- data.table::data.table(
+    TABLE_FAMILY = "FHIR", VIEW_SCHEMA = "pg_temp", VIEW_NAME = "encounters", TABLE_NAME = "encounter",
+    COLUMN_NAME = columns, COLUMN_DESCRIPTION = columns, ORDINAL_POSITION = seq_along(columns), DATA_TYPE = c("text", "text", "text", "numeric")
+  )
+  reports <- createValueSummaryReports(metadata, config, function(query, lock_id) runCodeSummaryFixtureQuery(fixture, query))
+  paths <- writeGlobalValueSummaryFiles(reports, file.path(withr::local_tempdir(), "summaries"))
+  averages <- vapply(paths, function(path) data.table::fread(path)[COLUMN_NAME == "amount", as.numeric(AVG)], numeric(1))
+  expect_equal(unname(averages), c(20, 10))
+  expect_identical(basename(paths), c("encounter.csv", "encounter_hospital.csv"))
 })

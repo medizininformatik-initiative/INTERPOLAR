@@ -1445,7 +1445,7 @@ test_that("database quality analysis date range query uses historical views with
 
   expect_match(result$query, 'FROM "db2dataprocessor_out"."v_observation"', fixed = TRUE)
   expect_false(grepl("_last_version", result$query, fixed = TRUE))
-  expect_match(result$query, 'MIN(CASE WHEN "obs_value_quantity" IS NOT NULL', fixed = TRUE)
+  expect_match(result$query, 'FILTER (WHERE ("obs_value_quantity" IS NOT NULL', fixed = TRUE)
   expect_match(result$query, '"input_datetime"', fixed = TRUE)
   expect_match(result$query, '"obs_meta_lastupdated"', fixed = TRUE)
   expect_equal(result$alias_map$COLUMN_NAME, c("obs_value_quantity", "obs_value_quantity"))

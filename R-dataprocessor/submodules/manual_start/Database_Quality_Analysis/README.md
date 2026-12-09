@@ -80,6 +80,8 @@ toolchain version and data source. With the default configuration the ZIP contai
   and `SHA256SUMS` with the file checksums.
 
 Across the global workbook and summary CSVs, counts from 1 to 4 appear as `<5`.
+The workbook shows first and last timestamps only when at least five distinct
+resources in the selected group have both a value for the field and the corresponding timestamp.
 In `Metadata`, the number of tables and report rows per table family is exact.
 Measured zeros appear as `0`; unavailable counts are blank. This also applies to the
 combined count of rare values in `VALUE_COUNTS`.
