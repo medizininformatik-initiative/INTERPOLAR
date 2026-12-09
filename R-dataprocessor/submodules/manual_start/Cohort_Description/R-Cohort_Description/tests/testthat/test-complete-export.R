@@ -18,7 +18,7 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   missing <- cases[patient_id == "missing"]
   expect_true(is.na(missing$m65))
   expect_true(is.na(missing$m76))
-  expect_true(is.na(missing$m291))
+  expect_false(missing$m291)
   expect_equal(missing$m339, 0)
 })
 
@@ -128,9 +128,32 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   )
   diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
   result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
-  expect_true(all(is.na(result$m162)))
-  expect_true(all(is.na(result$m210)))
-  expect_true(all(is.na(result$m198)))
+  expect_identical(result$m162, rep(FALSE, 3))
+  expect_identical(result$m210, rep(FALSE, 3))
+  expect_equal(result$m198, rep(0, 3))
+
+  cases[2, code_cutoff := as.POSIXct(NA)]
+  cases[3, hospital_end := hospital_start - 1]
+  obs[, relevant := TRUE]
+  meds <- obs[, .(patient_id, start_datetime, code = "A10BA02")]
+  result <- calculateCohortCodeFeatures(cases, diagnoses, meds, obs, ops)
+  for (metric in c("m80", "m91", "m162", "m210")) {
+    expect_identical(result[[metric]], c(TRUE, NA, FALSE))
+  }
+  expect_identical(result$m96, c(FALSE, NA, FALSE))
+  expect_identical(result$m174, c(TRUE, FALSE, NA))
+  expect_equal(result$m198, c(1, 0, NA))
+  expect_true(is.na(result$m82[2]))
+
+  # Hospital and MedA cutoff windows can be evaluable for different cases.
+  diagnoses <- meds[, .(patient_id, start_datetime, code = "E11.9", icd_terminal = TRUE)]
+  ops <- meds[, .(patient_id, start_datetime, proc_code_code = "8-853", ops_terminal = TRUE)]
+  result <- calculateCohortCodeFeatures(cases, rbind(diagnoses, diagnoses), meds, obs, ops)
+  expect_identical(result$m69, c(TRUE, FALSE, NA))
+  expect_equal(result$m71, c(1, 0, NA))
+  expect_identical(result$m291, c(TRUE, NA, FALSE))
+  expect_identical(result$m312, c(TRUE, NA, FALSE))
+  expect_identical(result$m297, c(FALSE, NA, FALSE))
 })
 
 test_that("date SD is based on elapsed time across daylight-saving changes", {

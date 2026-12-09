@@ -48,7 +48,7 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
     medications = "code",
     observations = c(
       "code", "relevant", "unit_ok", "numeric_ok", "abnormal", "normal", "egfr",
-      "value_reference", "compatible_unit"
+      "value_reference"
     ),
     procedures = c("proc_code_code", "ops_terminal")
   )
@@ -85,16 +85,25 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     }
     result
   }
+  # Coverage counts use all cases with an ordered, finite observation window.
+  coverage <- function(events, selected, end_column) {
+    end <- cases[[end_column]]
+    valid <- is.finite(cases$hospital_start) & is.finite(end) & cases$hospital_start <= end
+    result <- rep(NA, nrow(cases))
+    result[valid] <- seq_len(nrow(cases))[valid] %in% events$case_row[which(selected)]
+    result
+  }
   icd <- matchCohortEvents(cases, diagnoses, "hospital_end")
   icd <- icd[!is.na(code) & grepl("^[A-Z][0-9]{2}([.][0-9A-Z]{1,2})?[!+*]?$", code)]
-  any_diagnosis <- count(icd, rep(TRUE, nrow(icd)))
   full <- count(icd, icd$icd_terminal %in% TRUE, !is.na(icd$icd_terminal))
   put(65, full > 0)
   put(67, full)
   truncated <- data.table::copy(icd)
   truncated[, code := substr(code, 1, 3)]
-  put(69, any_diagnosis > 0)
-  put(71, count(truncated, rep(TRUE, nrow(truncated))))
+  icd_hit <- coverage(icd, rep(TRUE, nrow(icd)), "hospital_end")
+  put(69, icd_hit)
+  categories <- count(truncated, rep(TRUE, nrow(truncated)))
+  put(71, data.table::fifelse(icd_hit, categories, 0))
   # The shared diagnosis loader already excludes refuted and erroneous diagnoses.
   cci <- rep(NA_real_, nrow(cases))
   if (nrow(icd)) {
@@ -107,7 +116,7 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   atc <- matchCohortEvents(cases, medications, "code_cutoff")
   atc <- atc[!is.na(code) & grepl("^[ABCDGHJLMNPRSV]([0-9]{2}([A-Z]([A-Z]([0-9]{2})?)?)?)?$", code)]
   atc[, full := nchar(code) == 7L]
-  put(80, count(atc, rep(TRUE, nrow(atc))) > 0)
+  put(80, coverage(atc, rep(TRUE, nrow(atc)), "code_cutoff"))
   put(82, count(atc, atc$full) > 0)
   full_atc <- atc[full == TRUE]
   put(85, count(full_atc, rep(TRUE, nrow(full_atc))))
@@ -116,15 +125,12 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   for (i in seq_along(strsplit("ABCDGHJLMNPRSV", "")[[1]])) {
     letter <- strsplit("ABCDGHJLMNPRSV", "")[[1]][i]
     selected <- startsWith(atc$code, letter)
-    put(91 + (i - 1) * 5, count(atc, selected) > 0)
+    put(91 + (i - 1) * 5, coverage(atc, selected, "code_cutoff"))
     put(93 + (i - 1) * 5, count(atc, selected & atc$full) > 0)
   }
   for (window in c("code_cutoff", "hospital_end")) {
     obs <- matchCohortEvents(cases, observations, window)
     obs <- obs[relevant == TRUE & !is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
-    if ("compatible_unit" %in% names(obs)) {
-      obs[, `:=`(unit_ok = unit_ok & compatible_unit, numeric_ok = numeric_ok & is.finite(value_reference))]
-    }
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(
       rep(TRUE, nrow(obs)), obs$unit_ok, obs$numeric_ok,
@@ -135,6 +141,11 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
       # Normality requires at least one assessable numeric reference range.
       available <- if (i > 3) obs$numeric_ok & (!is.na(obs$abnormal) | !is.na(obs$normal)) else rep(TRUE, nrow(obs))
       n <- count(obs, criteria[[i]], available)
+      if (i == 1L) {
+        hit <- coverage(obs, criteria[[i]], window)
+        n[which(!hit)] <- 0
+        n[is.na(hit)] <- NA_real_
+      }
       # Both template blocks use the agreed INTERPOLAR-relevant scope.
       for (base in c(162L, 210L)) {
         put(base + offset + rows[i], n > 0)
@@ -142,13 +153,14 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
       }
     }
     renal <- obs[egfr == TRUE]
-    valid <- renal$numeric_ok & is.finite(renal$value_reference)
+    valid <- renal$numeric_ok
     base <- if (window == "hospital_end") 264L else 257L
     put(base, count(renal, valid) > 0)
     put(base + 3, count(renal, valid & renal$abnormal, valid & !is.na(renal$abnormal)) > 0)
     put(base + 5, count(renal, valid & renal$normal, valid & !is.na(renal$normal)) > 0)
     base <- if (window == "hospital_end") 280L else 271L
     put(base, count(renal, valid) > 0)
+    valid <- valid & is.finite(renal$value_reference)
     for (i in 1:3) {
       selected <- list(
         renal$value_reference < 90,
@@ -161,11 +173,11 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   ops <- matchCohortEvents(cases, procedures, "code_cutoff")
   ops[, code := proc_code_code]
   ops <- ops[!is.na(code) & grepl("^[135689]-[0-9a-z]{3}([.][0-9a-z]+)?$", code)]
-  put(291, count(ops, rep(TRUE, nrow(ops))) > 0)
+  put(291, coverage(ops, rep(TRUE, nrow(ops)), "code_cutoff"))
   put(293, count(ops, ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
   for (i in seq_along(c("1", "3", "5", "8", "9"))) {
     selected <- startsWith(ops$code, c("1", "3", "5", "8", "9")[i])
-    put(297 + (i - 1) * 5, count(ops, selected) > 0)
+    put(297 + (i - 1) * 5, coverage(ops, selected, "code_cutoff"))
     put(299 + (i - 1) * 5, count(ops, selected & ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
   }
   for (row in c(322, 324)) {
