@@ -566,7 +566,7 @@ setReportingThresholds <- function(data) {
 #' The merged variables include:
 #' \itemize{
 #'   \item `meda_id`, `meda_dat`, `medikationsanalyse_complete`
-#'   \item `mrp_id`, `Kontraindikation`, `mrp_ip_klasse_01`
+#'   \item `mrp_id`, `Kontraindikation`, `mrp_ip_klasse_01`, `mrp_ip_klasse`
 #'   \item `mrp_dokup_hand_emp_akz`, `mrpdokumentation_validierung_complete`
 #' }
 #'
@@ -586,7 +586,7 @@ addFeDataToF1data <- function(F1_data, frontend_summary_data) {
         dplyr::distinct(
           pat_id, main_enc_id, enc_id, record_id, fall_id_cis,
           ward_name, meda_id, meda_dat, medikationsanalyse_complete,
-          mrp_id, Kontraindikation, mrp_ip_klasse_01,
+          mrp_id, Kontraindikation, mrp_ip_klasse_01, mrp_ip_klasse,
           mrp_dokup_hand_emp_akz, mrpdokumentation_validierung_complete
         ),
       by = c(

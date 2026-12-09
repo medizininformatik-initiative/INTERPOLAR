@@ -245,7 +245,7 @@ calculateFeCounts <- function(frontend_summary_data, grouping_variables, include
       table_count_less_than_5_patients, overall_count_less_than_5,
       sub_enc_any_completed_medication_analysis, sub_enc_any_MRP, sub_enc_any_algorithmic_MRP,
       medikationsanalyse_complete, meda_mrp_detekt, mrpdokumentation_validierung_complete,
-      mrp_dokup_hand_emp_akz, Kontraindikation, mrp_ip_klasse_01, retrolektive_mrpbewertung_complete,
+      mrp_dokup_hand_emp_akz, Kontraindikation, mrp_ip_klasse_01, mrp_ip_klasse, retrolektive_mrpbewertung_complete,
       ret_ip_klasse_01, eligible_for_algorithmic_MRP_calculation, ret_gewissheit1, ret_gewiss_grund1_abl,
       ret_gewiss_grund1_abl_01,
       ret_gewiss_grund_abl_klin1_neg___1,
@@ -355,25 +355,26 @@ calculateFeCounts <- function(frontend_summary_data, grouping_variables, include
       ),
       MRP_drug_drug = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Drug", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug" |
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_disease = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Disease", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Disease" | mrp_ip_klasse == "Drug - Disease", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_renal_insufficiency = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz" | mrp_ip_klasse == "Drug - Labor", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_class_na = summariseIds(
         dplyr::if_else(
-          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01), mrp_id, NA
+          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01) & is.na(mrp_ip_klasse), mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
@@ -579,25 +580,26 @@ calculateFeCounts <- function(frontend_summary_data, grouping_variables, include
       ),
       MRP_drug_drug = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Drug", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug"          |
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_disease = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Disease", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Disease" | mrp_ip_klasse == "Drug - Disease", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_renal_insufficiency = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz" | mrp_ip_klasse == "Drug - Labor", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_class_na = dplyr::n_distinct(
         dplyr::if_else(
-          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01), mrp_id, NA
+          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01) & is.na(mrp_ip_klasse), mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
