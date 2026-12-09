@@ -102,17 +102,41 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   expect_length(list.files(global), 1L)
 
   unlink(c("outputLocal", "outputGlobal"), recursive = TRUE)
-  testthat::local_mocked_bindings(publishBatchLocalFiles = function(...) FALSE)
-  expect_warning(
-    result <- processDataCommandLine("worker.R", "cohort-description"),
-    "remain in .*[/]cohort-description"
-  )
-  expect_identical(result, 1L)
-  archive <- list.files(global, pattern = "^Cohort_Description_", full.names = TRUE)
-  expect_length(archive, 1L)
-  utils::unzip(archive, exdir = extracted, overwrite = TRUE)
-  expect_identical(data.table::fread(file.path(extracted, "run_summary.csv"))$error_category, "local_publish_failed")
-  expect_true(dir.exists("outputLocal/dataprocessor/.work/cohort-description"))
+  # Create real destination collisions while retaining the worker's recoverable files.
+  args <- c("database-quality-analysis", "database-source=broad_consent")
+  for (artifact in c("report.zip", "console.log")) {
+    unlink(c("outputLocal", "outputGlobal"), recursive = TRUE)
+    writeLines(c(
+      'job <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB")',
+      'root <- file.path("outputLocal", "dataprocessor")',
+      'work <- file.path(root, ".work", job)',
+      'dir.create(file.path(work, "staging"))',
+      'writeLines("content", file.path(work, "result.csv"))',
+      "setwd(work)",
+      'utils::zip("staging/success.zip", "result.csv", flags = "-qT")',
+      if (artifact == "report.zip") c(
+        'dir.create("local")', 'file.copy("staging/success.zip", "local/report.zip")',
+        'file.create("../../report.zip", file.path("../..", paste0(job, "-report.zip")))'
+      ) else 'file.create(file.path("../../log", paste0(job, "-console.log")))'
+    ), "worker.R")
+    run <- function() suppressMessages(processDataCommandLine("worker.R", args))
+    if (artifact == "report.zip") {
+      expect_warning(expect_warning(result <- run(), "Could not move"), "remain in")
+    } else {
+      expect_warning(result <- run(), "remain in")
+    }
+    expect_true(file.exists(file.path(global, "success.zip")))
+    expect_identical(result, 1L)
+    archive <- list.files(global, pattern = "^Database_Quality_Analysis_", full.names = TRUE)
+    expect_length(archive, 1L)
+    utils::unzip(archive, exdir = extracted, overwrite = TRUE)
+    summary <- data.table::fread(file.path(extracted, "run_summary.csv"))
+    expect_identical(summary$requested_database, "ip_good")
+    expect_identical(summary$error_category, if (artifact == "report.zip") "local_publish_failed" else "log_publish_failed")
+    work <- file.path("outputLocal/dataprocessor/.work", args[1L])
+    if (artifact == "report.zip") expect_identical(utils::unzip(file.path(work, "local", artifact), list = TRUE)$Name, "result.csv")
+    else expect_true(file.exists(file.path(work, artifact)))
+  }
 })
 
 test_that("batch configuration rejects unknown and repeated analyses before running", {

@@ -50,7 +50,7 @@ manualSourceCommands <- function(project, args) {
   named <- !is.null(config$sources)
   broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
   regular <- getManualStartDatabaseName(args)
-  if (any(startsWith(args, "database-source=")) || (!named && is.null(broad))) {
+  if (!named && is.null(broad)) {
     return(stats::setNames(list(args), analysis))
   }
   overrides <- list(regular = regular, broad_consent = broad)
@@ -63,6 +63,14 @@ manualSourceCommands <- function(project, args) {
     if (!is.character(value) || length(value) != 1L) return(NA_character_)
     trimws(value)
   })
+  explicit <- sub("^database-source=", "", args[startsWith(args, "database-source=")])
+  if (length(explicit)) {
+    if (length(explicit) == 1L && explicit %in% names(configured) && is.null(regular) && is.null(broad)) {
+      database <- configured[[explicit]]
+      if (!is.na(database) && nzchar(database)) attr(args, "requested_database") <- database
+    }
+    return(stats::setNames(list(args), analysis))
+  }
   if (!length(sources)) {
     sources <- intersect(names(overrides), names(configured))
     sources <- sources[vapply(configured[sources], function(name) is.na(name) || nzchar(name), logical(1))]
@@ -124,16 +132,16 @@ runManualAnalyses <- function(script_path, commands) {
     } else {
       publishBatchArchives(job_dir, global_dir)
     }
-    local_published <- publishBatchLocalFiles(job_dir, module_dirs$local_dir, analysis)
-    if (!local_published) {
-      if (is.null(failure)) failure <- "local_publish_failed"
+    local_failure <- publishBatchLocalFiles(job_dir, module_dirs$local_dir, analysis)
+    if (!is.null(local_failure)) {
+      if (is.null(failure)) failure <- local_failure
       warning(
         "Some local files for ", analysis, " remain in ", normalizePath(job_dir, mustWork = TRUE),
         call. = FALSE
       )
     }
     if (is.null(failure)) {
-      if (local_published) unlink(job_dir, recursive = TRUE)
+      unlink(job_dir, recursive = TRUE)
       return(FALSE)
     }
     message("Data Processor batch: ", analysis, " failed (", failure, ").")
@@ -201,7 +209,7 @@ publishBatchArchives <- function(job_dir, destination) {
 publishBatchLocalFiles <- function(job_dir, local_dir, analysis) {
   work_local <- file.path(job_dir, "local")
   files <- list.files(work_local, recursive = TRUE, all.files = TRUE, no.. = TRUE)
-  moved <- TRUE
+  failure <- NULL
   for (file in files) {
     target <- file.path(local_dir, file)
     if (startsWith(file, "log/") || file.exists(target)) {
@@ -209,12 +217,15 @@ publishBatchLocalFiles <- function(job_dir, local_dir, analysis) {
     }
     dir.create(dirname(target), recursive = TRUE, showWarnings = FALSE)
     if (file.exists(target) || !file.rename(file.path(work_local, file), target)) {
-      moved <- FALSE
+      if (!startsWith(file, "log/")) failure <- "local_publish_failed"
+      else if (is.null(failure)) failure <- "log_publish_failed"
       warning("Could not move local batch output: ", file, call. = FALSE)
     }
   }
   path <- file.path(job_dir, "console.log")
   target <- file.path(local_dir, "log", paste0(analysis, "-console.log"))
-  if (file.exists(path) && (file.exists(target) || !file.rename(path, target))) moved <- FALSE
-  moved
+  if (file.exists(path) && (file.exists(target) || !file.rename(path, target)) && is.null(failure)) {
+    failure <- "log_publish_failed"
+  }
+  failure
 }
