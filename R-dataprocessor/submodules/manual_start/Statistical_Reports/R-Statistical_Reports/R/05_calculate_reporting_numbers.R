@@ -356,7 +356,7 @@ calculateFeCounts <- function(frontend_summary_data, grouping_variables, include
       MRP_drug_drug = summariseIds(
         dplyr::if_else(
           mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug" |
-            mrp_ip_klasse == "Drug - Drug-Group"), mrp_id, NA
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
@@ -580,8 +580,8 @@ calculateFeCounts <- function(frontend_summary_data, grouping_variables, include
       ),
       MRP_drug_drug = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug"
-          | mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug"          |
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
