@@ -75,8 +75,8 @@ test_that("historical ward contacts determine MedA assignment within the same ca
     }
     for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
       summary <- calculateFeSummary(prepared, groups)
-      expect_identical(summary$ward_name, c("B", "Ward assignment unresolved", "all"))
-      counts <- if (variant == "hospital_stay") c(10L, 5L, 15L) else c(10L, NA_integer_, 10L)
+      expect_identical(summary$ward_name, c("B", "Ward assignment unresolved", "Ward assignment and report inclusion unresolved", "all"))
+      counts <- if (variant == "hospital_stay") c(10L, 5L, 0L, 15L) else c(10L, 0L, 5L, 10L)
       for (metric in c("medication_analyses", "medication_analyses_complete", "MRP", "algorithmic_MRP")) {
         expect_identical(summary[[metric]], counts, label = paste(variant, metric))
       }

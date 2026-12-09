@@ -33,13 +33,13 @@ test_that("first contact counts first eligible MedA and only MRPs of first compl
     )
   for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
     summary <- calculateFeSummary(report_rows, grouping_variables = groups)
-    expect_identical(summary$ward_name, c("A", "Ward assignment unresolved", "all"))
-    expect_equal(summary$medication_analyses, c(1L, 0L, 1L))
-    expect_equal(summary$medication_analyses_complete, c(1L, 0L, 1L))
-    expect_equal(summary$medication_analyses_complete_and_detected_MRP, c(0L, 0L, 0L))
-    expect_equal(summary$MRP, c(3L, 0L, 3L))
-    expect_equal(summary$MRP_resolved, c(1L, 0L, 1L))
-    expect_equal(summary$algorithmic_MRP, c(3L, 0L, 3L))
+    expect_identical(summary$ward_name, c("A", "Ward assignment unresolved", "Ward assignment and report inclusion unresolved", "all"))
+    expect_equal(summary$medication_analyses, c(1L, 0L, 0L, 1L))
+    expect_equal(summary$medication_analyses_complete, c(1L, 0L, 0L, 1L))
+    expect_equal(summary$medication_analyses_complete_and_detected_MRP, c(0L, 0L, 0L, 0L))
+    expect_equal(summary$MRP, c(3L, 0L, 0L, 3L))
+    expect_equal(summary$MRP_resolved, c(1L, 0L, 0L, 1L))
+    expect_equal(summary$algorithmic_MRP, c(3L, 0L, 0L, 3L))
   }
 
   outside <- rows |>

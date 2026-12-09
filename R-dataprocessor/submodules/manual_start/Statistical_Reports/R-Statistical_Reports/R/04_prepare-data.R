@@ -221,7 +221,8 @@ resolveReportingPeriod <- function(data, report_period_start, report_period_end,
       uncertain_period = !unresolved_in_period & any(in_period %in% TRUE | (is.na(in_period) & hospital_in_period %in% TRUE)),
       possible_first_contact = any(is.na(enc_period_start) | enc_period_start == first_enc_period_start_per_main_enc, na.rm = TRUE),
       all_contacts_first = all(!is.na(enc_period_start) & enc_period_start == first_enc_period_start_per_main_enc) %in% TRUE,
-      contact_id = if (dplyr::n_distinct(enc_id) == 1L) dplyr::first(enc_id) else NA_character_,
+      # An excluded ward can still be the target even when only one included contact remains.
+      contact_id = if (!any(excluded_ward_possible %in% TRUE) && dplyr::n_distinct(enc_id) == 1L) dplyr::first(enc_id) else NA_character_,
       contact_start = if (dplyr::n_distinct(enc_period_start) == 1L) dplyr::first(enc_period_start) else enc_period_start[NA_integer_],
       contact_end = if (dplyr::n_distinct(curated_enc_period_end) == 1L) dplyr::first(curated_enc_period_end) else curated_enc_period_end[NA_integer_],
       .by = unresolved_row
