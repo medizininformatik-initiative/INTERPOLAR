@@ -32,7 +32,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   html <- hooks$publish(module_dirs, sources, "context")
   archive <- file.path(module_dirs$global_dir, "Cohort_Description_context.zip")
   members <- as.vector(outer(sources, c("example.csv", "cohort_manifest.csv", "cohort_quality.csv"), file.path))
-  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "README.txt", "run_summary.csv", "SHA256SUMS"))
+  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(members, "count_rules.json", "README.txt", "run_summary.csv", "SHA256SUMS"))
   expect_true(file.exists(html))
   expect_false(dir.exists(cohort_dir))
   expect_false(dir.exists(dirname(empty_tables)))
@@ -40,7 +40,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   extracted <- file.path(root, tools::file_path_sans_ext(basename(archive)))
   utils::unzip(archive, exdir = extracted)
   sums <- readLines(file.path(extracted, "SHA256SUMS"))
-  expect_setequal(substring(sums, 67L), c(members, "README.txt", "run_summary.csv"))
+  expect_setequal(substring(sums, 67L), c(members, "count_rules.json", "README.txt", "run_summary.csv"))
   expect_identical(substr(sums[1L], 1L, 64L), digest::digest(
     file = file.path(extracted, substring(sums[1L], 67L)),
     algo = "sha256"
@@ -55,6 +55,14 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   script <- file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R")
   script_copy <- file.path(extracted, basename(script))
   expect_true(file.copy(script, script_copy))
+  expect_true(file.copy(file.path(dirname(script), "select-cohort-template.R"), extracted))
+  expect_true(file.copy(file.path(dirname(script), "viewer"), extracted, recursive = TRUE))
+  viewer <- file.path(extracted, "viewer")
+  newer <- openxlsx::loadWorkbook(file.path(viewer, data$countRules$template))
+  openxlsx::writeData(newer, "IP-weite Population (lokal)", "Different denominator\n---\nNew rule.",
+    startCol = "R", startRow = 31, colNames = FALSE
+  )
+  openxlsx::saveWorkbook(newer, file.path(viewer, "z-newer.xlsx"))
   withr::with_dir(extracted, {
     expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
   })
@@ -62,7 +70,22 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
   expect_identical(standalone$run, data$run)
   expect_identical(standalone$views, data$views)
+  expect_identical(standalone$countRules, data$countRules)
+  expect_identical(data$countRules$template, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")
+  gender <- data$countRules$texts[["31"]]
+  expect_match(gender[["Missing Information"]], "within the selected cohort", ignore.case = TRUE)
+  expect_false(grepl("Count cases with pat_gender = female", gender$N, fixed = TRUE))
+  expect_match(gender$n, "Count cases with pat_gender = female", fixed = TRUE)
+  expect_equal(data$countRules$rows[[227L]], 82)
+  expect_equal(data$countRules$rows[[2581L]], 367)
+  expect_match(data$countRules$texts[["82"]]$N, "enc_period_start", fixed = TRUE)
+  # Excel comparison operators must survive both workbook parsing and HTML embedding.
+  expect_match(data$countRules$texts[["82"]]$N, "enc_period_start <= meda_dat < enc_period_end", fixed = TRUE)
+  expect_match(data$countRules$texts[["367"]]$n, "ret_id", fixed = TRUE)
 
+  # A legacy archive has neither saved rules nor a corresponding checksum.
+  unlink(file.path(extracted, "count_rules.json"))
+  writeLines(sums[!endsWith(sums, "  count_rules.json")], file.path(extracted, "SHA256SUMS"))
   writeLines(c("Characteristic,N", "Cases,999"), file.path(extracted, "regular", "example.csv"))
   unlink(file.path(extracted, "broad_consent", "example.csv"))
   withr::with_dir(extracted, {
@@ -70,6 +93,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   })
   standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
+  expect_null(standalone$countRules)
   expect_identical(standalone$checks[["regular/example.csv"]], "Prüfsumme weicht ab")
   expect_identical(standalone$checks[["broad_consent/example.csv"]], "Datei fehlt")
   changed <- memDecompress(base64enc::base64decode(standalone$views[[1L]]$rows), type = "gzip", asChar = TRUE)

@@ -148,7 +148,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
       unique(cases$patient_id),
       status_exclusion = cohortExcludedEncounterStatuses(),
       additional_conditions = c(
-        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')"
+        "enc_type_system = 'http://fhir.de/CodeSystem/Kontaktebene'",
+        "enc_type_code = 'einrichtungskontakt'", "enc_class_code = 'IMP'"
       )
     )
     history[, `:=`(
