@@ -104,8 +104,9 @@ Broad Consent diagnostics folder.
 ### Recreate the HTML from an extracted ZIP
 
 From the INTERPOLAR checkout, run the renderer with the extracted result directory.
-It reads the counting rules from the adjacent `viewer/` directory. The required
-R packages are `data.table`, `jsonlite`, `base64enc`, `digest` and `openxlsx`.
+It reads the counting rules and template name from `count_rules.json` in the archive.
+For older archives, the count tooltips indicate that the rules were not archived.
+The required R packages are `data.table`, `jsonlite`, `base64enc` and `digest`.
 
 ```sh
 Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R /path/to/extracted-result
@@ -118,7 +119,7 @@ directory name.
 The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
 visible with a warning above it. The file check summary lists paths for
 changed and missing files. The checksum list records the SHA-256 digest
-and relative path for each exported CSV.
+and relative path for each exported CSV and the archived counting rules.
 
 ### Maintain the cohort template
 

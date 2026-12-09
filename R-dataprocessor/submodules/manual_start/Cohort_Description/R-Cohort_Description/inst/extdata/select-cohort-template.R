@@ -40,6 +40,8 @@ readCohortViewerRules <- function(workbook) {
     "n — Cases meeting the criterion, or the MRP total where indicated"
   )
   compact <- readCohortSheet(workbook, "IP-weite Population (lokal)", c("Characteristic", rule_headers))
+  # openxlsx can return LibreOffice's XML line-feed entity literally.
+  compact[rule_headers] <- lapply(compact[rule_headers], function(text) gsub("&#10;", "\n", text, fixed = TRUE))
   expanded <- readCohortSheet(
     workbook, "IP-weit (lokal expandiert)",
     c("Characteristic", "Metric ID", "Gender group", "Age group", counts)

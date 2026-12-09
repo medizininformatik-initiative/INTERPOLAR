@@ -34,9 +34,12 @@ publish <- function(module_dirs, sources, output_context) {
   assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
   sys.source(file.path(assets, "render-cohort-html.R"), renderer)
   cohort <- renderer$readCohortTables(source_dirs)
+  rules <- renderer$loadCohortRules(assets)
+  rule_path <- file.path(cohort_dir, "count_rules.json")
+  jsonlite::write_json(rules, rule_path, auto_unbox = TRUE)
   publishManualCsvOutput(
-    module_dirs, basename(project), output_context, member_directory, cohort$members,
-    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path, asset_dir = assets),
+    module_dirs, basename(project), output_context, member_directory, c(cohort$members, rule_path),
+    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path, rules = rules),
     obsolete_files = file.path(cohort_dir, "Kohortenbeschreibung.txt")
   )
 }

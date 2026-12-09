@@ -37,7 +37,7 @@ checkCohortFiles <- function(directory) {
   path <- file.path(directory, "SHA256SUMS")
   if (!file.exists(path)) return(c(SHA256SUMS = "Prüfsummendatei fehlt"))
   entries <- readLines(path, warn = FALSE)
-  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|run_summary[.]csv|README[.]txt)$"
+  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|count_rules[.]json|run_summary[.]csv|README[.]txt)$"
   if (!length(entries) || any(!grepl(pattern, entries))) stop("Invalid SHA256SUMS", call. = FALSE)
   files <- substring(entries, 67L)
   if (anyDuplicated(files)) stop("Duplicate paths in SHA256SUMS", call. = FALSE)
@@ -50,14 +50,17 @@ checkCohortFiles <- function(directory) {
   }, character(1)), files)
 }
 
-writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir) {
+loadCohortRules <- function(asset_dir) {
   sys.source(file.path(asset_dir, "select-cohort-template.R"), envir = environment())
   workbook <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
   if (is.na(workbook)) workbook <- selectCohortTemplate(file.path(asset_dir, "viewer"))
-  rules <- readCohortViewerRules(workbook)
+  c(list(template = basename(workbook)), readCohortViewerRules(workbook))
+}
+
+writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir)) {
   html <- cohortHTMLTemplate
   # Escape markup inside the JSON script element, including any closing script tag.
-  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks), countRules = rules), auto_unbox = TRUE)
+  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks), countRules = rules), auto_unbox = TRUE, null = "null")
   data <- gsub("<", "\\\\u003c", data)
   html[html == "__COHORT_DATA__"] <- data
   writeLines(enc2utf8(html), path, useBytes = TRUE)
@@ -764,7 +767,7 @@ cohortHTMLTemplate <- c(
   "      const source = rules?.rows?.[excelRow - 1];",
   "      const rule = rules?.texts?.[source]?.[header];",
   "      const filter = rules?.filters?.[excelRow - 1];",
-  "      const note = rule ? rule + (filter ? '\\nSubgroup: ' + filter : '') : index === 0 ? '' : cellNote(label, measure, header) ??",
+  "      const note = !rules && ['Missing Information', 'N', 'n'].includes(header) ? 'Für diesen Lauf wurden keine Zählregeln archiviert.' : rule ? rule + (filter ? '\\nSubgroup: ' + filter : '') : index === 0 ? '' : cellNote(label, measure, header) ??",
   "        (header === 'Missing Information' ? missingNote(fullMeasure) : columnNotes.get(header) ?? header);",
   "      const availability = !value ? 'Für diese Spalte ist hier keine Statistik ausgewiesen.' :",
   "        value === 'NA' ? 'Statistik nicht verfügbar.' : '';",
@@ -800,13 +803,9 @@ if (sys.nframe() == 0L) {
   temporary_html <- tempfile(".cohort-", tmpdir = result_dir)
   tryCatch(
     {
-      script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[1L])
-      assets <- dirname(normalizePath(script))
-      if (!file.exists(file.path(assets, "select-cohort-template.R"))) {
-        installed <- system.file("extdata", package = "CohortDescription")
-        if (nzchar(installed)) assets <- installed
-      }
-      writeCohortHTML(cohort$views, output_context, temporary_html, checks, asset_dir = assets)
+      rule_path <- file.path(result_dir, "count_rules.json")
+      rules <- if (file.exists(rule_path)) jsonlite::read_json(rule_path, simplifyVector = FALSE)
+      writeCohortHTML(cohort$views, output_context, temporary_html, checks, rules = rules)
       if (!file.rename(temporary_html, html_path)) stop("Could not publish ", html_path, call. = FALSE)
     },
     finally = unlink(temporary_html)
