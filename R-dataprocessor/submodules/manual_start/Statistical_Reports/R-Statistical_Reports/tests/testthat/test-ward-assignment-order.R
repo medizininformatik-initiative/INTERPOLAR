@@ -110,8 +110,8 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
   for (table in c("hospital_summary", "hospital_weekly", "ward_summary", "ward_weekly")) {
     baseline <- utils::read.csv(testthat::test_path("fixtures", paste0(table, ".csv")))
     actual <- as.data.frame(expected[[table]])
-    unresolved <- actual$ward_name == "Ward assignment unresolved"
-    expect_equal(sum(unresolved), 1L)
+    unresolved <- actual$ward_name %in% c("Ward assignment unresolved", "Ward assignment and report inclusion unresolved")
+    expect_equal(sum(unresolved), 2L)
     expect_true(all(actual[unresolved, vapply(actual, is.numeric, logical(1))] == 0L))
     actual <- actual[!unresolved, ]
     rownames(actual) <- NULL
@@ -156,10 +156,10 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     prepared <- prepareFeSummaryData(both, "2026-01-01", "2026-02-01", boundary, first_enc_period_start_per_main_enc)
     for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
       summary <- calculateFeSummary(prepared, groups)
-      expect_identical(summary$ward_name, c("A", "B", "Ward assignment unresolved", "all"))
-      expect_identical(summary$encounters, rep(8L, 4))
+      expect_identical(summary$ward_name, c("A", "B", "Ward assignment unresolved", "Ward assignment and report inclusion unresolved", "all"))
+      expect_identical(summary$encounters, c(8L, 8L, 8L, 0L, 8L))
       for (metric in c("medication_analyses", "MRP", "algorithmic_MRP")) {
-        expect_identical(summary[[metric]], c(8L, 8L, 8L, 16L))
+        expect_identical(summary[[metric]], c(8L, 8L, 8L, 0L, 16L))
       }
     }
   }
@@ -170,7 +170,11 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
   for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
     summary <- calculateFeSummary(first, groups, includeFAS2_1_counting = TRUE)
     expect_identical(summary$encounters[summary$ward_name == "Ward assignment unresolved"], 8L)
-    expect_true(is.na(summary$medication_analyses[summary$ward_name == "Ward assignment unresolved"]))
+    additional <- dplyr::filter(summary, ward_name == "Ward assignment and report inclusion unresolved")
+    expect_identical(summary$medication_analyses[summary$ward_name == "Ward assignment unresolved"], 0L)
+    expect_identical(additional$patients, 0L)
+    expect_identical(additional$encounters, 0L)
+    expect_identical(additional$medication_analyses, 8L)
     expect_identical(summary$medication_analyses[summary$ward_name == "all"], 0L)
   }
   # MRP records on incomplete analyses cannot contribute, even with tied first contacts.
@@ -188,25 +192,59 @@ test_that("SQL assignment loading preserves all six active reporting summaries",
     }
     possible <- calculateFeSummary(first, groups, includeFAS2_1_counting = TRUE)
     for (metric in c("MRP", "algorithmic_MRP")) {
-      expect_true(is.na(possible[[metric]][possible$ward_name == "Ward assignment unresolved"]))
+      expect_identical(possible[[metric]][possible$ward_name == "Ward assignment and report inclusion unresolved"], 8L)
     }
   }
   # Hospital membership can be established by the discharge even when the admission week is unknown.
   no_week <- dplyr::mutate(unresolved, fall_aufn_dat = as.POSIXct(NA_character_))
   weekly <- prepareFeSummaryData(no_week, "2026-01-01", "2026-02-01", "hospital_stay", fall_aufn_dat) |>
     calculateFeSummary(c("ward_name", "calendar_week"))
-  expect_identical(weekly$calendar_week, c("Unknown", "all"))
-  expect_identical(weekly$medication_analyses, c(8L, 8L))
+  expect_identical(weekly$calendar_week, c("Unknown", NA_character_, "all"))
+  expect_identical(weekly$medication_analyses, c(8L, 0L, 8L))
   undated_contacts <- prepareFeSummaryData(no_week, "2026-01-01", "2026-02-01", "ward_stay", first_enc_period_start_per_main_enc)
   unknown <- calculateFeSummary(undated_contacts)
-  expect_true(is.na(unknown$medication_analyses[unknown$ward_name == "Ward assignment unresolved"]))
+  expect_identical(unknown$medication_analyses, c(0L, 8L, 0L))
   expect_identical(unknown$medication_analyses[unknown$ward_name == "all"], 0L)
+  # A confirmed form in another week cannot reappear as an additional form.
+  confirmed <- dplyr::mutate(
+    undated_contacts,
+    uncertain_period = FALSE, ward_name = "A", enc_id = paste0(pat_id, "-known"), calendar_week = "2026-W01"
+  )
+  candidates <- dplyr::mutate(undated_contacts, calendar_week = "Unknown")
+  extra_form <- dplyr::mutate(candidates[1:5, ], meda_id = paste0(pat_id, "-additional"), mrp_id = meda_id)
+  repeated <- dplyr::bind_rows(confirmed, candidates, extra_form, extra_form)
+  for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
+    summary <- calculateFeSummary(repeated, groups)
+    extra <- dplyr::filter(summary, ward_name == "Ward assignment and report inclusion unresolved")
+    expect_identical(extra$patients, 0L)
+    expect_identical(extra$encounters, 0L)
+    expect_identical(extra$medication_analyses, 5L)
+    expect_identical(extra$MRP, 5L)
+    expect_identical(extra$algorithmic_MRP, 0L)
+    expect_identical(summary$medication_analyses[summary$ward_name == "all"], 8L)
+  }
+  # Already confirmed forms cannot lift four contributors above the row threshold.
+  four_extra <- dplyr::bind_rows(confirmed, candidates, extra_form[1:4, ]) |>
+    calculateFeSummary() |>
+    dplyr::filter(ward_name == "Ward assignment and report inclusion unresolved")
+  expect_identical(four_extra$medication_analyses, 0L)
+  # Even without a ward label a uniquely identified contact cannot enter the additional row.
+  identified <- dplyr::mutate(undated_contacts, enc_id = paste0(pat_id, "-contact"))
+  for (groups in list("ward_name", c("ward_name", "calendar_week"))) {
+    summary <- calculateFeSummary(identified, groups)
+    expect_true(all(summary$medication_analyses == 0L))
+    small_uncertain <- calculateFeSummary(undated_contacts[1:4, ], groups)
+    extra <- dplyr::filter(small_uncertain, ward_name == "Ward assignment and report inclusion unresolved")
+    expect_identical(extra$patients_excluded_due_to_table_count_less_than_5, 4L)
+    expect_identical(extra$medication_analyses, 0L)
+    expect_false(anyNA(dplyr::select(small_uncertain, dplyr::where(is.numeric))))
+  }
   # A small unresolved group follows the existing row threshold and contributes to the overall count.
   small <- dplyr::bind_rows(cases, unresolved[1:2, ]) |>
     prepareFeSummaryData("2026-01-01", "2026-02-01", "hospital_stay", fall_aufn_dat) |>
     calculateFeSummary()
-  expect_identical(small$medication_analyses, c(8L, 0L, 10L))
-  expect_identical(small$patients_excluded_due_to_table_count_less_than_5, c(0L, 2L, 0L))
+  expect_identical(small$medication_analyses, c(8L, 0L, 0L, 10L))
+  expect_identical(small$patients_excluded_due_to_table_count_less_than_5, c(0L, 2L, 0L, 0L))
 
   # Exercise tie order and different database collation without a site database.
   for (indices in list(seq_len(nrow(old_assignments)), rev(seq_len(nrow(old_assignments))))) {
