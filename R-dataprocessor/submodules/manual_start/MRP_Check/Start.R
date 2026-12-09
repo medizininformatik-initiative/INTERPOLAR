@@ -23,8 +23,12 @@ etlutils::runLevel2("Calculate MRPs", {
     }
     command_arguments[[argument]] <- if (argument == "start_date") min(phase_dates) else max(phase_dates)
   }
-  command_arguments$start_date <- etlutils::as.POSIXctWithTimezone(command_arguments$start_date)
-  command_arguments$end_date <- etlutils::as.POSIXctWithTimezone(command_arguments$end_date)
+  for (argument in names(phase_keys)) {
+    value <- command_arguments[[argument]]
+    # Date-to-POSIXct conversion otherwise starts at UTC rather than local midnight.
+    if (inherits(value, "Date")) value <- format(value, "%Y-%m-%d")
+    command_arguments[[argument]] <- etlutils::as.POSIXctWithTimezone(value)
+  }
 
   if (command_arguments$start_date > command_arguments$end_date) {
     stop("Parameter end_date (", command_arguments$end_date, ") must be greater than start_date (", command_arguments$start_date, ").")
