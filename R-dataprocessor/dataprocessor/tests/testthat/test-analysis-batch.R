@@ -76,9 +76,24 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
   expect_setequal(list.files(extracted), c("README.txt", "run_summary.csv", "SHA256SUMS"))
   errors <- data.table::fread(file.path(extracted, "run_summary.csv"))
   expect_identical(errors$analysis, "Statistical_Reports")
+  expect_identical(errors$requested_database, "ip_regular_cli")
   expect_identical(errors$status, "failed")
   expect_identical(errors$error_category, "analysis_failed")
   expect_identical(errors$exit_code, 1L)
+
+  # Source validation happens per job. The healthy source and unrelated analysis still publish.
+  unlink(c("outputLocal", "outputGlobal"), recursive = TRUE)
+  writeLines(
+    c("[sources]", 'regular = "bad"', "[sources.broad_consent]", 'DB_NAME = "ip_good"'),
+    file.path(dirname(hooks_dir), DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  )
+  expect_identical(processDataCommandLine("worker.R", "batch"), 1L)
+  expect_length(list.files(global, pattern = "^database-quality-analysis-broad-consent_"), 1L)
+  expect_length(list.files(global, pattern = "^cohort-description_"), 1L)
+  failed_source <- list.files(global, pattern = "^database-quality-analysis-regular_", full.names = TRUE)
+  expect_length(failed_source, 1L)
+  utils::unzip(failed_source, exdir = extracted, overwrite = TRUE)
+  expect_identical(data.table::fread(file.path(extracted, "run_summary.csv"))$status, "failed")
 
   # A single manual invocation does not parse the release TOML.
   writeLines("invalid TOML", file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml"))
@@ -92,7 +107,11 @@ test_that("a batch publishes successful ZIPs and continues after an analysis fai
     result <- processDataCommandLine("worker.R", "cohort-description"),
     "remain in .*[/]cohort-description"
   )
-  expect_identical(result, 0L)
+  expect_identical(result, 1L)
+  archive <- list.files(global, pattern = "^Cohort_Description_", full.names = TRUE)
+  expect_length(archive, 1L)
+  utils::unzip(archive, exdir = extracted, overwrite = TRUE)
+  expect_identical(data.table::fread(file.path(extracted, "run_summary.csv"))$error_category, "local_publish_failed")
   expect_true(dir.exists("outputLocal/dataprocessor/.work/cohort-description"))
 })
 
@@ -136,7 +155,19 @@ test_that("DQA plans exactly the supplied sources, including when both are confi
     jobs <- manualSourceCommands(project, c("paired", option))
     expect_identical(unname(jobs), list(c("paired", paste0("database-source=", source), "db-name=ip_one")))
     set_sources(if (source == "regular") "ip_regular" else "", if (source == "broad_consent") "ip_bc" else "")
-    expect_identical(unname(manualSourceCommands(project, "paired")), list(c("paired", paste0("database-source=", source))))
+    expect_identical(unname(manualSourceCommands(project, "paired")), list(structure(c("paired", paste0("database-source=", source)), requested_database = if (source == "regular") "ip_regular" else "ip_bc")))
     set_sources("ip_regular", "ip_bc")
+  }
+})
+
+test_that("invalid source sections produce isolated job errors", {
+  project <- withr::local_tempdir()
+  for (bad in list(c("[sources]", 'regular = "bad"'), c("[sources.regular]", "DB_NAME = 10"))) {
+    writeLines(c(bad, "[sources.broad_consent]", 'DB_NAME = "ip_good"'), file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG))
+    jobs <- manualSourceCommands(project, "database-quality-analysis")
+    expect_length(jobs, 2L)
+    expect_match(attr(jobs[[1L]], "configuration_error"), "regular")
+    expect_null(attr(jobs[[2L]], "configuration_error"))
+    expect_identical(attr(jobs[[2L]], "requested_database"), "ip_good")
   }
 })

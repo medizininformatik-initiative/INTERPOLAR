@@ -55,18 +55,24 @@ manualSourceCommands <- function(project, args) {
   }
   overrides <- list(regular = regular, broad_consent = broad)
   sources <- names(overrides)[!vapply(overrides, is.null, logical(1))]
+  sections <- if (is.list(config$sources)) config$sources else list()
+  configured <- lapply(sections, function(section) {
+    if (!is.list(section)) return(NA_character_)
+    value <- section[["DB_NAME"]]
+    if (is.null(value)) return("")
+    if (!is.character(value) || length(value) != 1L) return(NA_character_)
+    trimws(value)
+  })
   if (!length(sources)) {
-    sources <- intersect(names(overrides), names(config$sources))
-    configured <- vapply(config$sources[sources], function(section) {
-      length(section$DB_NAME) == 1L && nzchar(trimws(section$DB_NAME))
-    }, logical(1))
-    # With no selected database, let the worker report the configuration error.
-    if (!any(configured)) return(stats::setNames(list(args), analysis))
-    sources <- sources[configured]
+    sources <- intersect(names(overrides), names(configured))
+    sources <- sources[vapply(configured[sources], function(name) is.na(name) || nzchar(name), logical(1))]
+    if (!length(sources)) return(stats::setNames(list(args), analysis))
   }
-  regular_name <- if (!is.null(regular)) regular else config$sources$regular$DB_NAME
-  broad_name <- if (!is.null(broad)) broad else config$sources$broad_consent$DB_NAME
-  same_snapshot <- length(sources) == 2L && identical(regular_name, broad_name)
+  effective <- lapply(sources, function(source) {
+    if (!is.null(overrides[[source]])) overrides[[source]] else configured[[source]]
+  })
+  names(effective) <- sources
+  same_snapshot <- length(sources) == 2L && !is.na(effective[[1L]]) && identical(effective[[1L]], effective[[2L]])
   shared <- args[!grepl("^(db-name|broad-consent-db-name)=", args)]
   commands <- list()
   for (source in sources) {
@@ -74,7 +80,12 @@ manualSourceCommands <- function(project, args) {
     selector <- if (named) paste0("database-source=", source)
     job <- paste(analysis, gsub("_", "-", source), sep = "-")
     commands[[job]] <- c(shared, selector, if (!is.null(override)) paste0("db-name=", override))
-    if (source == "broad_consent" && same_snapshot) {
+    if (!is.null(effective[[source]]) && !is.na(effective[[source]]) && is.null(override)) {
+      attr(commands[[job]], "requested_database") <- effective[[source]]
+    }
+    if (!is.null(sections[[source]]) && (!is.list(sections[[source]]) || is.na(effective[[source]]))) {
+      attr(commands[[job]], "configuration_error") <- paste("Invalid source configuration for", source)
+    } else if (source == "broad_consent" && same_snapshot) {
       attr(commands[[job]], "configuration_error") <- "Separate source reports require distinct snapshot names."
     }
   }
@@ -115,6 +126,7 @@ runManualAnalyses <- function(script_path, commands) {
     }
     local_published <- publishBatchLocalFiles(job_dir, module_dirs$local_dir, analysis)
     if (!local_published) {
+      if (is.null(failure)) failure <- "local_publish_failed"
       warning(
         "Some local files for ", analysis, " remain in ", normalizePath(job_dir, mustWork = TRUE),
         call. = FALSE
@@ -133,11 +145,17 @@ runManualAnalyses <- function(script_path, commands) {
       paste0("toolchain-", etlutils::getReleaseVersion()),
       sep = "_"
     )
+    summary <- manualRunSummary(name, analysis_started, "failed", status, failure, file.path(job_dir, "steps.csv"))
+    requested <- c(
+      getManualStartDatabaseName(commands[[analysis]]), getManualStartDatabaseName(commands[[analysis]], "broad-consent-db-name"),
+      attr(commands[[analysis]], "requested_database")
+    )
+    if (length(requested)) summary[, requested_database := paste(requested, collapse = ", ")]
     tryCatch(writeCheckedManualZip(
       file.path(global_dir, paste0(name, "_", context, ".zip")),
       job_dir, character(),
       flatten = TRUE,
-      summary = manualRunSummary(name, analysis_started, "failed", status, failure, file.path(job_dir, "steps.csv"))
+      summary = summary
     ), error = function(error) warning(conditionMessage(error), call. = FALSE))
     TRUE
   }, logical(1))
