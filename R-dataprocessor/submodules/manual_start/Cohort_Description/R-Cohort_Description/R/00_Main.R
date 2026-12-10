@@ -75,6 +75,7 @@ createCohortDescription <- function(source = "regular") {
   prepared <- runCohortStep("Link known INTERPOLAR contacts", prepareCohortDescription())
   diagnostic_dir <- metrics_dir
   prepared$known_ip_contacts <- retainLinkedCohortContacts(prepared$known_ip_contacts, diagnostic_dir)
+  prepared$meda_diagnostic_dir <- diagnostic_dir
   if (source == "broad_consent") {
     prepared$diagnostic_dir <- diagnostic_dir
     prepared$known_ip_contacts <- retainCohortContactsWithHospitalCase(

@@ -35,16 +35,14 @@ prepareCohortMedicationAnalyses <- function(cases, analyses) {
     dates <- unique(x[, .(patient_id, case_id, meda_dat)])
     first_dates <- dates[!duplicated(dates, by = c("patient_id", "case_id"))]
     candidates <- merge(x, first_dates, by = c("patient_id", "case_id", "meda_dat"))
-    tied <- duplicated(candidates, by = c("patient_id", "case_id")) |
-      duplicated(candidates, by = c("patient_id", "case_id"), fromLast = TRUE)
-    if (
-      any(tied & is.na(candidates$redcap_repeat_instance)) ||
-      anyDuplicated(candidates, by = c("patient_id", "case_id", "redcap_repeat_instance"))
-    ) {
-      stop("MedAs sharing the earliest timestamp lack an unambiguous REDCap instance order.")
-    }
-    data.table::setorderv(candidates, c("patient_id", "case_id", "redcap_repeat_instance"), na.last = TRUE)
-    candidates[!duplicated(candidates, by = c("patient_id", "case_id"))]
+    # Missing instances can precede every known instance. Among known
+    # instances only the lowest number can represent the first analysis.
+    candidates[, earliest_instance := min(c(Inf, redcap_repeat_instance), na.rm = TRUE),
+      by = .(patient_id, case_id)
+    ]
+    candidates <- candidates[is.na(redcap_repeat_instance) | redcap_repeat_instance == earliest_instance]
+    candidates[, earliest_instance := NULL]
+    candidates
   }
   list(
     all_completed = joined, first_case = checkFirstTies(joined),

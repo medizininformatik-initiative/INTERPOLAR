@@ -47,3 +47,40 @@ test_that("tied completed analyses use creation order rather than hashed IDs", {
   analyses$case_id <- "parallel-case"
   expect_equal(nrow(prepareCohortMedicationAnalyses(cases, analyses)$all_completed), 0L)
 })
+
+test_that("a tied first MedA preserves agreement separately for each outcome", {
+  fixture <- cohortFixture()
+  cases <- fixture$cases
+  time <- cases$ip_start[1]
+  meds <- data.table::data.table(
+    patient_id = c("p", "p", "q"), case_id = c("c", "c", "d"), meda_id = c("a", "b", "c"),
+    meda_dat = time, medikationsanalyse_complete = "Complete", redcap_repeat_instance = c(NA, NA, 1L)
+  )
+  contacts <- cases[, .(patient_id, case_id, enc_period_start = ip_start, enc_period_end = ip_end)]
+  manual <- meds[1, .(patient_id, meda_id, mrp_id = "m", outcome = "Problem nicht gelöst")]
+  calculations <- data.table::data.table(case_id = "c", meda_id = c("a", "b", "b"), ret_id = letters[1:3], dp_mrp_calculations_id = 1:3)
+  reviews <- meds[1:2, .(patient_id, meda_id,
+    ret_id = meda_id, ret_gewissheit1 = c("MRP bestätigt", "other"),
+    ret_gewiss_grund1_abl = "", ret_gewiss_grund1_abl_01 = ""
+  )]
+  directory <- withr::local_tempdir()
+  evaluate <- function() calculateCohortMedAFeatures(
+    cases, meds, contacts, manual,
+    list(calculations = calculations, reviews = reviews), directory
+  )
+  out <- evaluate()
+  expect_equal(out$first_meda_has_mrp, c(TRUE, FALSE, FALSE))
+  expect_equal(out$first_meda_mrps, c(NA_integer_, 0L, 0L))
+  expect_equal(out$m339, c(2L, 1L, 0L))
+  expect_equal(out$code_cutoff[1], time)
+  fas <- assignCohortPopulations(out, buildCohortPeriods(fixture$wards, "regular", "UTC"), "UTC")
+  expect_true(all(fas[patient_id == "p", fas22 & fas4]))
+  expect_true(all(fas[patient_id == "p", is.na(fas3) & is.na(fas42) & !fas41]))
+  expect_setequal(data.table::fread(file.path(directory, "ambiguous_first_medas.csv"))$meda_id, c("a", "b"))
+  spec <- readCohortTemplate()$specification[metric_row %in% c(366, 370)]
+  cells <- calculateCohortCells(out, spec)
+  expect_equal(cells[startsWith(address, "D"), value], c(1L, NA_integer_))
+  calculations <- calculations[meda_id == "a"]
+  meds[, redcap_repeat_instance := 1L]
+  expect_true(is.na(evaluate()$first_meda_has_mrp[1]))
+})

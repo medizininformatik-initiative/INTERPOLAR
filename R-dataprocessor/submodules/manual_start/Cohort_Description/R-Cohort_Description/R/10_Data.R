@@ -139,7 +139,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     validations <- merge(validations, record_ids, by = "record_id", sort = FALSE)
     cases <- calculateCohortMedAFeatures(
       cases, analyses, contacts, validations,
-      loadCohortAlgorithmicReviews(record_ids)
+      loadCohortAlgorithmicReviews(record_ids),
+      diagnostic_dir = prepared$meda_diagnostic_dir
     )
   })
   runCohortStep("Load and count historical hospital cases", {
