@@ -56,13 +56,11 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   script_copy <- file.path(extracted, basename(script))
   expect_true(file.copy(script, script_copy))
   expect_true(file.copy(file.path(dirname(script), "select-cohort-template.R"), extracted))
-  expect_true(file.copy(file.path(dirname(script), "viewer"), extracted, recursive = TRUE))
-  viewer <- file.path(extracted, "viewer")
-  newer <- openxlsx::loadWorkbook(file.path(viewer, data$countRules$template))
+  newer <- openxlsx::loadWorkbook(file.path(dirname(script), data$countRules$template))
   openxlsx::writeData(newer, "IP-weite Population (lokal)", "Different denominator\n---\nNew rule.",
     startCol = "R", startRow = 31, colNames = FALSE
   )
-  openxlsx::saveWorkbook(newer, file.path(viewer, "z-newer.xlsx"))
+  openxlsx::saveWorkbook(newer, file.path(extracted, "z-newer.xlsx"))
   withr::with_dir(extracted, {
     expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
   })

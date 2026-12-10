@@ -4,7 +4,7 @@ run <- function(script_path, args) {
   if (is.na(inherited) || !any(startsWith(args, "database-source="))) {
     assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
     sys.source(file.path(assets, "select-cohort-template.R"), envir = environment())
-    workbook <- normalizePath(selectCohortTemplate(file.path(assets, "viewer")), mustWork = TRUE)
+    workbook <- normalizePath(selectCohortTemplate(assets), mustWork = TRUE)
     Sys.setenv(INTERPOLAR_COHORT_WORKBOOK = workbook)
     on.exit(if (is.na(inherited)) Sys.unsetenv("INTERPOLAR_COHORT_WORKBOOK") else Sys.setenv(INTERPOLAR_COHORT_WORKBOOK = inherited))
   }

@@ -19,9 +19,9 @@ cohortResultFields <- c(
 #' Read row labels and calculation assignments from the expanded cohort worksheet
 #' @param directory Template directory containing the Excel workbook.
 #' @return Labels, column headers and the calculation specification.
-readCohortTemplate <- function(directory = file.path(cohortAssetDirectory(), "viewer")) {
+readCohortTemplate <- function(directory = cohortAssetDirectory()) {
   workbook <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
-  assets <- if (is.na(workbook)) cohortAssetDirectory() else dirname(dirname(workbook))
+  assets <- if (is.na(workbook)) cohortAssetDirectory() else dirname(workbook)
   sys.source(file.path(assets, "select-cohort-template.R"), envir = environment())
   if (is.na(workbook)) workbook <- selectCohortTemplate(directory)
   result_headers <- names(cohortResultFields)
