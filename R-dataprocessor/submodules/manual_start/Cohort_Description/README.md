@@ -1,7 +1,7 @@
 # Cohort Description
 
 The module generates all seven FAS (1, 2.1, 2.2, 3, 4, 4.1, 4.2) for every
-configured station and study, including empty combinations: 35 workbooks per station.
+configured station and study, including empty combinations: 35 CSV tables per station in a full run.
 BS, CRS A and CRS B use the regular snapshot; TRS and RES use the Broad Consent snapshot.
 TRS includes available Broad Consent cases admitted from 1 January 2023 through
 31 December 2026. RES uses the CRS B eligibility rules on the Broad Consent snapshot.

@@ -146,8 +146,8 @@ Ohne weitere Argumente beginnt der Berichtszeitraum mit dem frühesten definiert
 docker compose run --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R statistical-reports --local
 ```
 
-Die 14 Kontrolltabellen liegen bei aktivierter lokaler Ausgabe unter
-`outputLocal/dataprocessor/reports/`, jeweils als einzelne HTML-Datei mit allen
+Bei aktivierter lokaler Ausgabe enthält das ZIP
+`outputLocal/dataprocessor/reports/Statistical_Reports_*.zip` die 14 Kontrolltabellen, jeweils als HTML-Datei mit allen
 Tabellenzeilen, Suche, Filtern und CSV-/Excel-Downloads. Jede Datei enthält auch die
 benötigten Browserbibliotheken und lässt sich direkt im Browser öffnen.
 
