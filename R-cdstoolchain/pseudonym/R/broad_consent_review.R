@@ -17,7 +17,8 @@ newBroadConsentReview <- function(output_dir, evaluation_date, source_name, deta
     "Original intervals remain in provisions.csv; changes.csv records adjusted intervals.",
     "retrospective_history_reset: .45/.46 deny discards prior .6 grants, not just the stated period.",
     "retrospective_start_applied: a modifier extends .6; subsequent restrictions can reduce it.",
-    "encounter_start_applied: .6 starts at the earlier enclosing Encounter start."
+    "encounter_start_applied: .6 starts at the earlier enclosing Encounter start.",
+    "level_one_deny_applied: root-only signing event produces denies for .6/.8/.45/.46; Inf means no end."
   ), file.path(output_dir, "README.txt"))
   list(directory = output_dir, details = details)
 }

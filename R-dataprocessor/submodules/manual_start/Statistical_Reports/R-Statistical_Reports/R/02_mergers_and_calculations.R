@@ -147,7 +147,7 @@ mergeWardStartsAndEnds <- function(data, ward_name_col = "ward_name") {
       by = setNames("ward_name", ward_name_col)
     )
 
-  if (any(is.na(data$ward_start) | is.na(data$ward_end))) {
+  if (any(!is.na(data[[ward_name_col]]) & (is.na(data$ward_start) | is.na(data$ward_end)))) {
     warning(paste0(
       "Some records could not be matched to a defined ward start/end period. ",
       "Run the statistical report with local output and inspect the generated frontend_table_XXX.html ",
@@ -559,7 +559,8 @@ restrictToDefinedWards <- function(merged_pat_fall_fe_table) {
   }
 
   merged_pat_fall_fe_table_restricted_to_defined_wards <- merged_pat_fall_fe_table |>
-    dplyr::filter(fall_station %in% interpolar_wards) |>
+    dplyr::mutate(fall_station = dplyr::na_if(fall_station, "")) |>
+    dplyr::filter(fall_station %in% interpolar_wards | (is.na(fall_station) & !is.na(fall_fhir_main_enc_id))) |>
     dplyr::distinct()
 
   return(merged_pat_fall_fe_table_restricted_to_defined_wards)
@@ -1029,6 +1030,63 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 
 #------------------------------------------------------------------------------#
 
+# Include FHIR-only ward assignments and named frontend wards without a dated FHIR contact.
+medaContactHistory <- function(cases, encounters) {
+  case_keys <- cases |>
+    dplyr::distinct(record_id, fall_id_cis, pat_id, fall_fhir_main_enc_id)
+  contacts <- encounters |>
+    dplyr::filter(enc_type_code_Kontaktebene == "versorgungsstellenkontakt") |>
+    dplyr::distinct(
+      pat_id,
+      fall_fhir_main_enc_id = main_enc_id, fall_station = ward_name,
+      enc_id, enc_period_start, curated_enc_period_end
+    ) |>
+    dplyr::inner_join(case_keys, by = c("pat_id", "fall_fhir_main_enc_id"), na_matches = "never", relationship = "many-to-many")
+  case_wards <- cases |>
+    dplyr::filter(!is.na(fall_station), fall_station != "") |>
+    dplyr::distinct(record_id, fall_id_cis, pat_id, fall_fhir_main_enc_id, fall_station)
+  wards <- etlutils::extractVariablesListValues("PHASES_WARD", "ward_name")
+  contacts |>
+    dplyr::bind_rows(dplyr::anti_join(case_wards, contacts, by = names(case_wards))) |>
+    dplyr::mutate(
+      excluded = !is.na(fall_station) & fall_station != "" & !fall_station %in% wards,
+      has_excluded_ward = any(excluded),
+      only_contact = dplyr::n() == 1L & !is.na(enc_id) & fall_station %in% wards,
+      .by = c(record_id, fall_id_cis)
+    )
+}
+
+# Decide before removing excluded wards. Unknown interval boundaries cannot prove a unique match.
+classifyMedaContacts <- function(medas, history) {
+  history <- dplyr::filter(history, has_excluded_ward | only_contact)
+  medas |>
+    dplyr::distinct(record_id, fall_meda_id, meda_id, meda_dat, medikationsanalyse_complete) |>
+    dplyr::mutate(
+      sole_undated_complete = dplyr::n_distinct(meda_id) == 1L & all(is.na(meda_dat)) &
+        all(medikationsanalyse_complete %in% "Complete"),
+      .by = c(record_id, fall_meda_id)
+    ) |>
+    dplyr::inner_join(
+      history,
+      by = c("record_id", "fall_meda_id" = "fall_id_cis"),
+      relationship = "many-to-many", na_matches = "never"
+    ) |>
+    dplyr::filter(has_excluded_ward | (only_contact & sole_undated_complete)) |>
+    dplyr::mutate(
+      matches = dplyr::between(meda_dat, enc_period_start, curated_enc_period_end),
+      possible = is.na(matches) | matches
+    ) |>
+    dplyr::summarise(
+      single_contact_undated = all(only_contact),
+      excluded_ward_possible = any(excluded & possible),
+      excluded_meda = any(matches %in% TRUE) & all(excluded[possible]),
+      unique_contact = single_contact_undated | (sum(possible) == 1L & any(matches %in% TRUE)),
+      enc_id = if (unique_contact) dplyr::first(enc_id[possible]) else NA_character_,
+      fall_station = if (unique_contact) dplyr::first(fall_station[possible]) else NA_character_,
+      .by = c(record_id, fall_meda_id, meda_id)
+    )
+}
+
 #' Add Medication Analysis Data to Front-End Data
 #'
 #' Merges medication analysis front-end data into a merged patient and fall
@@ -1037,6 +1095,7 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #'
 #' @param merged_fe_pat_fall_table_with_enc_id A data frame containing merged
 #'   patient and fall front-end data enriched with encounter information.
+#' @param contact_history Optional ward contacts from before the reporting cohort filter.
 #' @param medikationsanalyse_fe_table A data frame containing medication
 #'   analysis front-end data, including medication analysis identifiers,
 #'   dates, and fall identifiers.
@@ -1052,20 +1111,23 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #'
 #' \enumerate{
 #'   \item For patients with one main encounter and one ward, medication
-#'   analyses are linked using `record_id`.
+#'   analyses are linked using `record_id` and the case reference.
 #'   \item For patients with multiple main encounters but one ward,
 #'   medication analyses are linked using `record_id` and `fall_meda_id`.
 #'   \item For patients with one main encounter and multiple wards,
-#'   medication analyses are linked using `record_id` and the medication
-#'   analysis date within the corresponding ward stay period.
+#'   medication analyses are linked using `record_id`, the case reference,
+#'   and the medication analysis date within the corresponding ward stay period.
 #'   \item For patients with multiple main encounters and multiple wards,
 #'   medication analyses are linked using `record_id`, `fall_meda_id`,
 #'   and the medication analysis date within the corresponding ward stay
 #'   period.
 #' }
 #'
-#' Medication analysis records that cannot be linked through these strategies
-#' are identified separately and added to the resulting dataset. Depending
+#' A missing case reference can be inferred when there was one main encounter
+#' before ward filtering.
+#'
+#' Medication analyses with zero or multiple ward contacts are retained once
+#' without a ward assignment. Depending
 #' on the available linkage information, appropriate processing exclusion
 #' reasons are assigned for missing fall identifiers, missing medication
 #' analysis dates, or missing ward stay period information.
@@ -1076,20 +1138,37 @@ mergePatFeFallFe <- function(patient_fe_table, fall_fe_table) {
 #' @importFrom dplyr anti_join arrange bind_rows between case_when distinct filter left_join mutate select
 #'
 #' @export
-addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse_fe_table) {
-  meda_with_date <- medikationsanalyse_fe_table |>
-    dplyr::filter(!is.na(meda_dat)) |>
+addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse_fe_table, contact_history = NULL) {
+  # Only infer a missing case reference when the patient had one case before ward filtering.
+  single_case_keys <- merged_fe_pat_fall_table_with_enc_id |>
+    dplyr::filter(
+      !multiple_main_encounters_per_patient, !is.na(record_id), !is.na(fall_fhir_main_enc_id)
+    ) |>
+    dplyr::distinct(record_id, fall_meda_id = fall_id_cis) |>
+    dplyr::filter(dplyr::n() == 1L, .by = record_id)
+  single_case_medas <- medikationsanalyse_fe_table |>
+    dplyr::filter(is.na(fall_meda_id)) |>
+    dplyr::select(-fall_meda_id) |>
+    dplyr::inner_join(single_case_keys, by = "record_id", na_matches = "never") |>
+    dplyr::bind_rows(dplyr::filter(medikationsanalyse_fe_table, !is.na(fall_meda_id))) |>
     dplyr::distinct()
+
+  # Keep the existing linkage scenarios for cases outside the historical contact decision.
+  all_case_medas <- single_case_medas
+  regular_medas <- medikationsanalyse_fe_table
+  if (!is.null(contact_history)) {
+    decisions <- classifyMedaContacts(single_case_medas, contact_history)
+    regular_medas <- dplyr::anti_join(medikationsanalyse_fe_table, decisions, by = c("record_id", "meda_id"))
+    single_case_medas <- dplyr::anti_join(single_case_medas, decisions, by = c("record_id", "meda_id"))
+  }
+  meda_with_date <- dplyr::filter(regular_medas, !is.na(meda_dat)) |> dplyr::distinct()
 
   one_encounter_one_ward <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(multiple_main_encounters_per_patient == FALSE &
       multiple_wards_per_main_encounter == FALSE) |>
-    # use assignment only depending on record_id
     dplyr::left_join(
-      medikationsanalyse_fe_table |>
-        dplyr::select(-fall_meda_id) |>
-        dplyr::distinct(),
-      by = c("record_id")
+      single_case_medas,
+      by = c("record_id", "fall_id_cis" = "fall_meda_id")
     ) |>
     dplyr::mutate(
       processing_exclusion_reason = dplyr::case_when(
@@ -1110,7 +1189,7 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
       multiple_wards_per_main_encounter == FALSE) |>
     # use assigment depending on record_id and fall_meda_id
     dplyr::left_join(
-      medikationsanalyse_fe_table |>
+      regular_medas |>
         dplyr::distinct(),
       by = c(
         "record_id",
@@ -1139,13 +1218,12 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
   one_encounter_multiple_wards <- merged_fe_pat_fall_table_with_enc_id |>
     dplyr::filter(multiple_main_encounters_per_patient == FALSE &
       multiple_wards_per_main_encounter == TRUE) |>
-    # use assignment depending on record_id and linking medication analysis date to ward stay period
     dplyr::left_join(
-      meda_with_date |>
-        dplyr::select(-fall_meda_id) |>
-        dplyr::distinct(),
+      single_case_medas |>
+        dplyr::filter(!is.na(meda_dat)),
       by = dplyr::join_by(
         record_id == record_id,
+        fall_id_cis == fall_meda_id,
         dplyr::between(
           y$meda_dat,
           x$enc_period_start,
@@ -1219,30 +1297,72 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     rbind(multiple_encounters_multiple_wards) |>
     dplyr::distinct()
 
+  if (!is.null(contact_history)) {
+    strict_links <- decisions |>
+      dplyr::filter(!excluded_meda, !is.na(enc_id), !is.na(fall_station)) |>
+      dplyr::inner_join(all_case_medas, by = c("record_id", "fall_meda_id", "meda_id")) |>
+      dplyr::inner_join(
+        merged_fe_pat_fall_table_with_enc_id,
+        by = c("record_id", "fall_meda_id" = "fall_id_cis", "enc_id", "fall_station"),
+        na_matches = "never"
+      ) |>
+      dplyr::rename(fall_id_cis = fall_meda_id) |>
+      dplyr::select(-excluded_meda, -unique_contact, -excluded_ward_possible)
+    merged_fe_pat_fall_meda_table <- dplyr::bind_rows(merged_fe_pat_fall_meda_table, strict_links)
+    medikationsanalyse_fe_table <- medikationsanalyse_fe_table |>
+      dplyr::anti_join(dplyr::filter(decisions, excluded_meda), by = c("record_id", "meda_id"))
+  }
+
+  ambiguous_medas <- findAmbiguousWardLinks(merged_fe_pat_fall_meda_table, "meda_id")
+  ambiguous_links <- dplyr::semi_join(merged_fe_pat_fall_meda_table, ambiguous_medas, by = c("record_id", "meda_id"))
+  # On repeated stays on one ward, use the date only when it identifies a single contact.
+  dated_links <- ambiguous_links |>
+    dplyr::group_by(record_id, meda_id) |>
+    dplyr::filter(
+      dplyr::n_distinct(fall_fhir_main_enc_id, fall_station, meda_dat) == 1L,
+      !is.na(fall_fhir_main_enc_id), !is.na(fall_station), !is.na(meda_dat), all(!is.na(enc_id))
+    ) |>
+    dplyr::mutate(in_contact = dplyr::between(meda_dat, enc_period_start, curated_enc_period_end)) |>
+    dplyr::filter(is.na(in_contact) | in_contact) |>
+    dplyr::filter(dplyr::n_distinct(enc_id) == 1L, in_contact) |>
+    dplyr::ungroup() |>
+    dplyr::select(-in_contact)
+  meda_links <- merged_fe_pat_fall_meda_table |>
+    dplyr::filter(!is.na(fall_station)) |>
+    dplyr::anti_join(ambiguous_medas, by = c("record_id", "meda_id"))
+
+  merged_fe_pat_fall_meda_table <- meda_links |>
+    dplyr::bind_rows(
+      dated_links,
+      merged_fe_pat_fall_meda_table |>
+        dplyr::filter(is.na(fall_station)) |>
+        dplyr::bind_rows(dplyr::anti_join(ambiguous_links, dated_links, by = c("record_id", "meda_id", "enc_id"))) |>
+        dplyr::select(-dplyr::any_of(setdiff(names(medikationsanalyse_fe_table), "record_id")))
+    ) |>
+    dplyr::distinct()
+
   # Check for unmatched medication analysis entries
   unmatched_medas <- medikationsanalyse_fe_table |>
     dplyr::anti_join(
       merged_fe_pat_fall_meda_table |>
         dplyr::filter(!is.na(meda_id)) |>
-        dplyr::distinct(meda_id),
-      by = "meda_id"
+        dplyr::distinct(record_id, meda_id),
+      by = c("record_id", "meda_id"),
+      na_matches = "never"
     )
 
+  meda_context <- merged_fe_pat_fall_table_with_enc_id |>
+    dplyr::distinct(
+      record_id, fall_id_cis, multiple_main_encounters_per_patient,
+      multiple_wards_per_main_encounter, processing_exclusion_reason
+    )
   unmatched_medas_with_fall_meda_id <- unmatched_medas |>
     dplyr::filter(!is.na(fall_meda_id)) |>
     dplyr::left_join(
-      merged_fe_pat_fall_table_with_enc_id |>
-        dplyr::select(-c(
-          enc_id,
-          enc_period_start,
-          curated_enc_period_end
-        )) |>
-        dplyr::distinct(),
-      by = c(
-        "record_id" = "record_id",
-        "fall_meda_id" = "fall_id_cis"
-      ),
-      na_matches = "never"
+      meda_context,
+      by = c("record_id", "fall_meda_id" = "fall_id_cis"),
+      na_matches = "never",
+      relationship = "many-to-many"
     ) |>
     dplyr::rename(fall_id_cis = fall_meda_id)
 
@@ -1250,31 +1370,29 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     dplyr::filter(is.na(fall_meda_id)) |>
     dplyr::select(-fall_meda_id) |>
     dplyr::left_join(
-      merged_fe_pat_fall_table_with_enc_id |>
-        dplyr::select(-c(
-          age_at_hospitalization,
-          fall_fhir_main_enc_id,
-          fall_id_cis,
-          fall_studienphase,
-          actual_fall_studienphase,
-          fall_station,
-          fall_aufn_dat,
-          enc_id,
-          enc_period_start,
-          curated_enc_period_end,
-          fall_ent_dat,
-          fall_complete
-        )) |>
+      meda_context |>
+        dplyr::select(-fall_id_cis) |>
         dplyr::distinct(),
-      by = "record_id"
+      by = "record_id",
+      na_matches = "never",
+      relationship = "many-to-many"
     )
 
   unmatched_medas_to_add <- dplyr::bind_rows(
     unmatched_medas_with_fall_meda_id,
     unmatched_medas_without_fall_meda_id
-  ) |>
+  )
+  if (!is.null(contact_history)) {
+    unmatched_medas_to_add <- unmatched_medas_to_add |>
+      dplyr::left_join(dplyr::select(decisions, record_id, meda_id, excluded_ward_possible), by = c("record_id", "meda_id"))
+  } else {
+    unmatched_medas_to_add <- dplyr::mutate(unmatched_medas_to_add, excluded_ward_possible = FALSE)
+  }
+  unmatched_medas_to_add <- unmatched_medas_to_add |>
     dplyr::mutate(
       processing_exclusion_reason = dplyr::case_when(
+        # With an excluded alternative, retain the case reason; the unresolved ward is flagged below.
+        excluded_ward_possible %in% TRUE ~ processing_exclusion_reason,
         # Multiple encounters + multiple wards:
         # both fall_meda_id and meda_dat are needed.
         multiple_main_encounters_per_patient == TRUE &
@@ -1367,8 +1485,57 @@ addMedaData <- function(merged_fe_pat_fall_table_with_enc_id, medikationsanalyse
     ) |>
     dplyr::distinct()
 
-  merged_fe_pat_fall_meda_table  <- merged_fe_pat_fall_meda_table |>
-    dplyr::bind_rows(unmatched_medas_to_add) |>
+  unresolved_reasons <- unmatched_medas_to_add |>
+    dplyr::summarise(
+      processing_exclusion_reason = dplyr::first(
+        processing_exclusion_reason[!is.na(processing_exclusion_reason)]
+      ),
+      .by = c(record_id, meda_id)
+    )
+
+  # Preserve a known reporting case independently of the unresolved ward contact.
+  case_context <- reportingCaseContext(merged_fe_pat_fall_table_with_enc_id, "fall_id_cis") |>
+    dplyr::rename(fall_meda_id = fall_id_cis)
+  unresolved_case_context <- all_case_medas |>
+    dplyr::select(record_id, meda_id, fall_meda_id) |>
+    dplyr::distinct() |>
+    dplyr::filter(dplyr::n() == 1L, .by = c(record_id, meda_id)) |>
+    dplyr::inner_join(case_context, by = c("record_id", "fall_meda_id"), na_matches = "never") |>
+    dplyr::rename(fall_id_cis = fall_meda_id)
+
+  if (!is.null(contact_history)) {
+    # Date-less mixed cases remain eligible for a hospital-period count; a ward stay is unproven.
+    unresolved_case_context <- unresolved_case_context |>
+      dplyr::left_join(
+        dplyr::select(decisions, record_id, meda_id, excluded_ward_possible),
+        by = c("record_id", "meda_id")
+      )
+  }
+
+  unresolved_medas <- unmatched_medas |>
+    dplyr::distinct(record_id, meda_id, .keep_all = TRUE) |>
+    dplyr::select(-fall_meda_id) |>
+    dplyr::left_join(unresolved_case_context, by = c("record_id", "meda_id"), na_matches = "never") |>
+    dplyr::left_join(unresolved_reasons, by = c("record_id", "meda_id")) |>
+    dplyr::left_join(
+      dplyr::mutate(ambiguous_medas, ambiguous = TRUE),
+      by = c("record_id", "meda_id")
+    ) |>
+    dplyr::mutate(
+      processing_exclusion_reason = addProcessingExclusionReason(
+        existing = processing_exclusion_reason,
+        reason = dplyr::if_else(
+          dplyr::coalesce(ambiguous, FALSE), "ambiguous_meda_ward_link", "unresolved_meda_ward_link"
+        ),
+        level = "sub_encounter",
+        type = "linkage_issues"
+      )
+    ) |>
+    dplyr::select(-ambiguous) |>
+    dplyr::distinct()
+
+  merged_fe_pat_fall_meda_table <- merged_fe_pat_fall_meda_table |>
+    dplyr::bind_rows(unresolved_medas) |>
     dplyr::distinct()
 
   return(merged_fe_pat_fall_meda_table)
@@ -1460,318 +1627,92 @@ addVersorgungsstellenkontaktToFeData <- function(merged_fe_pat_fall_table, FHIR_
 #' The function applies different linkage strategies depending on the number
 #' of medication analyses associated with a patient:
 #'
-#' \enumerate{
-#'   \item For patients with one medication analysis, MRP documentation is
-#'   linked using `record_id`.
-#'   \item For patients with multiple medication analyses, MRP documentation
-#'   is linked using `record_id` and `mrp_meda_id`, matched to `meda_id`.
-#' }
-#'
-#' MRP documentation entries that cannot be matched to an existing MRP are
-#' identified separately. Entries without `mrp_meda_id` are retained and
-#' assigned to the available patient and encounter context according to the
-#' available fall and ward information:
-#'
-#' \itemize{
-#'   \item For one encounter and one ward, fall and ward information are
-#'   retained because `record_id` is sufficient to identify the context.
-#'   \item For multiple encounters and one ward, fall and ward information
-#'   are removed because the fall cannot be identified from `record_id`
-#'   alone.
-#'   \item For one encounter and multiple wards, fall information is retained,
-#'   while ward and encounter-period information are removed because the
-#'   ward cannot be determined.
-#'   \item For multiple encounters and multiple wards, fall and ward
-#'   information are removed because neither can be determined reliably.
-#' }
-#'
-#' Unmatched MRP documentation entries without a medication analysis
-#' identifier are marked with the `missing_mrp_meda_id` processing exclusion
-#' reason. Duplicate rows are removed throughout the processing steps and
-#' from the final result.
+#' MRP documentation is linked using `record_id` and `mrp_meda_id`, matched to
+#' `meda_id`. Missing, unmatched, and ambiguous references are retained once with a
+#' linkage exclusion reason and without a ward assignment.
 #'
 #' @importFrom dplyr anti_join bind_rows distinct filter left_join mutate select
 #'
 #' @export
 addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
                            mrp_dokumentation_validierung_fe_table) {
-  # ============================================================
-  # 1. MRP documentation with one medication analysis per patient
-  # ============================================================
-
-  one_medication_analysis <- merged_fe_pat_fall_meda_table_with_enc_id |>
-    dplyr::filter(!multiple_medas_per_patient) |>
-    # record_id is sufficient to identify the medication analysis
-    dplyr::left_join(
-      mrp_dokumentation_validierung_fe_table |>
-        dplyr::select(-mrp_meda_id) |>
-        dplyr::distinct(),
-      by = "record_id"
-    ) |>
+  mrp_source <- mrp_dokumentation_validierung_fe_table |>
+    dplyr::filter(!is.na(mrp_id)) |>
     dplyr::distinct()
-
-
-  # ============================================================
-  # 2. MRP documentation with multiple medication analyses
-  # ============================================================
-
-  multiple_medication_analyses <- merged_fe_pat_fall_meda_table_with_enc_id |>
-    dplyr::filter(multiple_medas_per_patient) |>
-    # record_id + mrp_meda_id are required
+  linked <- merged_fe_pat_fall_meda_table_with_enc_id |>
     dplyr::left_join(
-      mrp_dokumentation_validierung_fe_table |>
-        dplyr::distinct(),
-      by = c(
-        "record_id",
-        "meda_id" = "mrp_meda_id"
-      ),
+      mrp_source,
+      by = c("record_id", "meda_id" = "mrp_meda_id"),
       na_matches = "never"
     ) |>
     dplyr::distinct()
 
-
-  # ============================================================
-  # 3. Merge successful MRP assignments
-  # ============================================================
-
-  merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku <-
-    one_medication_analysis |>
-    rbind(multiple_medication_analyses) |>
+  ambiguous_mrps <- findAmbiguousWardLinks(linked, "mrp_id")
+  ambiguous_context <- linked |>
+    dplyr::semi_join(ambiguous_mrps, by = c("record_id", "mrp_id")) |>
+    reportingCaseContext("mrp_id")
+  linked <- linked |>
+    dplyr::anti_join(ambiguous_mrps, by = c("record_id", "mrp_id")) |>
+    dplyr::bind_rows(
+      linked |>
+        dplyr::semi_join(ambiguous_mrps, by = c("record_id", "mrp_id")) |>
+        dplyr::select(-dplyr::all_of(setdiff(names(mrp_source), c("record_id", "mrp_meda_id"))))
+    ) |>
     dplyr::distinct()
 
-
-  # ============================================================
-  # 4. Find MRP documentation entries not yet assigned
-  # ============================================================
-
-  unmatched_mrps <- mrp_dokumentation_validierung_fe_table |>
-    # include filter here to remove non documented MRP rows
-    dplyr::filter(!is.na(mrp_id)) |>
-    dplyr::anti_join(
-      merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
-        dplyr::filter(!is.na(mrp_id)) |>
-        dplyr::distinct(mrp_id),
-      by = "mrp_id"
-    )
-
-
-  # ============================================================
-  # 5. Only MRP documentation without mrp_meda_id remains here
-  #
-  # These MRPs cannot be assigned to a medication analysis.
-  # However, record_id can still be used to determine the
-  # patient and potentially the fall/ward context.
-  # ============================================================
-
-  unmatched_mrps_without_mrp_meda_id <- unmatched_mrps |>
-    dplyr::filter(is.na(mrp_meda_id))
-
-
-  # ============================================================
-  # 6. One fall + one ward
-  #
-  # record_id uniquely identifies the fall and ward context.
-  # Keep fall and ward information.
-  #
-  # Medication-analysis variables remain NA because
-  # mrp_meda_id is missing.
-  # ============================================================
-
-  unmatched_mrps_one_encounter_one_ward <-
-    unmatched_mrps_without_mrp_meda_id |>
+  unresolved <- mrp_source |>
+    dplyr::anti_join(linked, by = c("record_id", "mrp_id")) |>
     dplyr::left_join(
-      merged_fe_pat_fall_meda_table_with_enc_id |>
-        dplyr::filter(
-          multiple_main_encounters_per_patient == FALSE &
-            multiple_wards_per_main_encounter == FALSE
-        ) |>
-        dplyr::select(
-          -c(
-            meda_id,
-            meda_dat,
-            medikationsanalyse_complete,
-            meda_mrp_detekt
-          )
-        ) |>
-        dplyr::distinct(),
-      by = "record_id"
+      dplyr::mutate(ambiguous_mrps, ambiguous = TRUE),
+      by = c("record_id", "mrp_id")
     ) |>
-    dplyr::distinct() |>
+    dplyr::left_join(ambiguous_context, by = c("record_id", "mrp_id"), na_matches = "never") |>
+    dplyr::distinct(record_id, mrp_id, .keep_all = TRUE) |>
     dplyr::mutate(
       processing_exclusion_reason = addProcessingExclusionReason(
-        existing = processing_exclusion_reason,
-        reason = "missing_mrp_meda_id",
+        existing = NA_character_,
+        reason = dplyr::case_when(
+          ambiguous ~ "ambiguous_mrp_ward_link",
+          is.na(mrp_meda_id) ~ "missing_mrp_meda_id",
+          TRUE ~ "unresolved_mrp_meda_id"
+        ),
         level = "sub_encounter",
         type = "linkage_issues"
       )
-    )
+    ) |>
+    dplyr::select(-ambiguous)
 
+  dplyr::bind_rows(linked, unresolved)
+}
 
-  # ============================================================
-  # 7. Multiple falls + one ward
-  #
-  # The fall cannot be identified from record_id alone.
-  # Therefore remove fall AND ward information.
-  #
-  # Medication-analysis variables also remain NA.
-  # ============================================================
-
-  unmatched_mrps_multiple_encounters_one_ward <-
-    unmatched_mrps_without_mrp_meda_id |>
-    dplyr::left_join(
-      merged_fe_pat_fall_meda_table_with_enc_id |>
-        dplyr::filter(
-          multiple_main_encounters_per_patient == TRUE &
-            multiple_wards_per_main_encounter == FALSE
-        ) |>
-        dplyr::select(
-          -c(
-            meda_id,
-            meda_dat,
-            medikationsanalyse_complete,
-            meda_mrp_detekt,
-            fall_fhir_main_enc_id,
-            fall_id_cis,
-            fall_studienphase,
-            actual_fall_studienphase,
-            fall_station,
-            fall_aufn_dat,
-            fall_ent_dat,
-            fall_complete,
-            enc_id,
-            enc_period_start,
-            curated_enc_period_end
-          )
-        ) |>
-        dplyr::distinct(),
-      by = "record_id"
+# Retain a common case across competing links without choosing a ward or patient by row order.
+reportingCaseContext <- function(data, id) {
+  data |>
+    dplyr::select(
+      record_id, dplyr::all_of(id), fall_fhir_main_enc_id,
+      dplyr::any_of(c("pat_id", "fall_aufn_dat", "fall_ent_dat", "patient_complete", "fall_complete", "actual_fall_studienphase"))
     ) |>
     dplyr::distinct() |>
-    dplyr::mutate(
-      processing_exclusion_reason = addProcessingExclusionReason(
-        existing = processing_exclusion_reason,
-        reason = "missing_mrp_meda_id",
-        level = "sub_encounter",
-        type = "linkage_issues"
-      )
+    dplyr::group_by(record_id, dplyr::across(dplyr::all_of(id))) |>
+    dplyr::filter(dplyr::n_distinct(fall_fhir_main_enc_id) == 1L) |>
+    dplyr::summarise(
+      dplyr::across(dplyr::any_of(c("patient_complete", "fall_complete")), ~
+        if ("Unverified" %in% .x) "Unverified" else dplyr::first(.x)),
+      dplyr::across(-dplyr::any_of(c("patient_complete", "fall_complete")), ~
+        if (dplyr::n_distinct(.x) == 1L) dplyr::first(.x) else .x[NA_integer_]),
+      .groups = "drop"
     )
+}
 
-
-  # ============================================================
-  # 8. One fall + multiple wards
-  #
-  # The fall can be identified, but the ward cannot.
-  # Keep fall information, remove ward information.
-  #
-  # Medication-analysis variables remain NA.
-  # ============================================================
-
-  unmatched_mrps_one_encounter_multiple_wards <-
-    unmatched_mrps_without_mrp_meda_id |>
-    dplyr::left_join(
-      merged_fe_pat_fall_meda_table_with_enc_id |>
-        dplyr::filter(
-          multiple_main_encounters_per_patient == FALSE &
-            multiple_wards_per_main_encounter == TRUE
-        ) |>
-        dplyr::select(
-          -c(
-            meda_id,
-            meda_dat,
-            medikationsanalyse_complete,
-            meda_mrp_detekt,
-            enc_id,
-            enc_period_start,
-            curated_enc_period_end
-          )
-        ) |>
-        dplyr::distinct(),
-      by = "record_id"
-    ) |>
+# Count distinct targets rather than joined rows, which can include multiple forms.
+findAmbiguousWardLinks <- function(data, id) {
+  data |>
+    dplyr::filter(!is.na(.data[[id]]), !is.na(fall_station)) |>
+    dplyr::select(record_id, dplyr::all_of(id), fall_fhir_main_enc_id, fall_station, enc_id) |>
     dplyr::distinct() |>
-    dplyr::mutate(
-      processing_exclusion_reason = addProcessingExclusionReason(
-        existing = processing_exclusion_reason,
-        reason = "missing_mrp_meda_id",
-        level = "sub_encounter",
-        type = "linkage_issues"
-      )
-    )
-
-
-  # ============================================================
-  # 9. Multiple falls + multiple wards
-  #
-  # Neither the fall nor the ward can be identified.
-  # Remove both fall and ward information.
-  #
-  # Medication-analysis variables remain NA.
-  # ============================================================
-
-  unmatched_mrps_multiple_encounters_multiple_wards <-
-    unmatched_mrps_without_mrp_meda_id |>
-    dplyr::left_join(
-      merged_fe_pat_fall_meda_table_with_enc_id |>
-        dplyr::filter(
-          multiple_main_encounters_per_patient == TRUE &
-            multiple_wards_per_main_encounter == TRUE
-        ) |>
-        dplyr::select(
-          -c(
-            meda_id,
-            meda_dat,
-            medikationsanalyse_complete,
-            meda_mrp_detekt,
-            fall_fhir_main_enc_id,
-            fall_id_cis,
-            fall_studienphase,
-            actual_fall_studienphase,
-            fall_station,
-            fall_aufn_dat,
-            fall_ent_dat,
-            fall_complete,
-            enc_id,
-            enc_period_start,
-            curated_enc_period_end
-          )
-        ) |>
-        dplyr::distinct(),
-      by = "record_id"
-    ) |>
-    dplyr::distinct() |>
-    dplyr::mutate(
-      processing_exclusion_reason = addProcessingExclusionReason(
-        existing = processing_exclusion_reason,
-        reason = "missing_mrp_meda_id",
-        level = "sub_encounter",
-        type = "linkage_issues"
-      )
-    )
-
-
-  # ============================================================
-  # 10. Merge the four unresolved-MRP scenarios
-  # ============================================================
-
-  unmatched_mrps_to_add <- dplyr::bind_rows(
-    unmatched_mrps_one_encounter_one_ward,
-    unmatched_mrps_multiple_encounters_one_ward,
-    unmatched_mrps_one_encounter_multiple_wards,
-    unmatched_mrps_multiple_encounters_multiple_wards
-  ) |>
-    dplyr::distinct()
-
-
-  # ============================================================
-  # 11. Add unresolved MRP records to final table
-  # ============================================================
-
-  merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku <-
-    merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
-    dplyr::bind_rows(unmatched_mrps_to_add) |>
-    dplyr::distinct()
-
-  return(merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku)
+    dplyr::summarise(target_count = dplyr::n(), .by = c("record_id", dplyr::all_of(id))) |>
+    dplyr::filter(target_count > 1L) |>
+    dplyr::select(-target_count)
 }
 
 #' Add Retrospective MRP Evaluation Data with Matching Logic
@@ -1807,7 +1748,8 @@ addMRPDokuData <- function(merged_fe_pat_fall_meda_table_with_enc_id,
 #' }
 #'
 #' The two resulting datasets are combined using `rbind()`, duplicates are
-#' removed, and the final dataset is sorted for consistent downstream use.
+#' removed, and unresolved or ambiguous evaluations are retained once with a linkage
+#' exclusion reason. The final dataset is sorted for consistent downstream use.
 #'
 #' Joins are performed with `na_matches = "never"` to prevent matching on
 #' missing key values.
@@ -1828,6 +1770,7 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
   merged_matching_ret_data <- merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
     dplyr::inner_join(
       retrolektive_mrpbewertung_fe_table |>
+        dplyr::filter(!is.na(ret_id)) |>
         dplyr::distinct(),
       by = c(
         "record_id",
@@ -1842,25 +1785,54 @@ addRetrolektiveMRPBewertungData <- function(merged_fe_pat_fall_meda_table_with_e
     dplyr::distinct()
 
   matching_ret_ids <- merged_matching_ret_data |>
-    dplyr::distinct(ret_id) |>
-    dplyr::pull()
-
+    dplyr::distinct(record_id, ret_id)
   merged_not_matching_ret_data <- merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku |>
     dplyr::left_join(
       retrolektive_mrpbewertung_fe_table |>
-        dplyr::filter(!ret_id %in% matching_ret_ids) |>
+        dplyr::filter(!is.na(ret_id)) |>
+        dplyr::anti_join(matching_ret_ids, by = c("record_id", "ret_id")) |>
         dplyr::distinct(),
-      by = c(
-        "record_id",
-        "meda_id" = "ret_meda_id"
-      ),
+      by = c("record_id", "meda_id" = "ret_meda_id"),
       na_matches = "never",
       relationship = "many-to-many"
-    ) |>
-    dplyr::distinct()
+    )
 
-  merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku_retrolektive <- merged_matching_ret_data |>
-    rbind(merged_not_matching_ret_data) |>
+  linked <- dplyr::bind_rows(merged_matching_ret_data, merged_not_matching_ret_data)
+  ambiguous_ret <- findAmbiguousWardLinks(linked, "ret_id")
+  ambiguous_context <- linked |>
+    dplyr::semi_join(ambiguous_ret, by = c("record_id", "ret_id")) |>
+    reportingCaseContext("ret_id")
+  linked <- linked |>
+    dplyr::anti_join(ambiguous_ret, by = c("record_id", "ret_id")) |>
+    dplyr::bind_rows(
+      linked |>
+        dplyr::semi_join(ambiguous_ret, by = c("record_id", "ret_id")) |>
+        dplyr::select(dplyr::all_of(names(merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku)))
+    )
+
+  unresolved <- retrolektive_mrpbewertung_fe_table |>
+    dplyr::filter(!is.na(ret_id)) |>
+    dplyr::anti_join(linked, by = c("record_id", "ret_id")) |>
+    dplyr::left_join(
+      dplyr::mutate(ambiguous_ret, ambiguous = TRUE),
+      by = c("record_id", "ret_id")
+    ) |>
+    dplyr::left_join(ambiguous_context, by = c("record_id", "ret_id"), na_matches = "never") |>
+    dplyr::distinct(record_id, ret_id, .keep_all = TRUE) |>
+    dplyr::mutate(
+      processing_exclusion_reason = addProcessingExclusionReason(
+        existing = NA_character_,
+        reason = dplyr::if_else(
+          dplyr::coalesce(ambiguous, FALSE), "ambiguous_ret_ward_link", "unresolved_ret_meda_id"
+        ),
+        level = "sub_encounter",
+        type = "linkage_issues"
+      )
+    ) |>
+    dplyr::select(-ambiguous)
+
+  merged_fe_pat_fall_meda_table_with_enc_id_mrp_doku_retrolektive <- linked |>
+    dplyr::bind_rows(unresolved) |>
     dplyr::distinct() |>
     dplyr::arrange(record_id, meda_dat, mrp_id, ret_id)
 

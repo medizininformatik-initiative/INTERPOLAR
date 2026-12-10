@@ -1,7 +1,6 @@
 library(etlutils)
 library(cds2db)
 library(dataprocessor)
-library(db2frontend)
 
 etlutils::setProcess("DataImport")
 .data_import_env <- new.env() # save Variables which should not be deleted in StartCDSToolChain$resetMemory()
@@ -19,8 +18,8 @@ skipPreviousDataImport <- function() {
   for (arg in args) {
     if (arg %in% c("--skipPreviousRun")) {
       skip <- TRUE
-    } else if (!arg %in% c("--ignoreNewerDBVersion")) {
-      stop("Unknown argument: ", arg, "\nAllowed arguments: --skipPreviousRun, --ignoreNewerDBVersion")
+    } else if (!arg %in% c("--ignoreNewerDBVersion", "--withoutRedcap")) {
+      stop("Unknown argument: ", arg, "\nAllowed arguments: --skipPreviousRun, --ignoreNewerDBVersion, --withoutRedcap")
     }
   }
   skip

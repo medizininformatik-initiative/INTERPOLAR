@@ -1,0 +1,16 @@
+# Set both snapshot database names. Other connection values inherit from
+# cds_hub_db_config.toml and can be overridden inside either source section.
+
+[sources.regular]
+DB_NAME = ""
+# DB_HOST = ""
+# DB_PORT = 5432
+# DB_DATAPROCESSOR_USER = ""
+# DB_DATAPROCESSOR_PASSWORD = ""
+
+[sources.broad_consent]
+DB_NAME = ""
+# DB_HOST = ""
+# DB_PORT = 5432
+# DB_DATAPROCESSOR_USER = ""
+# DB_DATAPROCESSOR_PASSWORD = ""

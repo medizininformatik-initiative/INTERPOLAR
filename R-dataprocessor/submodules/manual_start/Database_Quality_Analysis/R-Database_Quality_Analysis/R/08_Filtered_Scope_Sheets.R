@@ -351,17 +351,6 @@ createFilteredScopeFhirSheet <- function(
     }
   }
 
-  for (count_column in DATABASE_QUALITY_ANALYSIS_COUNT_COLUMNS) {
-    if (!count_column %in% names(sheet)) {
-      next
-    }
-    data.table::set(
-      sheet,
-      i = which(!is.na(sheet[[count_column]]) & sheet[[count_column]] == 0L),
-      j = count_column,
-      value = NA_integer_
-    )
-  }
   sheet
 }
 
@@ -373,7 +362,8 @@ createFilteredScopeResourceDetailSheet <- function(
   result,
   config,
   detail_config,
-  query_fun = etlutils::dbGetReadOnlyQuery
+  query_fun = etlutils::dbGetReadOnlyQuery,
+  history_metadata = NULL
 ) {
   if (!isFilteredScopeSheetConfigured(detail_config$sheet_name, config)) {
     return(NULL)
@@ -424,7 +414,7 @@ createFilteredScopeResourceDetailSheet <- function(
     config,
     detail_config,
     query_fun = query_fun,
-    row_filter_condition = row_filter_condition
+    row_filter_condition = row_filter_condition, history_metadata = history_metadata
   )
 }
 
@@ -435,7 +425,8 @@ createFilteredScopeResourceDetailSheets <- function(
   metadata,
   result,
   config,
-  query_fun = etlutils::dbGetReadOnlyQuery
+  query_fun = etlutils::dbGetReadOnlyQuery,
+  history_metadata = NULL
 ) {
   sheets <- list()
   resource_detail_sheets <- config$resource_detail_sheets
@@ -449,7 +440,7 @@ createFilteredScopeResourceDetailSheets <- function(
       result,
       config,
       detail_config,
-      query_fun = query_fun
+      query_fun = query_fun, history_metadata = history_metadata
     )
     if (!is.null(detail_sheet) && nrow(detail_sheet)) {
       sheets[[getFilteredScopeSheetName(detail_config$sheet_name, config)]] <- detail_sheet
