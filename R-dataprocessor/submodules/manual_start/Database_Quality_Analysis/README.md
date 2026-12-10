@@ -16,8 +16,14 @@ docker compose run --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcess
 
 The main configuration is
 `R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/database_quality_analysis_config.toml`.
-Set `DB_NAME` in this project's `database.toml` to the pseudonymized snapshot
-database. Other connection values are inherited from the normal database
+Set `DB_NAME` under `[sources.regular]` and `[sources.broad_consent]` in this project's
+`database.toml` to the corresponding snapshot names. Each source produces its own report.
+With no database argument, DQA runs each source with a configured database name.
+With database arguments, it runs exactly the supplied sources, also in a batch.
+Use `db-name=<database>` for Regular, `broad-consent-db-name=<database>` for Broad Consent,
+or pass both. To select a source by its configured name, append `database-source=regular`
+or `database-source=broad_consent` to the standalone command.
+Other connection values are inherited from the normal database
 configuration. Non-empty values in `database.toml` override them; missing or
 empty optional values leave them unchanged. The repository Compose configuration
 mounts `manual_start` into `r-env`, including this file, the DQA code and its
@@ -59,27 +65,31 @@ snapshot-type requirement, not missing database objects or invalid credentials.
 
 ## Output Files
 
-After a successful run, open `Database_Quality_Analysis_<run-context>.zip` in
+After a successful run, open `DQA_<run-context>.zip` in
 `outputGlobal/dataprocessor/`. The run context identifies the start time,
 toolchain version and data source. With the default configuration the ZIP contains:
 
-- `Database_Quality_Analysis_Count_Summary_<analysis-start>_<run-context>.xlsx` with
+- `Count_Summary_<source>.xlsx` with
   availability counts.
 - `Value_Summary/` with
   value summary CSVs under `FHIR/` and `Frontend/`.
 - `Code_Summary/` with
   resource CSVs under `Codes/` and `Codes_no_version/` and a `README.txt`.
   Positive counts below five appear as `<5`.
-- `run_summary.csv` and `SHA256SUMS` with the run status and file checksums.
+- `README.txt` as a guide to the archive, `run_summary.csv` with local step times and status,
+  and `SHA256SUMS` with the file checksums.
 
 Across the global workbook and summary CSVs, counts from 1 to 4 appear as `<5`.
+The workbook shows first and last timestamps only when at least five distinct
+resources in the selected group have both a value for the field and the corresponding timestamp.
+In `Metadata`, the number of tables and report rows per table family is exact.
 Measured zeros appear as `0`; unavailable counts are blank. This also applies to the
 combined count of rare values in `VALUE_COUNTS`.
 
 For the exact code counts and statistics, open the identically named ZIP
 in `outputLocal/dataprocessor/reports/`. It contains the local `Code_Summary/` folder,
 `run_summary.csv` and `SHA256SUMS`. The console log is in
-`outputLocal/dataprocessor/log/database-quality-analysis-console.log`.
+`outputLocal/dataprocessor/log/`.
 
 ## Progress logs and long-running queries
 
@@ -135,6 +145,8 @@ The workbook can contain these sheets:
   per configured encounter class.
 - `FHIR Encounter <suffix>`: optional filtered variant of the encounter detail
   sheet, for example `FHIR Encounter INTERPOLAR`.
+- `Code System Coverage`: counts distinct resource IDs by code system combination.
+  The legend at the bottom of `Sheet Description` explains its columns and values.
 - `Metadata`: technical run metadata such as analysis start/end, duration and
   row counts. Connection details such as host, port, database name and user are
   intentionally not written.
@@ -142,6 +154,33 @@ The workbook can contain these sheets:
 Filtered-scope sheets are enabled by `FILTERED_SCOPE_SHEET_NAMES`. The default
 INTERPOLAR scope is derived from `pids_per_ward` and `encounter`: scoped ward
 encounters are mapped to main encounter IDs and patient references.
+
+### Reading Code System Coverage
+
+Each `resource` is a FHIR resource type. Each ID counts once per case selection.
+The `combination` lists the systems with a complete Coding (system and code
+together) on that ID at the evaluated paths. For example, `LOINC + SNOMED`
+means that both systems were found. A further system outside the configured
+list for its path adds `Other system` to the combination.
+
+| Count column | Case selection in the database being analysed |
+| --- | --- |
+| `all` | All adult main cases |
+| `interpolar` | Adult main cases in the INTERPOLAR selection |
+
+Medication usage combines direct and referenced codes, including configured
+ingredient codes. Medication itself enters the selection through a reference
+from an eligible usage resource.
+
+If there is no complete Coding, `Unresolved reference` takes precedence when
+a medication reference cannot be resolved. Otherwise, `Incomplete coding only`
+means that at least one mapped Coding field is filled, and `No coding` means
+all evaluated Coding fields are empty.
+
+`Total` counts all eligible IDs of the resource type for each selection.
+A measured zero appears as `0`, one to four as `<5`, and an unavailable
+count as a blank cell. An `Unavailable` row indicates missing data required
+to evaluate that resource.
 
 ## Availability Columns
 
@@ -197,14 +236,18 @@ The default `FHIR Encounter` sheet uses the configured resource detail settings:
 `count class Andere` uses the special configured value `OTHER`. It counts
 non-empty class values outside the explicitly configured class values. Empty or
 missing class values are not counted as `Andere`. The configured system columns
-must match as well.
+must match as well. The import and FHIR last-updated ranges in each block use
+historical rows of that contact level. The INTERPOLAR sheet also applies its
+case selection to these ranges.
 
 ## Value Summary folder
 
 The value summary is calculated for the table families configured in
 `VALUE_SUMMARY_TABLE_FAMILIES`, by default `FHIR` and `Frontend`. The `Value_Summary/` folder stores CSV files below one folder per table family, for example
-`FHIR/observation.csv` and `Frontend/patient_fe.csv`. It is not
-calculated for other, detail or filtered-scope sheets.
+`FHIR/observation.csv` and `Frontend/patient_fe.csv`. Alongside `FHIR/encounter.csv`, the files
+`FHIR/encounter_einrichtungskontakt.csv`, `FHIR/encounter_abteilungskontakt.csv`
+and `FHIR/encounter_versorgungsstellenkontakt.csv` describe each configured
+contact level. They use the same columns and counting rules as the full table.
 
 The value summary is resource-ID based. Values are counted per distinct resource
 ID. If one resource ID contains the same value multiple times in the same
@@ -223,6 +266,11 @@ CSV columns:
 - `SE`: standard error for numeric and datetime columns.
 - `EMPTY`: number of distinct resource IDs where the column has no available
   value.
+
+In every global Value Summary, numeric and datetime statistics appear when at
+least five distinct resources have a value for that column within the reported
+group. Below five, all seven statistics fields are blank. Repeated rows of one
+resource count once toward this threshold.
 
 For text columns, frequent values are shown as `value: count`. Values whose
 resource-ID based count is below the suppression threshold are grouped into

@@ -193,7 +193,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     # table_name = "v_medikationsanalyse_fe"
     table_name = "v_medikationsanalyse_fe_last_version"
   ) |>
-    dplyr::select(-redcap_repeat_instance) |>
+    dplyr::rename(meda_repeat_instance = redcap_repeat_instance) |>
     dplyr::distinct() |>
     CheckMissingFallMedaId() |>
     CheckMissingMedaDat()
@@ -263,12 +263,14 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     # addFallIdAndStudienphase(fall_fe_table) |>
     ExpandProcessingExclusionReasonToAllEncounterLevels()
 
-  frontend_table <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
+  frontend_cases <- mergePatFeFallFe(patient_fe_table, fall_fe_table) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id"),
       variable_to_check = fall_fhir_main_enc_id,
       result_variable_name = "multiple_main_encounters_per_patient"
-    ) |>
+    )
+  contact_history <- medaContactHistory(frontend_cases, FHIR_table_with_ward_name_and_record_id)
+  frontend_table <- frontend_cases |>
     restrictToDefinedWards() |>
     calculateAge(
       main_enc_period_start = fall_aufn_dat,
@@ -282,7 +284,7 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
       result_variable_name = "multiple_wards_per_main_encounter"
     ) |>
     addVersorgungsstellenkontaktToFeData(FHIR_table_with_ward_name_and_record_id) |>
-    addMedaData(medikationsanalyse_fe_table) |>
+    addMedaData(medikationsanalyse_fe_table, contact_history) |>
     detectMultipleEntries(
       grouping_vars = c("pat_id"),
       variable_to_check = meda_id,
@@ -564,9 +566,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
         collapse = "; "
       ), ")"
     ),
-    footnote = c("Medication analysis and mrp counts: for only the first documented medication analysis of the first
-                 INTERPOLAR ward contact for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
+                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
+                 first completed analysis on that contact."),
     colnames = c("ward", colnames_reporting_counts, "encounters in FAS2_1")
   )
 
@@ -583,9 +585,9 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
         collapse = "; "
       ), ")"
     ),
-    footnote = c("Medication analysis and mrp counts: for only the first documented medication analysis of the first
-                 INTERPOLAR ward contact for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
+    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
+                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
+                 first completed analysis on that contact."),
     colnames = c("ward", "calendar week", colnames_reporting_counts, "encounters in FAS2_1")
   )
 

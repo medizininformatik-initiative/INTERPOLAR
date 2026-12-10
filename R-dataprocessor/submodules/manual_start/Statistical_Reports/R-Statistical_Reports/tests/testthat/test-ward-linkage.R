@@ -54,6 +54,17 @@ test_that("medication analyses require one distinct ward contact", {
 
   expect_identical(linked$fall_station, "A")
   expect_identical(ambiguous$fall_station, NA_character_)
+  expect_identical(ambiguous$fall_fhir_main_enc_id, "case1")
+  expect_identical(unmatched$pat_id, "patient1")
+  mrps <- tibble::tibble(record_id = "p1", mrp_meda_id = "overlap", mrp_id = "mrp1")
+  evaluations <- tibble::tibble(record_id = "p1", ret_meda_id = "overlap", ret_mrp_zuordnung1 = "mrp1", ret_id = "ret1")
+  evaluated <- result |>
+    addMRPDokuData(mrps) |>
+    addRetrolektiveMRPBewertungData(evaluations) |>
+    dplyr::filter(ret_id == "ret1")
+  expect_identical(evaluated$fall_fhir_main_enc_id, "case1")
+  expect_identical(evaluated$fall_station, NA_character_)
+  expect_identical(evaluated$mrp_id, "mrp1")
   expect_match(ambiguous$processing_exclusion_reason, "ambiguous_meda_ward_link")
   expect_identical(unmatched$fall_station, NA_character_)
   expect_match(unmatched$processing_exclusion_reason, "no_matching_ward_stay_period_information")
@@ -145,6 +156,8 @@ test_that("ward filtering cannot turn a different case into a medication analysi
   expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, NA_character_)
   expect_identical(dplyr::filter(result, mrp_id == "mrp1")$fall_station, NA_character_)
 
+  expect_true(is.na(dplyr::filter(result, meda_id == "excluded")$fall_fhir_main_enc_id))
+
   # An explicit reference must still match when the patient had only one eligible case.
   for (multiple_wards in c(FALSE, TRUE)) {
     single_case <- retained |>
@@ -157,4 +170,54 @@ test_that("ward filtering cannot turn a different case into a medication analysi
     expect_identical(dplyr::filter(result, meda_id == "included")$fall_station, "B")
     expect_identical(dplyr::filter(result, meda_id == "missing")$fall_station, "B")
   }
+})
+
+test_that("ward restriction retains cases with an unknown ward and drops explicit exclusions", {
+  testthat::local_mocked_bindings(extractVariablesListValues = function(...) "included", .package = "etlutils")
+  cases <- tibble::tibble(
+    fall_fhir_main_enc_id = c("in", "out", "missing", "blank", NA_character_),
+    fall_station = c("included", "excluded", NA_character_, "", NA_character_)
+  )
+  expect_warning(retained <- restrictToDefinedWards(cases), "fall_station")
+  expect_identical(retained$fall_fhir_main_enc_id, c("in", "missing", "blank"))
+  expect_identical(retained$fall_station, c("included", NA_character_, NA_character_))
+})
+
+test_that("a MedA on repeated stays on one ward requires a unique contact period", {
+  contacts <- tibble::tibble(
+    fall_id_cis = "case", fall_fhir_main_enc_id = "case",
+    fall_station = "B", enc_id = c("b1", "b2", "b3"),
+    enc_period_start = as.Date(c("2026-05-01", "2026-05-08", "2026-05-10")),
+    curated_enc_period_end = as.Date(c("2026-05-03", "2026-05-12", "2026-05-14")),
+    multiple_main_encounters_per_patient = FALSE, multiple_wards_per_main_encounter = FALSE,
+    processing_exclusion_reason = NA_character_
+  )
+  medas <- tibble::tibble(
+    fall_meda_id = "case", medikationsanalyse_complete = "Complete",
+    meda_id = c("first", "second", "gap", "overlap", "undated"), record_id = meda_id,
+    meda_dat = as.Date(c("2026-05-02", "2026-05-09", "2026-05-06", "2026-05-10", NA))
+  )
+  # Each case has the same three stays and one analysis.
+  contacts <- dplyr::cross_join(contacts, dplyr::distinct(medas, record_id)) |>
+    dplyr::mutate(pat_id = record_id)
+  testthat::local_mocked_bindings(extractVariablesListValues = function(...) "B", .package = "etlutils")
+  history <- medaContactHistory(contacts, dplyr::mutate(
+    contacts,
+    main_enc_id = fall_fhir_main_enc_id, ward_name = fall_station,
+    enc_type_code_Kontaktebene = "versorgungsstellenkontakt"
+  ))
+  result <- addMedaData(contacts, medas, history) |>
+    dplyr::filter(!is.na(meda_id)) |>
+    dplyr::arrange(meda_id)
+  expect_identical(result$meda_id, c("first", "gap", "overlap", "second", "undated"))
+  expect_identical(result$enc_id, c("b1", NA, NA, "b2", NA))
+  expect_identical(result$fall_station, c("B", NA, NA, "B", NA))
+  expect_true(all(result$fall_id_cis == "case"))
+
+  # An unknown end on the first stay could also cover the date on the second stay.
+  contacts$curated_enc_period_end[contacts$enc_id == "b1"] <- NA
+  uncertain <- addMedaData(contacts, dplyr::filter(medas, meda_id == "second")) |>
+    dplyr::filter(!is.na(meda_id))
+  expect_identical(uncertain$enc_id, NA_character_)
+  expect_identical(uncertain$fall_station, NA_character_)
 })

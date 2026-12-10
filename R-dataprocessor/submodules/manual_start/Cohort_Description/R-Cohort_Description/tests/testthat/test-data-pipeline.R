@@ -52,6 +52,10 @@ test_that("database preparation feeds case features without per-row resource rea
       pat_deceaseddatetime = "2025-01"
     ))
     expect_setequal(status_exclusion, c("planned", "cancelled", "entered-in-error"))
+    expect_setequal(additional_conditions, c(
+      "enc_type_system = 'http://fhir.de/CodeSystem/Kontaktebene'",
+      "enc_type_code = 'einrichtungskontakt'", "enc_class_code = 'IMP'"
+    ))
     data.table::data.table(
       enc_id = c("old", "case", "future"), enc_patient_ref = "Patient/p",
       enc_period_start = time + c(-100, 0, 100) * 86400

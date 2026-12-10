@@ -69,11 +69,11 @@ assignCohortPopulations <- function(cases, periods, timezone) {
     (is.na(discharge_limit) | (!is.na(hospital_end) & hospital_end < discharge_limit))]
   joined[, `:=`(fas1 = TRUE, fas22 = has_completed_ip_meda %in% TRUE)]
   joined[, fas21 := fas22 | (!is.na(ip_end) & as.numeric(difftime(ip_end, ip_start, units = "hours")) >= 168)]
-  joined[, fas3 := fas22 & has_qualifying_manual_mrp %in% TRUE]
+  joined[, fas3 := fas22 & has_qualifying_manual_mrp]
   joined[, `:=`(
-    fas4 = fas22 & has_reviewed_algorithmic_mrp %in% TRUE,
-    fas41 = fas22 & has_irrelevant_algorithmic_mrp %in% TRUE,
-    fas42 = fas22 & has_relevant_algorithmic_mrp %in% TRUE
+    fas4 = fas22 & has_reviewed_algorithmic_mrp,
+    fas41 = fas22 & has_irrelevant_algorithmic_mrp,
+    fas42 = fas22 & has_relevant_algorithmic_mrp
   )]
   joined
 }

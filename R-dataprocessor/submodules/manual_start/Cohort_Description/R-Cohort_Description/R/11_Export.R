@@ -9,64 +9,62 @@ cohortAssetDirectory <- function() {
   )
 }
 
+# Published CSV order and corresponding fields returned by summariseCohortValues().
+cohortResultFields <- c(
+  "Missing Information" = "missing_information", "N" = "N", "n" = "n", "Proportion (estimate)" = "proportion",
+  "Proportion (lower bound 95% CI)" = "ci_low", "Proportion (upper bound 95% CI)" = "ci_high",
+  "Median" = "median", "Q1" = "q1", "Q3" = "q3", "Mean" = "mean", "SD" = "sd", "Minimum" = "min", "Maximum" = "max"
+)
+
 #' Read row labels and calculation assignments from the expanded cohort worksheet
 #' @param directory Template directory containing the Excel workbook.
 #' @return Labels, column headers and the calculation specification.
-readCohortTemplate <- function(directory = cohortAssetDirectory()) {
-  files <- list.files(directory, pattern = "[.]xlsx$", full.names = TRUE, ignore.case = TRUE)
-  files <- files[file_test("-f", files)]
-  if (!length(files)) stop("No Excel cohort template found in ", directory, call. = FALSE)
-  sheet <- openxlsx::read.xlsx(
-    files[1L],
-    sheet = "IP-weit (lokal expandiert)",
-    colNames = FALSE, skipEmptyRows = FALSE, skipEmptyCols = FALSE
-  )
-  mapping_columns <- 24:26
+readCohortTemplate <- function(directory = file.path(cohortAssetDirectory(), "viewer")) {
+  workbook <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
+  assets <- if (is.na(workbook)) cohortAssetDirectory() else dirname(dirname(workbook))
+  sys.source(file.path(assets, "select-cohort-template.R"), envir = environment())
+  if (is.na(workbook)) workbook <- selectCohortTemplate(directory)
+  result_headers <- names(cohortResultFields)
   mapping_headers <- c("Metric ID", "Gender group", "Age group")
-  if (
-    is.null(sheet) || nrow(sheet) < 5L || ncol(sheet) < max(mapping_columns) ||
-    !identical(unname(unlist(sheet[4L, mapping_columns])), mapping_headers)
-  ) {
-    stop("Missing calculation columns on the expanded sheet in ", files[1L], call. = FALSE)
-  }
-  markers <- as.matrix(sheet[2:14])
+  sheet <- readCohortSheet(workbook, "IP-weit (lokal expandiert)", c("Characteristic", result_headers, mapping_headers))
+  markers <- as.matrix(sheet[result_headers])
   invalid_markers <- which(row(markers) > 4L & !is.na(markers) & markers != "x" & markers != "–", arr.ind = TRUE)
   if (nrow(invalid_markers)) {
-    cell <- paste0(LETTERS[invalid_markers[1L, "col"] + 1L], invalid_markers[1L, "row"])
-    stop("Invalid result marker in Excel cell ", cell, " in ", files[1L], call. = FALSE)
+    cell <- paste0(openxlsx::int2col(match(colnames(markers)[invalid_markers[1L, "col"]], names(sheet))), invalid_markers[1L, "row"])
+    stop("Invalid result marker in Excel cell ", cell, " in ", workbook, call. = FALSE)
   }
   marked <- !is.na(markers) & markers == "x"
   rows <- unname(which(rowSums(marked) > 0L))
-  mapping <- sheet[mapping_columns]
+  mapping <- sheet[mapping_headers]
   assigned_rows <- which(rowSums(!is.na(mapping)) > 0L)
   unmarked_rows <- setdiff(assigned_rows[assigned_rows > 4L], rows)
   if (length(unmarked_rows)) {
-    stop("Calculation assignment without a result marker at Excel row ", unmarked_rows[1L], " in ", files[1L], call. = FALSE)
+    stop("Calculation assignment without a result marker at Excel row ", unmarked_rows[1L], " in ", workbook, call. = FALSE)
   }
   mapping <- mapping[rows, , drop = FALSE]
-  minimum <- c(1L, 0L, 0L)
-  maximum <- c(.Machine$integer.max, 3L, 3L)
-  for (i in seq_along(mapping)) {
-    values <- suppressWarnings(as.numeric(mapping[[i]]))
-    invalid <- which(!is.finite(values) | values != trunc(values) | values < minimum[i] | values > maximum[i])
+  minimum <- c(`Metric ID` = 1L, `Gender group` = 0L, `Age group` = 0L)
+  maximum <- c(`Metric ID` = .Machine$integer.max, `Gender group` = 3L, `Age group` = 3L)
+  for (field in mapping_headers) {
+    values <- suppressWarnings(as.numeric(mapping[[field]]))
+    invalid <- which(!is.finite(values) | values != trunc(values) | values < minimum[[field]] | values > maximum[[field]])
     if (length(invalid)) {
-      stop("Invalid ", mapping_headers[i], " at Excel row ", rows[invalid[1L]], " in ", files[1L],
-        ". Expected an integer from ", minimum[i], " to ", maximum[i], ".",
+      stop("Invalid ", field, " at Excel row ", rows[invalid[1L]], " in ", workbook,
+        ". Expected an integer from ", minimum[[field]], " to ", maximum[[field]], ".",
         call. = FALSE
       )
     }
-    mapping[[i]] <- as.integer(values)
+    mapping[[field]] <- as.integer(values)
   }
-  labels <- trimws(sheet[[1L]], which = "right")
+  labels <- trimws(sheet[["Characteristic"]], which = "right")
   labels[is.na(labels)] <- ""
   list(
     labels = labels,
-    headers = c(labels[1L], unname(unlist(sheet[4L, 2:14]))),
+    headers = c(labels[1L], result_headers),
     specification = data.table::data.table(
       excel_row = rows,
-      metric_row = mapping[[1L]],
-      gender_group = mapping[[2L]],
-      age_group = mapping[[3L]],
+      metric_row = mapping[["Metric ID"]],
+      gender_group = mapping[["Gender group"]],
+      age_group = mapping[["Age group"]],
       mask = do.call(paste0, as.data.frame(1L * marked[rows, , drop = FALSE]))
     )
   )
@@ -111,8 +109,9 @@ calculateCohortCells <- function(cases, specification) {
     } else if (row %in% 365:372) {
       locations <- c("before_first_ip", "first_ip", "after_subsequent_ip", "after_non_ip")
       location <- locations[row - if (mrp_total) 368L else 364L]
-      values <- data.table::fifelse(cases$first_meda_location %in% location, cases$first_meda_mrps, 0L)
-      if (!mrp_total) values <- values > 0L
+      in_location <- cases$first_meda_location %in% location
+      values <- if (mrp_total) data.table::fifelse(in_location, cases$first_meda_mrps, 0L)
+      else in_location & cases$first_meda_has_mrp
     } else {
       column <- paste0("m", row)
       if (!column %in% names(cases)) stop("No calculation for local specification row ", row)
@@ -122,10 +121,10 @@ calculateCohortCells <- function(cases, specification) {
     summary <- summariseCohortValues(values[selected], cases$patient_id[selected], seed = 1260L)
     if (mrp_total) summary[, n := sum(values[selected])]
     mask <- strsplit(spec$mask, "", fixed = TRUE)[[1]] == "1"
-    if (length(mask) != 13L) stop("Invalid template result mask.")
+    if (length(mask) != length(cohortResultFields)) stop("Invalid template result mask.")
     results[[i]] <- data.table::data.table(
       address = paste0(LETTERS[2:14][mask], spec$excel_row),
-      value = as.numeric(summary[1, which(mask), with = FALSE])
+      value = as.numeric(summary[, unname(cohortResultFields[mask]), with = FALSE])
     )
   }
   data.table::rbindlist(results)
@@ -143,9 +142,10 @@ writeCohortCsv <- function(template, date_rows, cells, destination, timezone) {
   rows <- as.integer(sub("^[A-Z]+", "", cells$address))
   columns <- match(substr(cells$address, 1L, 1L), LETTERS[2:14])
   values <- as.character(cells$value)
-  counts <- columns <= 3L
+  field <- unname(cohortResultFields[columns])
+  counts <- field %in% c("missing_information", "N", "n")
   values[counts] <- maskCohortCounts(cells$value[counts])
-  dates <- rows %in% date_rows & columns %in% c(7:10, 12:13) & is.finite(cells$value)
+  dates <- rows %in% date_rows & field %in% c("median", "q1", "q3", "mean", "min", "max") & is.finite(cells$value)
   values[dates] <- format(
     as.POSIXct((cells$value[dates] - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),
     "%Y-%m-%d %H:%M:%S",

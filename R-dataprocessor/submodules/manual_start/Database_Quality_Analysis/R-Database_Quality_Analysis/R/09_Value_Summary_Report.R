@@ -222,7 +222,7 @@ createValueSummaryRow <- function(table_metadata, column_name, value_type) {
 #' Build the text value summary query
 #'
 #' Builds a resource-based text value count query for one table batch.
-buildTextValueSummaryQuery <- function(table_metadata, data_columns, resource_id_column) {
+buildTextValueSummaryQuery <- function(table_metadata, data_columns, resource_id_column, row_filter_condition = NA_character_) {
   missing_columns <- setdiff(data_columns, table_metadata$COLUMN_NAME)
   if (length(missing_columns)) {
     stop(
@@ -268,7 +268,7 @@ buildTextValueSummaryQuery <- function(table_metadata, data_columns, resource_id
     "WITH source_rows AS MATERIALIZED (SELECT CASE WHEN ", resource_id_ref,
     " IS NOT NULL THEN DENSE_RANK() OVER (ORDER BY ", resource_id_ref,
     " NULLS LAST) END AS resource_key, ", paste(source_projections, collapse = ", "),
-    " FROM ", table_ref, " s), ",
+    " FROM ", table_ref, " s", getOptionalWhereClause(row_filter_condition), "), ",
     "resource_total AS (SELECT COALESCE(MAX(resource_key), 0) AS total FROM source_rows), ",
     "value_counts AS MATERIALIZED (SELECT v.column_id, v.value, ",
     "COUNT(DISTINCT s.resource_key) AS count, GROUPING(v.value) AS is_total ",
@@ -372,7 +372,8 @@ buildValueSummaryAggregateQuery <- function(
   table_metadata,
   data_columns,
   resource_id_column,
-  get_expressions_fun
+  get_expressions_fun,
+  row_filter_condition = NA_character_
 ) {
   missing_columns <- setdiff(data_columns, table_metadata$COLUMN_NAME)
   if (length(missing_columns)) {
@@ -424,7 +425,7 @@ buildValueSummaryAggregateQuery <- function(
       "\nFROM ",
       table_ref,
       " ",
-      quoteIdentifier(table_alias)
+      quoteIdentifier(table_alias), getOptionalWhereClause(row_filter_condition)
     ),
     alias_map = data.table::rbindlist(alias_rows, use.names = TRUE)
   )
@@ -433,14 +434,20 @@ buildValueSummaryAggregateQuery <- function(
 #' Build statistic value summary query
 #'
 #' Builds min, max, average, standard error and quantile summaries.
-buildStatisticValueSummaryQuery <- function(table_metadata, data_columns, value_type, resource_id_column) {
+buildStatisticValueSummaryQuery <- function(table_metadata, data_columns, value_type, resource_id_column, row_filter_condition = NA_character_) {
   buildValueSummaryAggregateQuery(
     table_metadata,
     data_columns,
     resource_id_column,
+    row_filter_condition = row_filter_condition,
     get_expressions_fun = function(column_ref, resource_id_ref) {
       filled_condition <- paste0(column_ref, " IS NOT NULL")
       expressions <- getStatisticSummaryExpressions(column_ref, value_type, filled_condition)
+      # Repeated rows for one resource must not release statistics for a small group.
+      filled_resources <- paste0("COUNT(DISTINCT NULLIF(", resource_id_ref, "::text, '')) FILTER (WHERE ", filled_condition, ")")
+      expressions <- lapply(expressions, function(expression) {
+        paste0("CASE WHEN ", filled_resources, " >= 5 THEN ", expression, " END")
+      })
       expressions$DISTINCT_VALUES <- paste0(
         "COUNT(DISTINCT ",
         column_ref,
@@ -465,11 +472,12 @@ buildStatisticValueSummaryQuery <- function(table_metadata, data_columns, value_
 #' Build suppressed value summary query
 #'
 #' Builds distinct-value and empty counts without exposing individual values.
-buildSuppressedValueSummaryQuery <- function(table_metadata, data_columns, resource_id_column) {
+buildSuppressedValueSummaryQuery <- function(table_metadata, data_columns, resource_id_column, row_filter_condition = NA_character_) {
   buildValueSummaryAggregateQuery(
     table_metadata,
     data_columns,
     resource_id_column,
+    row_filter_condition = row_filter_condition,
     get_expressions_fun = function(column_ref, resource_id_ref) {
       filled_condition <- paste0(
         column_ref,
@@ -570,187 +578,200 @@ createValueSummaryReports <- function(
   config = list(count_batch_size = 100),
   query_fun = etlutils::dbGetReadOnlyQuery
 ) {
-  value_summary_table_families <- getValueSummaryTableFamilies(config)
-  metadata <- metadata[TABLE_FAMILY %in% value_summary_table_families]
-  table_names <- unique(metadata$TABLE_NAME)
+  metadata <- metadata[TABLE_FAMILY %in% getValueSummaryTableFamilies(config)]
+  result <- list()
+  for (table_name in unique(metadata$TABLE_NAME)) {
+    table_metadata <- metadata[TABLE_NAME == table_name][order(ORDINAL_POSITION)]
+    filters <- stats::setNames(NA_character_, table_name)
+    for (detail in config$resource_detail_sheets) {
+      if (
+        !identical(detail$table_name, table_name) ||
+        !all(c(detail$row_group_system_column, detail$row_group_value_column) %in% table_metadata$COLUMN_NAME)) next
+        for (value in unname(detail$row_group_values)
+      ) {
+        filters[[paste(table_name, value, sep = "_")]] <- getDetailRowGroupCondition(detail, value)
+      }
+    }
+    for (report_name in names(filters)) {
+      result[[report_name]] <- createTableValueSummary(table_metadata, config, query_fun, filters[[report_name]])
+    }
+  }
+  result
+}
+
+createTableValueSummary <- function(table_metadata, config, query_fun, row_filter_condition) {
+  table_name <- table_metadata$TABLE_NAME[[1L]]
   count_batch_size <- config$value_summary_column_batch_size
   if (is.null(count_batch_size)) count_batch_size <- if (is.null(config$count_batch_size)) 100L else config$count_batch_size
   count_batch_size <- validatePositiveIntegerConfig(count_batch_size, "VALUE_SUMMARY_COLUMN_BATCH_SIZE")
-  result <- list()
+  table_start_time <- Sys.time()
+  table_metadata[, VALUE_TYPE := vapply(DATA_TYPE, getValueSummaryType, character(1))]
+  table_metadata[, SUPPRESS_VALUES := vapply(
+    COLUMN_NAME,
+    shouldSuppressValueSummaryValues,
+    logical(1),
+    table_family = table_metadata$TABLE_FAMILY[[1]],
+    config = config
+  )]
+  resource_id_column <- getValueSummaryResourceIdColumn(table_metadata, config)
+  data_columns <- table_metadata$COLUMN_NAME
+  column_batches <- split(data_columns, ceiling(seq_along(data_columns) / count_batch_size))
+  table_rows <- list()
 
-  for (table_name in table_names) {
-    table_start_time <- Sys.time()
-    table_metadata <- metadata[TABLE_NAME == table_name][order(ORDINAL_POSITION)]
-    table_metadata[, VALUE_TYPE := vapply(DATA_TYPE, getValueSummaryType, character(1))]
-    table_metadata[, SUPPRESS_VALUES := vapply(
-      COLUMN_NAME,
-      shouldSuppressValueSummaryValues,
-      logical(1),
-      table_family = table_metadata$TABLE_FAMILY[[1]],
-      config = config
-    )]
-    resource_id_column <- getValueSummaryResourceIdColumn(table_metadata, config)
-    data_columns <- table_metadata$COLUMN_NAME
-    column_batches <- split(data_columns, ceiling(seq_along(data_columns) / count_batch_size))
-    table_rows <- list()
+  logProgress(
+    "Value summary for table ",
+    table_name,
+    " (",
+    table_metadata$TABLE_FAMILY[[1]],
+    "): ",
+    formatCountLabel(length(data_columns), "column"),
+    ", ",
+    formatCountLabel(length(column_batches), "batch", "batches"),
+    "."
+  )
 
-    logProgress(
-      "Value summary for table ",
-      table_name,
-      " (",
-      table_metadata$TABLE_FAMILY[[1]],
-      "): ",
-      formatCountLabel(length(data_columns), "column"),
-      ", ",
-      formatCountLabel(length(column_batches), "batch", "batches"),
-      "."
+  if (is.na(resource_id_column)) {
+    table_rows[[length(table_rows) + 1L]] <- data.table::rbindlist(
+      lapply(data_columns, function(column_name) {
+        column_metadata <- table_metadata[COLUMN_NAME == column_name][1]
+        createValueSummaryRow(table_metadata, column_name, column_metadata$VALUE_TYPE)
+      }),
+      use.names = TRUE
     )
+  } else {
+    for (batch_index in seq_along(column_batches)) {
+      data_column_batch <- column_batches[[batch_index]]
+      batch_metadata <- table_metadata[COLUMN_NAME %in% data_column_batch]
+      if (length(column_batches) > 1L) {
+        logProgress(
+          "Value summary for table ",
+          table_name,
+          ": batch ",
+          batch_index,
+          "/",
+          length(column_batches),
+          " with ",
+          formatCountLabel(length(data_column_batch), "column"),
+          "."
+        )
+      }
 
-    if (is.na(resource_id_column)) {
-      table_rows[[length(table_rows) + 1L]] <- data.table::rbindlist(
-        lapply(data_columns, function(column_name) {
-          column_metadata <- table_metadata[COLUMN_NAME == column_name][1]
-          createValueSummaryRow(table_metadata, column_name, column_metadata$VALUE_TYPE)
-        }),
-        use.names = TRUE
-      )
-    } else {
-      for (batch_index in seq_along(column_batches)) {
-        data_column_batch <- column_batches[[batch_index]]
-        batch_metadata <- table_metadata[COLUMN_NAME %in% data_column_batch]
-        if (length(column_batches) > 1L) {
-          logProgress(
-            "Value summary for table ",
-            table_name,
-            ": batch ",
-            batch_index,
-            "/",
-            length(column_batches),
-            " with ",
-            formatCountLabel(length(data_column_batch), "column"),
-            "."
-          )
-        }
-
-        suppressed_columns <- batch_metadata[VALUE_TYPE == "text" & SUPPRESS_VALUES == TRUE, COLUMN_NAME]
-        if (length(suppressed_columns)) {
-          suppressed_query <- buildSuppressedValueSummaryQuery(
-            table_metadata,
-            suppressed_columns,
-            resource_id_column
-          )
-          suppressed_result <- runLoggedQuery(
-            suppressed_query$query,
-            query_fun = query_fun, config = config,
-            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "suppressed text"),
-            lock_id = getDatabaseQualityAnalysisLockId(
-              config,
-              paste0(
-                "calculate database quality analysis suppressed value summary for ",
-                table_name,
-                " batch ",
-                batch_index
-              )
+      suppressed_columns <- batch_metadata[VALUE_TYPE == "text" & SUPPRESS_VALUES == TRUE, COLUMN_NAME]
+      if (length(suppressed_columns)) {
+        suppressed_query <- buildSuppressedValueSummaryQuery(
+          table_metadata,
+          suppressed_columns,
+          resource_id_column, row_filter_condition
+        )
+        suppressed_result <- runLoggedQuery(
+          suppressed_query$query,
+          query_fun = query_fun, config = config,
+          label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "suppressed text"),
+          lock_id = getDatabaseQualityAnalysisLockId(
+            config,
+            paste0(
+              "calculate database quality analysis suppressed value summary for ",
+              table_name,
+              " batch ",
+              batch_index
             )
           )
-          suppressed_result <- data.table::as.data.table(suppressed_result)
-          table_rows[[length(table_rows) + 1L]] <- summariseSuppressedValueSummary(
-            suppressed_result,
-            suppressed_query$alias_map,
-            table_metadata,
-            suppressed_columns
-          )
-        }
+        )
+        suppressed_result <- data.table::as.data.table(suppressed_result)
+        table_rows[[length(table_rows) + 1L]] <- summariseSuppressedValueSummary(
+          suppressed_result,
+          suppressed_query$alias_map,
+          table_metadata,
+          suppressed_columns
+        )
+      }
 
-        text_columns <- batch_metadata[VALUE_TYPE == "text" & SUPPRESS_VALUES == FALSE, COLUMN_NAME]
-        if (length(text_columns)) {
-          text_query <- buildTextValueSummaryQuery(
-            table_metadata,
-            text_columns,
-            resource_id_column
-          )
-          text_counts <- runLoggedQuery(
-            text_query,
-            query_fun = query_fun, config = config,
-            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "text"),
-            lock_id = getDatabaseQualityAnalysisLockId(
-              config,
-              paste0(
-                "calculate database quality analysis text value summary for ",
-                table_name,
-                " batch ",
-                batch_index
-              )
+      text_columns <- batch_metadata[VALUE_TYPE == "text" & SUPPRESS_VALUES == FALSE, COLUMN_NAME]
+      if (length(text_columns)) {
+        text_query <- buildTextValueSummaryQuery(
+          table_metadata,
+          text_columns,
+          resource_id_column, row_filter_condition
+        )
+        text_counts <- runLoggedQuery(
+          text_query,
+          query_fun = query_fun, config = config,
+          label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", "text"),
+          lock_id = getDatabaseQualityAnalysisLockId(
+            config,
+            paste0(
+              "calculate database quality analysis text value summary for ",
+              table_name,
+              " batch ",
+              batch_index
             )
           )
-          text_counts <- data.table::as.data.table(text_counts)
-          table_rows[[length(table_rows) + 1L]] <- summariseTextValueCounts(
-            text_counts,
-            table_metadata,
-            text_columns
-          )
-        }
+        )
+        text_counts <- data.table::as.data.table(text_counts)
+        table_rows[[length(table_rows) + 1L]] <- summariseTextValueCounts(
+          text_counts,
+          table_metadata,
+          text_columns
+        )
+      }
 
-        for (value_type in c("numeric", "datetime")) {
-          statistic_columns <- batch_metadata[VALUE_TYPE == value_type, COLUMN_NAME]
-          if (!length(statistic_columns)) {
-            next
-          }
-          statistic_query <- buildStatisticValueSummaryQuery(
-            table_metadata,
-            statistic_columns,
-            value_type,
-            resource_id_column
-          )
-          statistic_result <- runLoggedQuery(
-            statistic_query$query,
-            query_fun = query_fun, config = config,
-            label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", value_type),
-            lock_id = getDatabaseQualityAnalysisLockId(
-              config,
-              paste0(
-                "calculate database quality analysis ",
-                value_type,
-                " value summary for ",
-                table_name,
-                " batch ",
-                batch_index
-              )
+      for (value_type in c("numeric", "datetime")) {
+        statistic_columns <- batch_metadata[VALUE_TYPE == value_type, COLUMN_NAME]
+        if (!length(statistic_columns)) {
+          next
+        }
+        statistic_query <- buildStatisticValueSummaryQuery(
+          table_metadata,
+          statistic_columns,
+          value_type,
+          resource_id_column, row_filter_condition
+        )
+        statistic_result <- runLoggedQuery(
+          statistic_query$query,
+          query_fun = query_fun, config = config,
+          label = paste0("Value summary ", table_name, ": batch ", batch_index, "/", length(column_batches), "; ", value_type),
+          lock_id = getDatabaseQualityAnalysisLockId(
+            config,
+            paste0(
+              "calculate database quality analysis ",
+              value_type,
+              " value summary for ",
+              table_name,
+              " batch ",
+              batch_index
             )
           )
-          statistic_result <- data.table::as.data.table(statistic_result)
-          table_rows[[length(table_rows) + 1L]] <- summariseStatisticValues(
-            statistic_result,
-            statistic_query$alias_map,
-            table_metadata,
-            statistic_columns,
-            value_type
-          )
-        }
+        )
+        statistic_result <- data.table::as.data.table(statistic_result)
+        table_rows[[length(table_rows) + 1L]] <- summariseStatisticValues(
+          statistic_result,
+          statistic_query$alias_map,
+          table_metadata,
+          statistic_columns,
+          value_type
+        )
       }
     }
-
-    if (length(table_rows)) {
-      table_rows <- lapply(table_rows, normalizeValueSummaryColumnClasses)
-      table_result <- data.table::rbindlist(table_rows, use.names = TRUE, fill = TRUE)
-      table_result[, ORDINAL_POSITION := match(COLUMN_NAME, table_metadata$COLUMN_NAME)]
-      data.table::setorder(table_result, ORDINAL_POSITION)
-      table_result[, ORDINAL_POSITION := NULL]
-      data.table::setcolorder(table_result, DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_COLUMNS)
-      attr(table_result, "table_family") <- table_metadata$TABLE_FAMILY[[1]]
-      result[[table_name]] <- table_result
-    }
-
-    logProgress(
-      "Finished value summary for table ",
-      table_name,
-      " in ",
-      formatDuration(table_start_time),
-      "."
-    )
   }
 
-  result
+  if (length(table_rows)) {
+    table_rows <- lapply(table_rows, normalizeValueSummaryColumnClasses)
+    table_result <- data.table::rbindlist(table_rows, use.names = TRUE, fill = TRUE)
+    table_result[, ORDINAL_POSITION := match(COLUMN_NAME, table_metadata$COLUMN_NAME)]
+    data.table::setorder(table_result, ORDINAL_POSITION)
+    table_result[, ORDINAL_POSITION := NULL]
+    data.table::setcolorder(table_result, DATABASE_QUALITY_ANALYSIS_VALUE_SUMMARY_COLUMNS)
+    attr(table_result, "table_family") <- table_metadata$TABLE_FAMILY[[1]]
+  }
+
+  logProgress(
+    "Finished value summary for table ",
+    table_name,
+    " in ",
+    formatDuration(table_start_time),
+    "."
+  )
+  table_result
 }
 
 #' Sanitize a value summary file name

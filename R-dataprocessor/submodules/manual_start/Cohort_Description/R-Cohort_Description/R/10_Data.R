@@ -139,7 +139,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     validations <- merge(validations, record_ids, by = "record_id", sort = FALSE)
     cases <- calculateCohortMedAFeatures(
       cases, analyses, contacts, validations,
-      loadCohortAlgorithmicReviews(record_ids)
+      loadCohortAlgorithmicReviews(record_ids),
+      diagnostic_dir = prepared$meda_diagnostic_dir
     )
   })
   runCohortStep("Load and count historical hospital cases", {
@@ -148,7 +149,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
       unique(cases$patient_id),
       status_exclusion = cohortExcludedEncounterStatuses(),
       additional_conditions = c(
-        "enc_type_code = 'fallkontakt'", "enc_class_code IN ('IMP', 'ACUTE', 'NONAC')"
+        "enc_type_system = 'http://fhir.de/CodeSystem/Kontaktebene'",
+        "enc_type_code = 'einrichtungskontakt'", "enc_class_code = 'IMP'"
       )
     )
     history[, `:=`(

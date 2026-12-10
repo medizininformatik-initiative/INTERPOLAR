@@ -306,6 +306,9 @@ buildValueDateRangeQuery <- function(
     history_view_name
   )
   history_table_metadata[, TABLE_NAME := table_metadata$TABLE_NAME[[1]]]
+  # History can contain several versions of a resource. Count contributors separately for each time source.
+  resource_id <- getValueSummaryResourceIdColumn(table_metadata, config)
+  id_sql <- if (resource_id %in% history_table_metadata$COLUMN_NAME) quoteIdentifier(resource_id) else "NULL::text"
   data_types <- getMetadataDataTypes(history_table_metadata)
   select_parts <- character()
   alias_rows <- list()
@@ -318,24 +321,12 @@ buildValueDateRangeQuery <- function(
       first_alias <- paste0("first_value_datetime_", column_index, "_", date_source$source_name)
       last_alias <- paste0("last_value_datetime_", column_index, "_", date_source$source_name)
       quoted_datetime_column <- quoteIdentifier(date_source$column_name)
+      eligible <- paste0("(", column_filled_condition, ") AND ", id_sql, "::text <> '' AND ", quoted_datetime_column, " IS NOT NULL")
+      threshold <- paste0("COUNT(DISTINCT ", id_sql, ") FILTER (WHERE ", eligible, ") >= 5")
       select_parts <- c(
         select_parts,
-        paste0(
-          "MIN(CASE WHEN ",
-          column_filled_condition,
-          " THEN ",
-          quoted_datetime_column,
-          " END) AS ",
-          quoteIdentifier(first_alias)
-        ),
-        paste0(
-          "MAX(CASE WHEN ",
-          column_filled_condition,
-          " THEN ",
-          quoted_datetime_column,
-          " END) AS ",
-          quoteIdentifier(last_alias)
-        )
+        paste0("CASE WHEN ", threshold, " THEN MIN(", quoted_datetime_column, ") FILTER (WHERE ", eligible, ") END AS ", quoteIdentifier(first_alias)),
+        paste0("CASE WHEN ", threshold, " THEN MAX(", quoted_datetime_column, ") FILTER (WHERE ", eligible, ") END AS ", quoteIdentifier(last_alias))
       )
       alias_rows[[length(alias_rows) + 1L]] <- data.table::data.table(
         first_alias = first_alias,

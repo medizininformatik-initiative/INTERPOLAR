@@ -1,4 +1,13 @@
 run <- function(script_path, args) {
+  # Source workers inherit the absolute workbook path selected by their parent.
+  inherited <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
+  if (is.na(inherited) || !any(startsWith(args, "database-source="))) {
+    assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
+    sys.source(file.path(assets, "select-cohort-template.R"), envir = environment())
+    workbook <- normalizePath(selectCohortTemplate(file.path(assets, "viewer")), mustWork = TRUE)
+    Sys.setenv(INTERPOLAR_COHORT_WORKBOOK = workbook)
+    on.exit(if (is.na(inherited)) Sys.unsetenv("INTERPOLAR_COHORT_WORKBOOK") else Sys.setenv(INTERPOLAR_COHORT_WORKBOOK = inherited))
+  }
   if (any(startsWith(args, "database-source="))) {
     return(processData(command_line_args = args))
   }
@@ -22,11 +31,15 @@ publish <- function(module_dirs, sources, output_context) {
   }
 
   renderer <- new.env(parent = baseenv())
-  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), renderer)
+  assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
+  sys.source(file.path(assets, "render-cohort-html.R"), renderer)
   cohort <- renderer$readCohortTables(source_dirs)
+  rules <- renderer$loadCohortRules(assets)
+  rule_path <- file.path(cohort_dir, "count_rules.json")
+  jsonlite::write_json(rules, rule_path, auto_unbox = TRUE)
   publishManualCsvOutput(
-    module_dirs, basename(project), output_context, member_directory, cohort$members,
-    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path),
+    module_dirs, basename(project), output_context, member_directory, c(cohort$members, rule_path),
+    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path, rules = rules),
     obsolete_files = file.path(cohort_dir, "Kohortenbeschreibung.txt")
   )
 }

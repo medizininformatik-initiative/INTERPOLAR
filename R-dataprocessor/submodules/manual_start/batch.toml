@@ -3,4 +3,22 @@ analyses = [
   "cohort-description",
   "statistical-reports",
   "database-quality-analysis",
+  "mrp-check",
 ]
+
+# Batch-only overrides. CLI db-name / broad-consent-db-name take precedence.
+# Empty DB_NAME values retain the submodule's database.toml selection.
+# Optional empty/missing connection values retain the module/base configuration.
+[sources.regular]
+DB_NAME = ""
+# DB_HOST = ""
+# DB_PORT = 5432
+# DB_DATAPROCESSOR_USER = ""
+# DB_DATAPROCESSOR_PASSWORD = ""
+
+[sources.broad_consent]
+DB_NAME = ""
+# DB_HOST = ""
+# DB_PORT = 5432
+# DB_DATAPROCESSOR_USER = ""
+# DB_DATAPROCESSOR_PASSWORD = ""

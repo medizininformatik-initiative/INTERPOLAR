@@ -37,7 +37,7 @@ checkCohortFiles <- function(directory) {
   path <- file.path(directory, "SHA256SUMS")
   if (!file.exists(path)) return(c(SHA256SUMS = "Prüfsummendatei fehlt"))
   entries <- readLines(path, warn = FALSE)
-  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|run_summary[.]csv)$"
+  pattern <- "^[0-9a-f]{64}  ((regular|broad_consent)/[^/]+[.]csv|count_rules[.]json|run_summary[.]csv|README[.]txt)$"
   if (!length(entries) || any(!grepl(pattern, entries))) stop("Invalid SHA256SUMS", call. = FALSE)
   files <- substring(entries, 67L)
   if (anyDuplicated(files)) stop("Duplicate paths in SHA256SUMS", call. = FALSE)
@@ -50,10 +50,17 @@ checkCohortFiles <- function(directory) {
   }, character(1)), files)
 }
 
-writeCohortHTML <- function(views, output_context, path, checks = NULL) {
+loadCohortRules <- function(asset_dir) {
+  sys.source(file.path(asset_dir, "select-cohort-template.R"), envir = environment())
+  workbook <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
+  if (is.na(workbook)) workbook <- selectCohortTemplate(file.path(asset_dir, "viewer"))
+  c(list(template = basename(workbook)), readCohortViewerRules(workbook))
+}
+
+writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir)) {
   html <- cohortHTMLTemplate
   # Escape markup inside the JSON script element, including any closing script tag.
-  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks)), auto_unbox = TRUE)
+  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks), countRules = rules), auto_unbox = TRUE, null = "null")
   data <- gsub("<", "\\\\u003c", data)
   html[html == "__COHORT_DATA__"] <- data
   writeLines(enc2utf8(html), path, useBytes = TRUE)
@@ -364,7 +371,7 @@ cohortHTMLTemplate <- c(
   ".has-tooltip{cursor:help;text-decoration:underline dotted;text-underline-offset:.2em}",
   ".has-tooltip:focus-visible{outline:2px solid #28616d;outline-offset:2px}",
   "#tooltip .tooltip-heading{display:block;font-weight:650}",
-  "#tooltip .tooltip-heading + div{margin-top:5px;padding-top:5px;border-top:1px solid #a9c5ca}",
+  "#tooltip > * + div{margin-top:5px;padding-top:5px;border-top:1px solid #a9c5ca}",
   "#tooltip{",
   "  position:fixed;z-index:5;max-width:min(24rem,calc(100vw - 24px));padding:8px 12px;",
   "  background:#163f48;color:white;border-radius:6px;pointer-events:none;",
@@ -501,9 +508,6 @@ cohortHTMLTemplate <- c(
   "",
   "const femaleProportion = 'Anteil weiblicher Fälle unter den Fällen mit auswertbarem Geschlecht';",
   "const femaleNotes = new Map([",
-  "  ['Missing Information', 'Fälle ohne auswertbares Geschlecht'],",
-  "  ['N', 'Fälle mit auswertbarem Geschlecht'],",
-  "  ['n', 'Fälle mit dokumentiertem weiblichem Geschlecht'],",
   "  ['Proportion (estimate)', femaleProportion],",
   "  ['Proportion (lower bound 95% CI)', `Untere 95-%-Konfidenzgrenze: ${femaleProportion}`],",
   "  ['Proportion (upper bound 95% CI)', `Obere 95-%-Konfidenzgrenze: ${femaleProportion}`]",
@@ -628,9 +632,11 @@ cohortHTMLTemplate <- c(
   "  heading.textContent = target.dataset.tooltip;",
   "  tooltip.replaceChildren(heading);",
   "  if (target.dataset.tooltipText) {",
-  "    const explanation = document.createElement('div');",
-  "    explanation.textContent = target.dataset.tooltipText;",
-  "    tooltip.append(explanation);",
+  "    for (const part of target.dataset.tooltipText.split(/\\r?\\n---\\r?\\n/)) {",
+  "      const explanation = document.createElement('div');",
+  "      explanation.textContent = part;",
+  "      tooltip.append(explanation);",
+  "    }",
   "  }",
   "  tooltip.hidden = false;",
   "  target.setAttribute('aria-describedby', tooltip.id);",
@@ -757,7 +763,11 @@ cohortHTMLTemplate <- c(
   "        .filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · '));",
   "      const heading = formatDates([fullMeasure, subgroup ? label : '', index > 0 ? header : '']",
   "        .filter(Boolean).join(' · '));",
-  "      const note = index === 0 ? '' : cellNote(label, measure, header) ??",
+  "      const rules = report.countRules;",
+  "      const source = rules?.rows?.[excelRow - 1];",
+  "      const rule = rules?.texts?.[source]?.[header];",
+  "      const filter = rules?.filters?.[excelRow - 1];",
+  "      const note = !rules && ['Missing Information', 'N', 'n'].includes(header) ? 'Für diesen Lauf wurden keine Zählregeln archiviert.' : rule ? rule + (filter ? '\\nSubgroup: ' + filter : '') : index === 0 ? '' : cellNote(label, measure, header) ??",
   "        (header === 'Missing Information' ? missingNote(fullMeasure) : columnNotes.get(header) ?? header);",
   "      const availability = !value ? 'Für diese Spalte ist hier keine Statistik ausgewiesen.' :",
   "        value === 'NA' ? 'Statistik nicht verfügbar.' : '';",
@@ -793,7 +803,9 @@ if (sys.nframe() == 0L) {
   temporary_html <- tempfile(".cohort-", tmpdir = result_dir)
   tryCatch(
     {
-      writeCohortHTML(cohort$views, output_context, temporary_html, checks)
+      rule_path <- file.path(result_dir, "count_rules.json")
+      rules <- if (file.exists(rule_path)) jsonlite::read_json(rule_path, simplifyVector = FALSE)
+      writeCohortHTML(cohort$views, output_context, temporary_html, checks, rules = rules)
       if (!file.rename(temporary_html, html_path)) stop("Could not publish ", html_path, call. = FALSE)
     },
     finally = unlink(temporary_html)

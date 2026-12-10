@@ -7,6 +7,13 @@ test_that("the full cohort command checks both sources and runs one worker per s
     "[sources.regular]", 'DB_NAME = "regular"',
     "[sources.broad_consent]", 'DB_NAME = "bc"'
   ), file.path(project, "database.toml"))
+  assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
+  dir.create(file.path(assets, "viewer"), recursive = TRUE)
+  helper <- testthat::test_path("../../../submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/select-cohort-template.R")
+  expect_true(file.copy(helper, assets))
+  workbook <- file.path(assets, "viewer", "v19.xlsx")
+  file.create(workbook)
+  selected <- character()
   calls <- character()
   failed_source <- ""
   preflight_fails <- FALSE
@@ -27,6 +34,8 @@ test_that("the full cohort command checks both sources and runs one worker per s
       )
     },
     runDataProcessorWorker = function(script_path, args, run_dir) {
+      selected <<- c(selected, Sys.getenv("INTERPOLAR_COHORT_WORKBOOK"))
+      file.create(file.path(assets, "viewer", "v20.xlsx"))
       expect_identical(run_dir, normalizePath(root))
       if (any(startsWith(args, "db-name="))) {
         expect_false(any(startsWith(args, "broad-consent-db-name=")))
@@ -59,6 +68,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
   hooks$project <- project
   sys.source(testthat::test_path("../../../submodules/manual_start/Cohort_Description/manual/Run.R"), hooks)
   hooks$publish <- function(module_dirs, sources, output_context) {
+    selected <<- c(selected, Sys.getenv("INTERPOLAR_COHORT_WORKBOOK"))
     expect_identical(sources, c("regular", "broad_consent"))
     calls <<- c(calls, "archive")
     archived_context <<- output_context
@@ -66,6 +76,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
   withr::local_envvar(c(INTERPOLAR_DATAPROCESSOR_BATCH_JOB = "cohort-description"))
   run <- function(...) processDataCommandLine("StartDataProcessor.R", c("cohort-description", ...))
   expect_equal(run(), 0L)
+  expect_identical(selected, rep(normalizePath(workbook), 3L))
   expect_identical(calls[1:3], c("preflight", "close", "prepare"))
   expect_setequal(calls[4:5], c("database-source=regular", "database-source=broad_consent"))
   expect_identical(calls[6], "archive")

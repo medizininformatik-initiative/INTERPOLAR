@@ -21,6 +21,11 @@ loadCohortAlgorithmicReviews <- function(record_ids) {
   list(calculations = calculations, reviews = merge(reviews, record_ids, by = "record_id", sort = FALSE))
 }
 
+# Preserve a result exactly when every possible first MedA gives that result.
+agreedCohortValue <- function(values) {
+  if (all(values == values[1L])) values[1L] else values[NA_integer_]
+}
+
 #' Add FAS 4 flags and counts for the first completed MedA of the hospital case
 #' @param cases Case features.
 #' @param first First completed MedA of the case, with its location.
@@ -32,7 +37,7 @@ addCohortAlgorithmicMRPFlags <- function(cases, first, first_ip, evidence) {
     has_reviewed_algorithmic_mrp = FALSE,
     has_irrelevant_algorithmic_mrp = FALSE,
     has_relevant_algorithmic_mrp = FALSE,
-    first_meda_location = NA_character_, first_meda_mrps = 0L
+    first_meda_location = NA_character_, first_meda_mrps = 0L, first_meda_has_mrp = FALSE
   )]
   cases[first$case_row, first_meda_location := first$meda_location]
   if (is.null(evidence) || !nrow(evidence$calculations)) return(cases)
@@ -42,9 +47,12 @@ addCohortAlgorithmicMRPFlags <- function(cases, first, first_ip, evidence) {
   counts <- merge(first[, c(meda_key, "case_row"), with = FALSE], calculations, by = meda_key)
   counts <- counts[, .(n = data.table::uniqueN(ret_id[!is.na(ret_id) & nzchar(ret_id)]) +
     data.table::uniqueN(dp_mrp_calculations_id[is.na(ret_id) | !nzchar(ret_id)], na.rm = TRUE)),
-  by = case_row
+  by = .(case_row, meda_id)
   ]
-  cases[counts$case_row, first_meda_mrps := counts$n]
+  candidates <- first[, .(case_row, meda_id, n = 0L)]
+  candidates[counts, on = .(case_row, meda_id), n := i.n]
+  totals <- candidates[, .(n = agreedCohortValue(n), has_mrp = agreedCohortValue(n > 0L)), by = case_row]
+  cases[totals$case_row, `:=`(first_meda_mrps = totals$n, first_meda_has_mrp = totals$has_mrp)]
 
   eligible <- merge(first_ip[, .(patient_id, case_id, meda_id, case_row)], calculations, by = meda_key)
   review_key <- c("patient_id", "meda_id")
@@ -54,7 +62,8 @@ addCohortAlgorithmicMRPFlags <- function(cases, first, first_ip, evidence) {
   )
   # FAS 4 requires both kinds of evidence on the same MedA. Only the subgroups
   # require the completed review to identify the same calculated MRP.
-  cases[unique(reviewed$case_row), has_reviewed_algorithmic_mrp := TRUE]
+  candidates <- first_ip[, .(case_row, meda_id, reviewed = FALSE, irrelevant = FALSE, relevant = FALSE)]
+  candidates[reviewed, on = .(case_row, meda_id), reviewed := TRUE]
   matched <- merge(
     unique(eligible[!is.na(ret_id) & nzchar(ret_id), .(patient_id, meda_id, case_row, ret_id)]),
     evidence$reviews,
@@ -70,9 +79,17 @@ addCohortAlgorithmicMRPFlags <- function(cases, first, first_ip, evidence) {
   )]
   # Contradictory reviews of one MRP provide neither subgroup classification.
   flags <- matched[, .(irrelevant = any(is_irrelevant), relevant = any(is_relevant)),
-    by = .(case_row, ret_id)
+    by = .(case_row, meda_id, ret_id)
   ]
-  cases[unique(flags[irrelevant & !relevant, case_row]), has_irrelevant_algorithmic_mrp := TRUE]
-  cases[unique(flags[relevant & !irrelevant, case_row]), has_relevant_algorithmic_mrp := TRUE]
+  candidates[flags[irrelevant & !relevant], on = .(case_row, meda_id), irrelevant := TRUE]
+  candidates[flags[relevant & !irrelevant], on = .(case_row, meda_id), relevant := TRUE]
+  outcomes <- candidates[, .(
+    reviewed = agreedCohortValue(reviewed), irrelevant = agreedCohortValue(irrelevant),
+    relevant = agreedCohortValue(relevant)
+  ), by = case_row]
+  cases[outcomes$case_row, `:=`(
+    has_reviewed_algorithmic_mrp = outcomes$reviewed, has_irrelevant_algorithmic_mrp = outcomes$irrelevant,
+    has_relevant_algorithmic_mrp = outcomes$relevant
+  )]
   cases
 }

@@ -1,3 +1,5 @@
+separate_sources <- TRUE
+
 publish <- function(module_dirs, sources, output_context) {
   member_directory <- file.path("reports", basename(project))
   global_root <- file.path(module_dirs$global_dir, member_directory)
@@ -6,11 +8,16 @@ publish <- function(module_dirs, sources, output_context) {
   if (length(workbook) != 1L || !dir.exists(file.path(global_root, "Value_Summary"))) {
     stop("Incomplete DQA output.", call. = FALSE)
   }
-  named_workbook <- paste0(tools::file_path_sans_ext(workbook), "_", output_context, ".xlsx")
+  workbook_name <- paste0("Count_Summary_", manualOutputSource(output_context), ".xlsx")
+  named_workbook <- file.path(global_root, workbook_name)
   if (file.exists(named_workbook) || !file.rename(workbook, named_workbook)) {
     stop("Could not name DQA workbook: ", named_workbook, call. = FALSE)
   }
   # Both roots belong exclusively to this run. Keep each audience's relative paths.
   members <- list.files(c(global_root, local_root), recursive = TRUE, full.names = TRUE)
-  archiveManualOutputs(members, module_dirs, basename(project), output_context, member_directory)
+  archiveManualOutputs(members, module_dirs, "DQA", output_context, member_directory, descriptions = c(
+    stats::setNames("enthält die Spaltenbelegung und die Detailblätter.", workbook_name),
+    "Value_Summary/" = "enthält Werteverteilungen und Statistiken je Tabelle.",
+    "Code_Summary/" = "enthält die Auswertungen der konfigurierten Codes."
+  ))
 }

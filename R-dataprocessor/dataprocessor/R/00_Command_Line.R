@@ -23,7 +23,9 @@ processDataCommandLine <- function(
   project <- validateManualStartInvocation(args, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
   if (length(project) && !nzchar(Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_JOB"))) {
     analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
-    return(runManualAnalyses(script_path, setNames(list(args), analysis)))
+    hooks <- loadManualSubmodule(project)
+    commands <- if (isTRUE(hooks$separate_sources)) manualSourceCommands(project, args) else setNames(list(args), analysis)
+    return(runManualAnalyses(script_path, commands))
   }
   hooks <- loadManualSubmodule(project)
   if (is.function(hooks$run)) return(hooks$run(script_path, args))

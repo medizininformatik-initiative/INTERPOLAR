@@ -509,7 +509,7 @@ getFallFeData <- function(lock_id, table_name) {
 #' The function fetches and returns the following:
 #' - Identifiers: `record_id`, `mrp_meda_id`, `mrp_id`
 #' - Problem indicators: `mrp_pigrund___21` for contraindications
-#' - contraindication categories: `mrp_ip_klasse_01`
+#' - contraindication categories: `mrp_ip_klasse_01`/ `mrp_ip_klasse`
 #' - MRP details and intervention realization: `mrp_dokup_hand_emp_akz` and completion status
 #'
 #' The function ensures uniqueness using `distinct()` and sorts results by `record_id`,
@@ -521,7 +521,7 @@ getFallFeData <- function(lock_id, table_name) {
 getMRPDokumentationValidierungFeData <- function(lock_id, table_name) {
   query <- paste0(
     "SELECT record_id, mrp_meda_id, mrp_id, mrp_pigrund___21, ",
-    "mrp_ip_klasse_01, mrp_dokup_hand_emp_akz, mrpdokumentation_validierung_complete, ",
+    "mrp_ip_klasse_01, mrp_ip_klasse, mrp_dokup_hand_emp_akz, mrpdokumentation_validierung_complete, ",
     "last_processing_nr, redcap_repeat_instance ",
     "FROM ", table_name, "\n"
   )

@@ -66,7 +66,5 @@ prepareCohortLaboratory <- function(observations, mapping) {
     (is.finite(high) & x$obs_valuequantity_value > high)
   abnormal[!has_range | contradictory | !x$numeric_ok] <- NA
   x[, `:=`(abnormal = abnormal, normal = !abnormal)]
-  # For relevant parameters numeric usability additionally requires conversion
-  # into the mapped reference unit. Raw values remain available for range checks.
   x
 }
