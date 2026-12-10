@@ -42,7 +42,8 @@ test_that("Encounter detail dates intersect contact level and case scope", {
   )
   fixture$extra_sql <- c(
     "CREATE TEMP TABLE v_encounter (enc_id text, enc_type_system text, enc_type_code text, enc_class_system text, enc_class_code text, enc_patient_ref text, enc_main_encounter_calculated_ref text, input_datetime timestamp);",
-    "INSERT INTO v_encounter VALUES ('a','contact','hospital','class','IMP','p','a','2026-01-01'),('b','contact','ward','class','IMP','p','a','2026-02-01'),('c','contact','ward','class','IMP','p','c','2026-03-01');",
+    "INSERT INTO v_encounter VALUES ('a','contact','hospital','class','IMP','p','a','2026-01-01');",
+    "INSERT INTO v_encounter SELECT 'w' || n, 'contact','ward','class','IMP','p', CASE WHEN n <= 4 THEN 'a' ELSE 'other' END, date '2026-02-01' + (n-1) FROM generate_series(1,5) n;",
     "CREATE TEMP VIEW v_encounter_last_version AS SELECT * FROM v_encounter;"
   )
   columns <- c(
@@ -58,16 +59,18 @@ test_that("Encounter detail dates intersect contact level and case scope", {
   run_query <- function(query, lock_id = NULL) {
     rows <- runCodeSummaryFixtureQuery(fixture, query)
     for (column in grep("^(first|last)_value_datetime_", names(rows), value = TRUE)) {
-      rows[, (column) := as.POSIXct(get(column), tz = "UTC")]
+      rows[, (column) := as.POSIXct(get(column), tz = "UTC", origin = "1970-01-01")]
     }
     rows
   }
   result <- calculateCounts(metadata, config, query_fun = run_query, history_metadata = history)
   for (scope in c("TRUE", "enc_main_encounter_calculated_ref = 'a'")) {
     sheet <- createResourceDetailSheet(metadata, result, config, detail, run_query, scope, history)
-    dates <- sheet[COLUMN_NAME == "enc_id", as.character(as.Date(`last value import datetime`))]
-    expect_true(all(is.na(dates)))
-    expect_equal(sheet[COLUMN_NAME == "enc_id", `count per resource_id`], c(1L, if (scope == "TRUE") 2L else 1L))
+    ids <- sheet[COLUMN_NAME == "enc_id"]
+    all_cases <- scope == "TRUE"
+    expect_equal(ids[["count per resource_id"]], c(1L, if (all_cases) 5L else 4L))
+    expect_equal(as.character(as.Date(ids[["first value import datetime"]])), c(NA_character_, if (all_cases) "2026-02-01" else NA_character_))
+    expect_equal(as.character(as.Date(ids[["last value import datetime"]])), c(NA_character_, if (all_cases) "2026-02-05" else NA_character_))
   }
 })
 
