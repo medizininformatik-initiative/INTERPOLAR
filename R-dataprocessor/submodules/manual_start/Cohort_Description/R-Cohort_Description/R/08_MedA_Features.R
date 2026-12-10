@@ -4,10 +4,20 @@
 #' @param contacts Known IP contacts with case_id.
 #' @param validations Patient-linked manual MRP forms with meda_id and outcome.
 #' @param algorithmic_reviews Stored calculations and completed reviews.
+#' @param diagnostic_dir Optional local directory for unresolved first MedA candidates.
 #' @return Case rows with selection flags, cutoff and all MedA metric columns.
-calculateCohortMedAFeatures <- function(cases, analyses, contacts, validations, algorithmic_reviews = NULL) {
+calculateCohortMedAFeatures <- function(cases, analyses, contacts, validations, algorithmic_reviews = NULL, diagnostic_dir = NULL) {
   cases <- data.table::copy(data.table::as.data.table(cases))
   selection <- prepareCohortMedicationAnalyses(cases, analyses)
+  if (!is.null(diagnostic_dir)) {
+    candidates <- data.table::rbindlist(selection[c("first_case", "first_ip")], idcol = "selection")
+    keys <- c("selection", "patient_id", "case_id")
+    tied <- duplicated(candidates, by = keys) | duplicated(candidates, by = keys, fromLast = TRUE)
+    data.table::fwrite(candidates[tied, .(selection, patient_id, case_id, meda_id, meda_dat, redcap_repeat_instance)],
+      file.path(diagnostic_dir, "ambiguous_first_medas.csv"),
+      na = "NA"
+    )
+  }
   completed <- classifyCohortMedicationAnalyses(selection$all_completed, contacts)
   first <- classifyCohortMedicationAnalyses(selection$first_case, contacts)
   key <- c("patient_id", "case_id")
@@ -33,8 +43,10 @@ calculateCohortMedAFeatures <- function(cases, analyses, contacts, validations, 
     outcome %in% outcomes & !is.na(mrp_id) & nzchar(mrp_id),
     .(patient_id, meda_id)
   ])
-  eligible <- merge(first_ip, qualifying, by = c("patient_id", "meda_id"))
-  cases[eligible$case_row, has_qualifying_manual_mrp := TRUE]
+  candidates <- first_ip[, .(patient_id, meda_id, case_row, qualifies = FALSE)]
+  candidates[qualifying, on = .(patient_id, meda_id), qualifies := TRUE]
+  manual <- candidates[, .(qualifies = agreedCohortValue(qualifies)), by = case_row]
+  cases[manual$case_row, has_qualifying_manual_mrp := manual$qualifies]
   locations <- c("all", "first_ip", "before_first_ip", "after_subsequent_ip", "after_non_ip")
   for (i in seq_along(locations)) {
     location <- locations[i]

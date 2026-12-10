@@ -109,8 +109,9 @@ calculateCohortCells <- function(cases, specification) {
     } else if (row %in% 365:372) {
       locations <- c("before_first_ip", "first_ip", "after_subsequent_ip", "after_non_ip")
       location <- locations[row - if (mrp_total) 368L else 364L]
-      values <- data.table::fifelse(cases$first_meda_location %in% location, cases$first_meda_mrps, 0L)
-      if (!mrp_total) values <- values > 0L
+      in_location <- cases$first_meda_location %in% location
+      values <- if (mrp_total) data.table::fifelse(in_location, cases$first_meda_mrps, 0L)
+      else in_location & cases$first_meda_has_mrp
     } else {
       column <- paste0("m", row)
       if (!column %in% names(cases)) stop("No calculation for local specification row ", row)

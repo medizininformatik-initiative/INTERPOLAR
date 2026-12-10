@@ -115,6 +115,7 @@ test_that("workbook counts cases and stored MRPs in each timing group", {
       "before_first_ip", "before_first_ip", "first_ip",
       "after_subsequent_ip", "after_non_ip", "after_non_ip", NA_character_
     ),
+    first_meda_has_mrp = c(TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, FALSE),
     first_meda_mrps = c(2L, 3L, 1L, 0L, 6L, 0L, 0L)
   )
   specification <- readCohortTemplate()$specification

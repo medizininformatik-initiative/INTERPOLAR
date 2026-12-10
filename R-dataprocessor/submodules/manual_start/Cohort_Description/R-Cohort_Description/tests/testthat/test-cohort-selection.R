@@ -33,7 +33,9 @@ test_that("MedA selections distinguish the whole case from its first IP interval
   expect_equal(nrow(result$all_completed), 4L)
   expect_false(result$all_completed$on_first_ip[result$all_completed$meda_id == "d"])
   analyses$meda_dat[4] <- analyses$meda_dat[3]
-  expect_error(prepareCohortMedicationAnalyses(cases, analyses), "earliest timestamp")
+  result <- prepareCohortMedicationAnalyses(cases, analyses)
+  expect_equal(result$first_case$meda_id, "b")
+  expect_setequal(result$first_ip$meda_id, c("c", "d"))
 })
 
 test_that("FAS duration and phase boundaries use exact timestamps", {

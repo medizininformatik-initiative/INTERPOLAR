@@ -10,6 +10,15 @@ A completed medication analysis (MedA) must have REDCap status `Complete`
 and a recorded date and time within the hospital case. The first MedA in
 this section means the earliest completed MedA of that case.
 
+At the earliest time, the lowest numeric REDCap repeat instance takes precedence.
+Missing instances at that time are also possible first analyses. When several
+candidates remain, evaluate each result separately. For example, one versus
+three algorithmic MRPs gives a definite positive case count and an unknown MRP
+total. An unknown case-level count makes the corresponding total unavailable.
+FAS 3, 4, 4.1 and 4.2 each include only definite members, using the candidates
+during the first INTERPOLAR stay. Local diagnostics list the tied candidates
+in `ambiguous_first_medas.csv`.
+
 | Measure | Reference population and N | Numerator or case-level value | Missing information |
 |---|---|---|---|
 | Cases with a first completed MedA | All cases in the selected group. | Count cases whose first completed MedA matches the location in the row. | Zero. No matching MedA counts as no. |
