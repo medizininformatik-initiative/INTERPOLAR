@@ -38,9 +38,11 @@ Der DataProcessor verarbeitet die Daten des CDS_HUB. Diese Verarbeitung kann z.B
 
 Weitere Informationen zum DataProcessor befinden sich im Ordner [R-dataprocessor](./R-dataprocessor).
 
+Die [Übersicht der Submodule und manuellen Auswertungen](R-dataprocessor/README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) führt zu den Anleitungen für Qualitätsanalysen, Berichte, Exporte und die TOP-Studienanalyse.
+
 ### Input-Repo
 
-Das Input-Repo wird in zukünftigen Releases für den Zugriff auf Algorithmen zur Berechnung, z.B. von Scores, verwendet.
+Das Input-Repo wird für den Zugriff auf Algorithmen zur Berechnung, z.B. von Scores, verwendet. Eine Anleitung zur Einbindung befindet sich in der Discussion [#811](https://github.com/medizininformatik-initiative/INTERPOLAR/discussions/811).
 
 ### DB2Frontend
 
@@ -91,6 +93,9 @@ Die Ausführung kann manuell durch DIZ Mitarbeitende oder in regelmäßigen Abst
 ```console
 ./StartCDSToolChainWithVacuum.sh
 ```
+Für einen Lauf ohne REDCap verwenden Sie `./StartCDSToolChainWithVacuum.sh --withoutRedcap`;
+Einrichtung und initialer Datenimport sind unter [Betrieb ohne REDCap](Operation.md#toolchain-ohne-redcap) beschrieben.
+
 **Hinweis:** Um eine sinnvolles Intervall für die zeitgesteuerte Ausführung der CDS Tool Chain zu wählen, sollten die initialen Aufrufe (z.B. die ersten 3 Tage der Verwendung) manuell erfolgen, um die typischen Laufzeiten am Standort zu ermitteln. Der initiale Lauf dauert länger, spätere Läufe entsprechend kürzer, da nur noch Änderungen verarbeitet werden. Es wird empfohlen die CDS Tool Chain in der Projektlaufzeit mehrfach täglich auszuführen, mind. jedoch einmal am Tag. Bei der Wahl des Ausführungsintervals sollte darauf geachtet werden, dass ein typischer Durchlauf innerhalb des Intervalls erfolgen kann. Wird z.B. ermittelt, dass ein Lauf mit den typischen Änderungen bei den Patientendaten auf den INTERPOLAR-Stationen ca. 1h dauert, kann die CDS Tool Chain via cron 2-stündlich laufen.
 
 Um die Teilschritte einzeln auszuführen, können die folgenden Aufrufe in der hier angegebenen typischen Reihenfolge verwendet werden:

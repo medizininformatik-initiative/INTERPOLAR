@@ -12,14 +12,14 @@ command_arguments <- etlutils::initCommandLineArguments(
     path_to_dataprocessor_config_toml = "./R-dataprocessor/dataprocessor_config.toml",
     project_root = ".",
     review_report_file = paste0(
-      "./outputLocal/snapshot_pseudonymization_preflight/reports/",
+      "./outputLocal/snapshot_pseudonymization/reports/",
       "pseudonymization_rule_review.xlsx"
     )
   )
 )
 
 dataprocessor_config <- etlutils::initModule(
-  "snapshot_pseudonymization_preflight",
+  "snapshot_pseudonymization",
   db_schema_base_name = "dataprocessor",
   path_to_toml = command_arguments[["path_to_dataprocessor_config_toml"]],
   defaults = list(
@@ -38,6 +38,7 @@ invisible(tryCatch(
     pseudonym::preflightSnapshotPseudonymization(
       project_root = command_arguments[["project_root"]],
       input_repo_path = dataprocessor_config[["INPUT_REPO_PATH"]],
+      encounter_identifier_system = dataprocessor_config[["MEDICAL_CASE_ID_ENCOUNTER_FHIR_IDENTIFIER_SYSTEM"]],
       review_report_file = command_arguments[["review_report_file"]],
       log_steps = FALSE
     )

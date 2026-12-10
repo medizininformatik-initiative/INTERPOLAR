@@ -1,5 +1,6 @@
 # Copy this file to database.toml in a manual Data Processor project directory.
-# DB_NAME is mandatory and intentionally empty. Optional empty values inherit
+# DB_NAME is required unless db-name=<database_name> is passed at startup.
+# The optional CLI value overrides DB_NAME for that run only. DB_NAME is intentionally empty. Optional empty values inherit
 # the corresponding value from the normal database configuration.
 
 # mandatory

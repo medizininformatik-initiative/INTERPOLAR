@@ -344,50 +344,6 @@ getConsentData <- function(lock_id, table_name) {
 
 #------------------------------------------------------------------------------#
 
-#' Retrieve Patient IDs Per Ward Data
-#'
-#' This function retrieves patient data associated with wards, including the ward name,
-#' patient ID, encounter ID.
-#'
-#' @param lock_id A character string specifying the lock ID for database access control.
-#' @param table_name A character string specifying the name of the database table from which
-#'   the data should be retrieved.
-#'
-#' @return A data frame containing distinct records with the following columns:
-#'   - `ward_name`: The name of the ward.
-#'   - `patient_id`: The unique identifier of the patient (FHIR)
-#'   - `encounter_id`: The unique identifier of the encounter (FHIR)
-#'
-#' @details
-#' This function performs the following steps:
-#' 1. Constructs an SQL query to retrieve `ward_name`, `patient_id`, `encounter_id` from the specified table.
-#' 2. Executes the query using `etlutils::dbGetReadOnlyQuery` with the provided `lock_id`.
-#' 3. Ensures distinct records using `dplyr::distinct()`.
-#' 4. Sorts the results by `patient_id`, `encounter_id`.
-#' 5. Checks if the resulting data frame is empty and raises an error if so.
-#'
-#'
-#' @importFrom dplyr distinct arrange
-#' @export
-getPidsPerWardData <- function(lock_id, table_name) {
-  query <- paste0(
-    "SELECT ward_name, patient_id, encounter_id ",
-    "FROM ", table_name, "\n"
-  )
-
-  pids_per_ward_table <- etlutils::dbGetReadOnlyQuery(query, lock_id = lock_id) |>
-    dplyr::distinct() |>
-    dplyr::arrange(patient_id, encounter_id)
-
-  if (nrow(pids_per_ward_table) == 0) {
-    stop("The pids_per_ward table is empty. Please check the data.")
-  }
-
-  return(pids_per_ward_table)
-}
-
-#------------------------------------------------------------------------------#
-
 #' Retrieve and Process Patient Front-End Data
 #'
 #' This function retrieves patient data from a specified database table and processes it by
@@ -535,83 +491,6 @@ getFallFeData <- function(lock_id, table_name) {
 }
 
 #------------------------------------------------------------------------------#
-#' Retrieve Medikationsanalyse Front-End Data
-#'
-#' This function queries a database table containing front-end documentation of medication analyses
-#' and returns a cleaned and ordered data frame.
-#'
-#' @param lock_id A database lock identifier used to manage access when querying data via
-#' `etlutils::dbGetReadOnlyQuery()`.
-#' @param table_name A character string specifying the name of the database table to query.
-#'
-#' @return A tibble or data frame containing distinct rows of medication analysis data,
-#' ordered by `record_id`, `fall_meda_id`, and `meda_dat`.
-#'
-#' @details
-#' The following columns are retrieved from the specified table:
-#' \itemize{
-#'   \item `record_id` – Unique identifier for the patient record.
-#'   \item `fall_meda_id` – Identifier linking to the specific encounter (cis id).
-#'   \item `meda_id` – Identifier for the medication analysis instance.
-#'   \item `meda_dat` – Date of the medication analysis.
-#'   \item `medikationsanalyse_complete` – Completion status of the form.
-#' }
-#'
-#' Duplicate entries are removed using `dplyr::distinct()` and the result is sorted by `record_id`,
-#' `fall_meda_id`, and `meda_dat`.
-#'
-#' @importFrom etlutils dbGetReadOnlyQuery
-#' @importFrom dplyr distinct arrange slice_max select
-#' @export
-getMedikationsanalyseFeData <- function(lock_id, table_name) {
-  query <- paste0(
-    "SELECT record_id, fall_meda_id, meda_id, meda_dat, ",
-    "medikationsanalyse_complete, meda_mrp_detekt, last_processing_nr, redcap_repeat_instance FROM ", table_name, "\n"
-  )
-
-  # ----------------------------------------------------------------------------------------------------------#
-  # possible additional useful variables not included at the moment:
-
-  # \item `meda_anlage` – identifier of the person who created the medication analysis.
-  # \item `meda_edit` – identifier of the person who last edited the medication analysis.
-  # \item `meda_typ` – Type of medication analysis.
-  # \item `meda_gewicht_aktuell` – Current weight of the patient at the time of analysis.
-  # \item `meda_gewicht_aktl_einheit` – Unit of measurement for the current weight.
-  # \item `meda_groesse` – Height of the patient at the time of analysis.
-  # \item `meda_groesse_einheit` – Unit of measurement for the height.
-  # \item `meda_nieren_insuf_chron` – Flag indicating if the patient has chronic kidney insufficiency.
-  # \item `meda_nieren_insuf_ausmass` – Degree of chronic kidney insufficiency.
-  # \item `meda_nieren_insuf_dialysev` – Flag indicating if the patient is on dialysis.
-  # \item `meda_leber_insuf` – Flag indicating if the patient has liver insufficiency.
-  # \item `meda_leber_insuf_ausmass` – Degree of liver insufficiency.
-  # \item `meda_schwanger_mo` – Flag indicating if the patient is pregnant.
-  # \item `meda_ma_thueberw` – Flag indicating if medication analysis is marked for representment
-  # \item `meda_mrp_detekt` – Flag indicating if a medication-related problem (MRP) was detected.
-  # \item `meda_aufwand_zeit` – Time spent on the medication analysis.
-  # \item `meda_notiz` – Additional notes related to the medication analysis.
-
-  # meda_anlage, meda_edit, meda_typ, meda_gewicht_aktuell, meda_gewicht_aktl_einheit
-  # meda_groesse, meda_groesse_einheit, meda_nieren_insuf_chron, meda_nieren_insuf_ausmass
-  # meda_nieren_insuf_dialysev, meda_leber_insuf, meda_leber_insuf_ausmass, meda_schwanger_mo
-  # meda_ma_thueberw, meda_mrp_detekt, meda_aufwand_zeit, meda_notiz
-  # ----------------------------------------------------------------------------------------------------------#
-  medikationsanalyse_fe_table <- etlutils::dbGetReadOnlyQuery(query, lock_id = lock_id) |>
-    dplyr::distinct() |>
-    # create last version view
-    # dplyr::slice_max(last_processing_nr, by = c(record_id, redcap_repeat_instance)) |>
-    dplyr::select(-c(last_processing_nr, redcap_repeat_instance)) |>
-    dplyr::distinct() |>
-    dplyr::arrange(record_id, fall_meda_id, meda_dat)
-
-  if (nrow(medikationsanalyse_fe_table) == 0) {
-    warning("The medikationsanalyse_fe table is empty. Please check the data.")
-  }
-
-  return(medikationsanalyse_fe_table)
-}
-
-#------------------------------------------------------------------------------#
-
 #' Retrieve MRP Documentation Validation Data from Front-End Table
 #'
 #' This function queries the specified front-end database table for MRP (Medication-Related Problems)
@@ -630,7 +509,7 @@ getMedikationsanalyseFeData <- function(lock_id, table_name) {
 #' The function fetches and returns the following:
 #' - Identifiers: `record_id`, `mrp_meda_id`, `mrp_id`
 #' - Problem indicators: `mrp_pigrund___21` for contraindications
-#' - contraindication categories: `mrp_ip_klasse_01`
+#' - contraindication categories: `mrp_ip_klasse_01`/ `mrp_ip_klasse`
 #' - MRP details and intervention realization: `mrp_dokup_hand_emp_akz` and completion status
 #'
 #' The function ensures uniqueness using `distinct()` and sorts results by `record_id`,
@@ -642,7 +521,7 @@ getMedikationsanalyseFeData <- function(lock_id, table_name) {
 getMRPDokumentationValidierungFeData <- function(lock_id, table_name) {
   query <- paste0(
     "SELECT record_id, mrp_meda_id, mrp_id, mrp_pigrund___21, ",
-    "mrp_ip_klasse_01, mrp_dokup_hand_emp_akz, mrpdokumentation_validierung_complete, ",
+    "mrp_ip_klasse_01, mrp_ip_klasse, mrp_dokup_hand_emp_akz, mrpdokumentation_validierung_complete, ",
     "last_processing_nr, redcap_repeat_instance ",
     "FROM ", table_name, "\n"
   )

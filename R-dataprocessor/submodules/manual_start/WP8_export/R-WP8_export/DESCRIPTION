@@ -18,10 +18,13 @@ License: Apache License (>= 2)
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Imports:
+    ICD10gm,
     data.table,
     digest,
-    etlutils
+    etlutils,
+    openssl
 Suggests:
+    DBI,
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
 Config/roxygen2/version: 8.0.0
