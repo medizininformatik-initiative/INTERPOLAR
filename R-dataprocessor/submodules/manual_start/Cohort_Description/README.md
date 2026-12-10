@@ -123,14 +123,14 @@ and relative path for each exported CSV and the archived counting rules.
 
 ### Maintain the cohort template
 
-Keep cohort workbooks in `R-Cohort_Description/inst/extdata/viewer`. At the start of each cohort run, the last `.xlsx` in filename order is selected for both the CSV exports and the HTML viewer. In
+Keep cohort workbooks in `R-Cohort_Description/inst/extdata`. At the start of each cohort run, the last `.xlsx` in filename order is selected for both the CSV exports and the HTML viewer. In
 `IP-weit (lokal expandiert)`, the labels are in column A and the `x` markers
 in B–N select the statistics to export. Columns X–Z identify the metric,
 gender group and age group for each result row. A group of 0 includes all
 cases for that dimension.
 
 
-The viewer reads columns Q–S of the selected workbook in `inst/extdata/viewer` for
+The viewer reads columns Q–S of the selected workbook in `inst/extdata` for
 Missing Information, N and n. In each rule cell, a line containing `---`
 separates the explanation from its technical definition. Expanded age and
 gender rows use the corresponding rule with their subgroup filter.

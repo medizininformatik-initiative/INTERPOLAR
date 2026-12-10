@@ -53,7 +53,7 @@ checkCohortFiles <- function(directory) {
 loadCohortRules <- function(asset_dir) {
   sys.source(file.path(asset_dir, "select-cohort-template.R"), envir = environment())
   workbook <- Sys.getenv("INTERPOLAR_COHORT_WORKBOOK", unset = NA_character_)
-  if (is.na(workbook)) workbook <- selectCohortTemplate(file.path(asset_dir, "viewer"))
+  if (is.na(workbook)) workbook <- selectCohortTemplate(asset_dir)
   c(list(template = basename(workbook)), readCohortViewerRules(workbook))
 }
 

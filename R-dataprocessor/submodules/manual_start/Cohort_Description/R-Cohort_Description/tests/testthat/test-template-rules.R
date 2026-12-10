@@ -2,7 +2,7 @@ test_that("gender counting rules remain distinct and fully wrapped in the templa
   assets <- system.file("extdata", package = "CohortDescription")
   reader <- new.env(parent = globalenv())
   sys.source(file.path(assets, "select-cohort-template.R"), reader)
-  path <- reader$selectCohortTemplate(file.path(assets, "viewer"))
+  path <- reader$selectCohortTemplate(assets)
   gender <- reader$readCohortViewerRules(path)$texts[["31"]]
   expect_match(gender[["Missing Information"]], "within the selected cohort", ignore.case = TRUE)
   expect_false(grepl("Count cases with pat_gender = female", gender$N, fixed = TRUE))
