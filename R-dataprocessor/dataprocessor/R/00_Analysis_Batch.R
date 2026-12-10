@@ -55,6 +55,10 @@ runAnalysisBatch <- function(
       accepts_broad <- TRUE
     } else {
       joint_sources <- analysis == "cohort-description"
+      if (joint_sources && is.null(cli_broad) && length(args) != length(regular_args)) {
+        config <- readBatchModuleDatabase(project)
+        joint_sources <- "broad_consent" %in% names(config$sources)
+      }
       commands[[analysis]] <- c(analysis, if (joint_sources) args else regular_args)
       accepts_broad <- accepts_broad || joint_sources
     }
@@ -67,12 +71,16 @@ runAnalysisBatch <- function(
   runManualAnalyses(script_path, commands)
 }
 
+readBatchModuleDatabase <- function(project) {
+  config_file <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
+  # Workers validate the TOML independently so a bad file cannot stop other batch analyses.
+  if (file.exists(config_file)) tryCatch(RcppTOML::parseToml(config_file), error = function(e) NULL)
+}
+
 # Each source gets its own worker, status, staging directory and publication.
 manualSourceCommands <- function(project, args, include_configured = FALSE) {
   analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
-  config_file <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
-  # Workers validate the TOML independently so a bad file cannot stop other batch analyses.
-  config <- if (file.exists(config_file)) tryCatch(RcppTOML::parseToml(config_file), error = function(e) NULL)
+  config <- readBatchModuleDatabase(project)
   named <- !is.null(config$sources)
   broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
   regular <- getManualStartDatabaseName(args)
@@ -82,6 +90,7 @@ manualSourceCommands <- function(project, args, include_configured = FALSE) {
   overrides <- list(regular = regular, broad_consent = broad)
   sources <- names(overrides)[!vapply(overrides, is.null, logical(1))]
   sections <- if (is.list(config$sources)) config$sources else list()
+  if (include_configured && !named && !is.null(config$DB_NAME)) sections <- list(regular = config)
   configured <- lapply(sections, function(section) {
     if (!is.list(section)) return(NA_character_)
     value <- section[["DB_NAME"]]

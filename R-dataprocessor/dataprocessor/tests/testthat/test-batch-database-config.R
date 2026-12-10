@@ -53,6 +53,36 @@ test_that("batch database names respect per-source CLI priority and module fallb
   expect_identical(commands$example, "example")
 })
 
+# Capture the actual job arguments at the boundary before worker processes start.
+planBroadConsentBatch <- function(module, database, separate_sources = FALSE) {
+  path <- file.path(DATAPROCESSOR_MANUAL_START_PATH, module)
+  dir.create(file.path(path, "manual"), recursive = TRUE)
+  writeLines(database, file.path(path, "database.toml"))
+  if (separate_sources) writeLines("separate_sources <- TRUE", file.path(path, "manual", "Run.R"))
+  writeLines(c(
+    sprintf('analyses = ["%s"]', gsub("_", "-", tolower(module))),
+    "[sources.broad_consent]", 'DB_NAME = "ip_batch_bc"'
+  ), file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml"))
+  testthat::local_mocked_bindings(runManualAnalyses = function(script_path, commands) commands)
+  runAnalysisBatch("worker.R")
+}
+
+test_that("a flat DQA module retains its regular source with a central Broad Consent name", {
+  withr::local_dir(withr::local_tempdir())
+  jobs <- planBroadConsentBatch("Database_Quality_Analysis", 'DB_NAME = "ip_module_regular"', TRUE)
+  expect_setequal(names(jobs), paste0("database-quality-analysis-", c("regular", "broad-consent")))
+  regular <- jobs[["database-quality-analysis-regular"]]
+  expect_identical(attr(regular, "requested_database"), "ip_module_regular")
+  expect_identical(as.vector(regular), "database-quality-analysis")
+  expect_true("db-name=ip_batch_bc" %in% jobs[["database-quality-analysis-broad-consent"]])
+})
+
+test_that("a regular-only cohort module ignores the central Broad Consent name", {
+  withr::local_dir(withr::local_tempdir())
+  jobs <- planBroadConsentBatch("Cohort_Description", c("[sources.regular]", 'DB_NAME = "ip_module_regular"'))
+  expect_identical(as.vector(jobs[["cohort-description"]]), "cohort-description")
+})
+
 test_that("batch source configuration rejects malformed and unknown parameters", {
   config <- withr::local_tempfile(fileext = ".toml")
   for (bad in c(
