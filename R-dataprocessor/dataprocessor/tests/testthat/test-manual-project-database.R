@@ -76,11 +76,19 @@ test_that("project database selection precedes module startup", {
       calls <<- c(calls, "database")
       expect_equal(module_config, config)
       expect_equal(command_line_args, "statistical-reports")
+      list(DB_NAME = "example_snapshot")
     },
     .package = "dataprocessor"
   )
   testthat::local_mocked_bindings(
-    startModule = function(module_config) {
+    createDIRS = function(module_name, manual_output) {
+      calls <<- c(calls, "prepare")
+      expect_identical(module_name, "dataprocessor")
+      expect_true(manual_output)
+      list(manual_output = TRUE)
+    },
+    startModule = function(module_config, prepared_dirs) {
+      expect_identical(prepared_dirs, list(manual_output = TRUE))
       calls <<- c(calls, "start")
       expect_equal(module_config, config)
     },
@@ -92,7 +100,7 @@ test_that("project database selection precedes module startup", {
     command_line_args = "statistical-reports"
   )
 
-  expect_equal(calls, c("init", "database", "start"))
+  expect_equal(calls, c("init", "database", "prepare", "start"))
   expect_equal(result, config)
 })
 
@@ -164,7 +172,7 @@ test_that("manual projects inherit the normal connection and select DB_NAME", {
   )
   selected_config <- NULL
   testthat::local_mocked_bindings(
-    readManualStartDatabaseConfig = function(actual_base_path, actual_project_path) {
+    readManualStartDatabaseConfig = function(actual_base_path, actual_project_path, ...) {
       expect_equal(actual_base_path, base_config_path)
       expect_equal(actual_project_path, project_config_path)
       effective_config
@@ -416,4 +424,98 @@ test_that("one invocation cannot select multiple manual projects", {
     ),
     "Start exactly one manual Data Processor project"
   )
+})
+
+test_that("snapshot override is optional, textual and limited to manual projects", {
+  expect_null(getManualStartDatabaseName("wp8-export"))
+  expect_identical(getManualStartDatabaseName("db-name=00123"), "00123")
+  expect_identical(getManualStartDatabaseName("db-name=2026-12-03"), "2026-12-03")
+  for (arguments in list(
+    "db-name=", "db-name= ", "db-name",
+    c("db-name=first", "db-name=second")
+  )) {
+    expect_error(getManualStartDatabaseName(arguments), "exactly once.*non-empty")
+  }
+  expect_error(
+    validateManualStartInvocation("db-name=ip_snapshot_pseud", character()),
+    "only valid when starting a manual"
+  )
+})
+
+test_that("snapshot override supersedes project DB_NAME including an empty value", {
+  test_dir <- withr::local_tempdir()
+  project_dir <- file.path(test_dir, "WP8_export")
+  dir.create(project_dir)
+  base_path <- file.path(test_dir, "base.toml")
+  project_path <- file.path(project_dir, "database.toml")
+  writeLines(c(
+    'DB_NAME = "base_db"',
+    'DB_HOST = "base_host"',
+    "DB_PORT = 5432",
+    'DB_DATAPROCESSOR_USER = "processor"',
+    'DB_DATAPROCESSOR_PASSWORD = "test_password"',
+    'DB_DATAPROCESSOR_SCHEMA_IN = "input"',
+    'DB_DATAPROCESSOR_SCHEMA_OUT = "output"'
+  ), base_path)
+  selected_config <- NULL
+  testthat::local_mocked_bindings(
+    setManualStartDatabaseContext = function(db_config) selected_config <<- db_config,
+    validateManualStartDatabaseConnection = function(db_config, project_name) {
+      expect_identical(db_config$DB_NAME, "ip_cli_pseud")
+    },
+    getManualStartDatabaseContentType = function() "pseudonymized_snapshot",
+    .package = "dataprocessor"
+  )
+  for (project_database in c("ip_toml_pseud", "")) {
+    writeLines(c(
+      paste0('DB_NAME = "', project_database, '"'),
+      'DB_HOST = "project_host"'
+    ), project_path)
+    expect_message(
+      result <- configureManualStartDatabase(
+        list(PATH_TO_DB_CONFIG_TOML = base_path),
+        c("wp8-export", "db-name=ip_cli_pseud"),
+        project_dir
+      ),
+      "database verified: ip_cli_pseud"
+    )
+    expect_identical(result, selected_config)
+    expect_identical(result$DB_HOST, "project_host")
+    expect_identical(result$DB_DATAPROCESSOR_USER, "processor")
+    expect_identical(
+      readLines(project_path)[[1]],
+      paste0('DB_NAME = "', project_database, '"')
+    )
+    if (nzchar(project_database)) {
+      expect_identical(
+        readManualStartDatabaseConfig(base_path, project_path)$DB_NAME,
+        project_database
+      )
+    } else {
+      expect_error(readManualStartDatabaseConfig(base_path, project_path), "non-empty DB_NAME")
+    }
+  }
+  writeLines(c(
+    "[sources.first]", 'DB_NAME = "ip_first_pseud"',
+    "[sources.second]", 'DB_NAME = ""'
+  ), project_path)
+  expect_error(configureManualStartDatabase(
+    list(PATH_TO_DB_CONFIG_TOML = base_path),
+    c("wp8-export", "db-name=ip_cli_pseud"), project_dir
+  ), "Use database-source")
+  result <- configureManualStartDatabase(
+    list(PATH_TO_DB_CONFIG_TOML = base_path),
+    c("wp8-export", "database-source=second", "db-name=ip_cli_pseud"), project_dir
+  )
+  expect_identical(result$DB_NAME, "ip_cli_pseud")
+  expect_named(attr(result, "sources"), "second")
+  writeLines('DB_NAME = ""', project_path)
+  testthat::local_mocked_bindings(
+    getManualStartDatabaseContentType = function() "raw_snapshot",
+    .package = "dataprocessor"
+  )
+  expect_error(configureManualStartDatabase(
+    list(PATH_TO_DB_CONFIG_TOML = base_path),
+    c("wp8-export", "db-name=ip_cli_pseud"), project_dir
+  ), "must run on a pseudonymized snapshot")
 })

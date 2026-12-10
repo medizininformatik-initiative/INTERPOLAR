@@ -160,6 +160,61 @@ calculateF1 <- function(F1_prep) {
 #' @export
 calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("ward_name"),
                                includeFAS2_1_counting = FALSE) {
+  additional_label <- "Ward assignment and report inclusion unresolved"
+  known <- frontend_summary_data
+  candidates <- frontend_summary_data[0, ]
+  if ("uncertain_period" %in% names(known) && any(known$uncertain_period)) {
+    known <- frontend_summary_data |>
+      dplyr::filter(!uncertain_period) |>
+      setReportingThresholds()
+    # Records already present in the report cannot raise the additional row's patient threshold.
+    candidates <- frontend_summary_data |>
+      dplyr::filter(uncertain_period, is.na(ward_name), is.na(enc_id)) |>
+      dplyr::anti_join(dplyr::filter(known, valid_for_counting), by = c("pat_id", "main_enc_id", "meda_id", "mrp_id", "ret_id")) |>
+      setReportingThresholds()
+  }
+  counts <- calculateFeCounts(known, grouping_variables, includeFAS2_1_counting)
+  total <- dplyr::filter(counts, ward_name == "all")
+  measures <- setdiff(names(counts), grouping_variables)
+  if (nrow(candidates)) {
+    # Compare IDs per measure across all confirmed wards and weeks before counting a candidate.
+    confirmed_ids <- calculateFeCounts(known, grouping_variables, includeFAS2_1_counting, collect_ids = TRUE)
+    candidate_ids <- calculateFeCounts(candidates, grouping_variables, includeFAS2_1_counting, collect_ids = TRUE)
+    additional <- candidate_ids[grouping_variables]
+    censored <- "patients_excluded_due_to_table_count_less_than_5"
+    small_group <- lengths(candidate_ids$patients) < 5L
+    for (measure in measures) {
+      confirmed <- unlist(confirmed_ids[[measure]], use.names = FALSE)
+      if (measure == censored) confirmed <- union(confirmed, unlist(confirmed_ids$patients, use.names = FALSE))
+      additional[[measure]] <- vapply(candidate_ids[[measure]], function(ids) length(setdiff(ids, confirmed)), integer(1))
+      if (measure != censored) additional[[measure]][small_group] <- 0L
+    }
+  } else {
+    additional <- total |>
+      dplyr::mutate(dplyr::across(dplyr::all_of(measures), ~0L), dplyr::across(dplyr::any_of("calendar_week"), ~NA_character_))
+  }
+  dplyr::bind_rows(
+    dplyr::filter(counts, ward_name != "all"),
+    dplyr::mutate(additional, ward_name = additional_label),
+    total
+  )
+}
+
+calculateFeCounts <- function(frontend_summary_data, grouping_variables, includeFAS2_1_counting, collect_ids = FALSE) {
+  summariseIds <- if (collect_ids) function(x, na.rm) list(unique(x[!is.na(x)])) else dplyr::n_distinct
+  # Unresolved forms from the same case can qualify for different reporting periods.
+  if (anyNA(frontend_summary_data$ward_name)) {
+    unresolved_forms <- frontend_summary_data |>
+      dplyr::filter(is.na(ward_name)) |>
+      dplyr::mutate(
+        sub_enc_any_completed_medication_analysis = any(!is.na(meda_id) & medikationsanalyse_complete == "Complete", na.rm = TRUE),
+        sub_enc_any_MRP = any(!is.na(mrp_id) & mrpdokumentation_validierung_complete == "Complete", na.rm = TRUE),
+        sub_enc_any_algorithmic_MRP = any(!is.na(ret_id) & retrolektive_mrpbewertung_complete != "Unverified", na.rm = TRUE),
+        eligible_for_algorithmic_MRP_calculation = eligible_for_algorithmic_MRP_calculation & sub_enc_any_completed_medication_analysis,
+        .by = c(main_enc_id, dplyr::all_of(grouping_variables))
+      )
+    frontend_summary_data <- dplyr::bind_rows(dplyr::filter(frontend_summary_data, !is.na(ward_name)), unresolved_forms)
+  }
   if (identical(grouping_variables, "ward_name")) {
     frontend_summary_data <- frontend_summary_data |>
       dplyr::mutate(table_count_less_than_5_patients = ward_count_less_than_5)
@@ -171,14 +226,18 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
             Please use either 'ward_name' or c('ward_name', 'calendar_week').")
   }
 
+  if (!"counted_meda_id" %in% names(frontend_summary_data)) {
+    frontend_summary_data <- frontend_summary_data |>
+      dplyr::mutate(counted_meda_id = meda_id)
+  }
   frontend_summary_data <- frontend_summary_data |>
     dplyr::mutate(valid_for_table_counting = valid_for_counting &
-      !table_count_less_than_5_patients) |>
+      (!table_count_less_than_5_patients | collect_ids)) |>
     dplyr::mutate(valid_for_overall_counting = valid_for_counting &
       !overall_count_less_than_5) |>
     # restict to variables that are needed for counting
     dplyr::select(c(
-      pat_id, main_enc_id, meda_id, mrp_id, ret_id,
+      pat_id, main_enc_id, meda_id, counted_meda_id, mrp_id, ret_id,
       dplyr::all_of(grouping_variables),
       valid_for_table_counting, valid_for_overall_counting,
       main_enc_any_processing_exclusion_fe, sub_enc_any_processing_exclusion_fe,
@@ -186,7 +245,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       table_count_less_than_5_patients, overall_count_less_than_5,
       sub_enc_any_completed_medication_analysis, sub_enc_any_MRP, sub_enc_any_algorithmic_MRP,
       medikationsanalyse_complete, meda_mrp_detekt, mrpdokumentation_validierung_complete,
-      mrp_dokup_hand_emp_akz, Kontraindikation, mrp_ip_klasse_01, retrolektive_mrpbewertung_complete,
+      mrp_dokup_hand_emp_akz, Kontraindikation, mrp_ip_klasse_01, mrp_ip_klasse, retrolektive_mrpbewertung_complete,
       ret_ip_klasse_01, eligible_for_algorithmic_MRP_calculation, ret_gewissheit1, ret_gewiss_grund1_abl,
       ret_gewiss_grund1_abl_01,
       ret_gewiss_grund_abl_klin1_neg___1,
@@ -200,7 +259,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
 
   if (includeFAS2_1_counting && "FAS2_1_inclusion" %in% names(frontend_summary_data)) {
     fas2_1_grouped_count_expr <- rlang::exprs(
-      encounters_FAS2_1 = dplyr::n_distinct(
+      encounters_FAS2_1 = summariseIds(
         main_enc_id[valid_for_table_counting & FAS2_1_inclusion],
         na.rm = TRUE
       )
@@ -217,68 +276,68 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
   fe_grouped_counts <- frontend_summary_data |>
     dplyr::group_by(dplyr::across(dplyr::all_of(grouping_variables))) |>
     dplyr::summarise(
-      patients = dplyr::n_distinct(
+      patients = summariseIds(
         pat_id[valid_for_table_counting],
         na.rm = TRUE
       ),
-      patients_excluded_due_to_table_count_less_than_5 = dplyr::n_distinct(
+      patients_excluded_due_to_table_count_less_than_5 = summariseIds(
         pat_id[table_count_less_than_5_patients],
         na.rm = TRUE
       ),
-      consent_MDAT_wissenschaftlich_nutzen = dplyr::n_distinct(
+      consent_MDAT_wissenschaftlich_nutzen = summariseIds(
         pat_id[valid_for_table_counting & MDAT_wissenschaftlich_nutzen],
         na.rm = TRUE
       ),
-      encounters = dplyr::n_distinct(
+      encounters = summariseIds(
         main_enc_id[valid_for_table_counting],
         na.rm = TRUE
       ),
       # grouped: exclusion if any main or sub encounter is excluded
-      encounters_processing_exclusion = dplyr::n_distinct(
+      encounters_processing_exclusion = summariseIds(
         main_enc_id[main_enc_any_processing_exclusion_fe | sub_enc_any_processing_exclusion_fe],
         na.rm = TRUE
       ),
-      not_in_inclusion_criteria = dplyr::n_distinct(
+      not_in_inclusion_criteria = summariseIds(
         main_enc_id[main_enc_not_in_inclusion_criteria],
         na.rm = TRUE
       ),
-      encounters_with_completed_meda = dplyr::n_distinct(
+      encounters_with_completed_meda = summariseIds(
         main_enc_id[valid_for_table_counting & sub_enc_any_completed_medication_analysis],
         na.rm = TRUE
       ),
-      medication_analyses = dplyr::n_distinct(
-        meda_id[valid_for_table_counting & medikationsanalyse_complete != "Unverified"],
+      medication_analyses = summariseIds(
+        counted_meda_id[valid_for_table_counting & medikationsanalyse_complete != "Unverified"],
         na.rm = TRUE
       ),
-      medication_analyses_complete = dplyr::n_distinct(
+      medication_analyses_complete = summariseIds(
         dplyr::if_else(medikationsanalyse_complete == "Complete", meda_id, NA)[valid_for_table_counting],
         na.rm = TRUE
       ),
-      medication_analyses_complete_and_detected_MRP = dplyr::n_distinct(
+      medication_analyses_complete_and_detected_MRP = summariseIds(
         meda_id[valid_for_table_counting & medikationsanalyse_complete == "Complete" & meda_mrp_detekt == "Ja"],
         na.rm = TRUE
       ),
-      encounters_with_any_completed_mrp = dplyr::n_distinct(
+      encounters_with_any_completed_mrp = summariseIds(
         main_enc_id[valid_for_table_counting & sub_enc_any_MRP],
         na.rm = TRUE
       ),
-      MRP = dplyr::n_distinct(
+      MRP = summariseIds(
         mrp_id[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_documentation_complete = dplyr::n_distinct(
+      MRP_documentation_complete = summariseIds(
         dplyr::if_else(
           mrpdokumentation_validierung_complete == "Complete", mrp_id, NA
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      MRP_resolved = dplyr::n_distinct(
+      MRP_resolved = summariseIds(
         dplyr::if_else(
           mrp_dokup_hand_emp_akz == "Intervention vorgeschlagen und umgesetzt", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_resolution_non_informative = dplyr::n_distinct(
+      MRP_resolution_non_informative = summariseIds(
         dplyr::if_else(is.na(mrp_dokup_hand_emp_akz) |
           mrp_dokup_hand_emp_akz %in% c(
             "Arzt / Pflege informiert",
@@ -288,52 +347,53 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      contraindications = dplyr::n_distinct(
+      contraindications = summariseIds(
         dplyr::if_else(
           Kontraindikation == "Checked", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_drug_drug = dplyr::n_distinct(
+      MRP_drug_drug = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Drug", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug" |
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_drug_disease = dplyr::n_distinct(
+      MRP_drug_disease = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Disease", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Disease" | mrp_ip_klasse == "Drug - Disease", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_drug_renal_insufficiency = dplyr::n_distinct(
+      MRP_drug_renal_insufficiency = summariseIds(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz" | mrp_ip_klasse == "Drug - Labor", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      MRP_class_na = dplyr::n_distinct(
+      MRP_class_na = summariseIds(
         dplyr::if_else(
-          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01), mrp_id, NA
+          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01) & is.na(mrp_ip_klasse), mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      contraindications_resolved = dplyr::n_distinct(
+      contraindications_resolved = summariseIds(
         dplyr::if_else(
           Kontraindikation == "Checked" &
             mrp_dokup_hand_emp_akz == "Intervention vorgeschlagen und umgesetzt", mrp_id, NA
         )[valid_for_table_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      encounters_eligible_for_algorithmic_mrp = dplyr::n_distinct(
+      encounters_eligible_for_algorithmic_mrp = summariseIds(
         main_enc_id[valid_for_table_counting & eligible_for_algorithmic_MRP_calculation],
         na.rm = TRUE
       ),
-      encounters_with_any_algorithmic_mrp = dplyr::n_distinct(
+      encounters_with_any_algorithmic_mrp = summariseIds(
         main_enc_id[valid_for_table_counting & sub_enc_any_algorithmic_MRP],
         na.rm = TRUE
       ),
-      encounters_with_non_confirmed_non_incorrect_data_items_mrp_and_consent = dplyr::n_distinct(
+      encounters_with_non_confirmed_non_incorrect_data_items_mrp_and_consent = summariseIds(
         main_enc_id[valid_for_table_counting & sub_enc_any_algorithmic_MRP &
           retrolektive_mrpbewertung_complete == "Complete" &
           ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -342,49 +402,49 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
           MDAT_wissenschaftlich_nutzen],
         na.rm = TRUE
       ),
-      algorithmic_MRP = dplyr::n_distinct(
+      algorithmic_MRP = summariseIds(
         ret_id[valid_for_table_counting & retrolektive_mrpbewertung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      algorithmic_MRP_drug_drug = dplyr::n_distinct(
+      algorithmic_MRP_drug_drug = summariseIds(
         dplyr::if_else(
           ret_ip_klasse_01 == "Drug-Drug", ret_id, NA
         )[valid_for_table_counting & retrolektive_mrpbewertung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      algorithmic_MRP_drug_disease = dplyr::n_distinct(
+      algorithmic_MRP_drug_disease = summariseIds(
         dplyr::if_else(
           ret_ip_klasse_01 == "Drug-Disease", ret_id, NA
         )[valid_for_table_counting & retrolektive_mrpbewertung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      algorithmic_MRP_drug_renal_insufficiency = dplyr::n_distinct(
+      algorithmic_MRP_drug_renal_insufficiency = summariseIds(
         dplyr::if_else(
           ret_ip_klasse_01 == "Drug-Niereninsuffizienz", ret_id, NA
         )[valid_for_table_counting & retrolektive_mrpbewertung_complete != "Unverified"],
         na.rm = TRUE
       ),
-      retrolective_MRP_evaluation_complete = dplyr::n_distinct(
+      retrolective_MRP_evaluation_complete = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete", ret_id, NA
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_new_and_clinical_relevant = dplyr::n_distinct(
+      algorithmic_MRP_new_and_clinical_relevant = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP bestätigt", ret_id, NA
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_already_documented = dplyr::n_distinct(
+      algorithmic_MRP_already_documented = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP bestätigt und von Stationsapotheker vorher identifiziert", ret_id, NA
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_no_contraindication = dplyr::n_distinct(
+      algorithmic_MRP_no_contraindication = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -393,7 +453,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_incorrect_data_items = dplyr::n_distinct(
+      algorithmic_MRP_incorrect_data_items = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -402,7 +462,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_unspecific_mrp_concept = dplyr::n_distinct(
+      algorithmic_MRP_unspecific_mrp_concept = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -410,7 +470,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_clinically_irrelevant = dplyr::n_distinct(
+      algorithmic_MRP_clinically_irrelevant = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -419,7 +479,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         )[valid_for_table_counting],
         na.rm = TRUE
       ),
-      algorithmic_MRP_always_clinically_irrelevant_on_ward = dplyr::n_distinct(
+      algorithmic_MRP_always_clinically_irrelevant_on_ward = summariseIds(
         dplyr::if_else(
           retrolektive_mrpbewertung_complete == "Complete" &
             ret_gewissheit1 == "MRP nicht bestätigt" &
@@ -433,6 +493,8 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       !!!fas2_1_grouped_count_expr,
       .groups = "drop"
     )
+
+  if (collect_ids) return(fe_grouped_counts)
 
   fe_total_counts <- frontend_summary_data |>
     dplyr::summarise(
@@ -467,7 +529,7 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
         na.rm = TRUE
       ),
       medication_analyses = dplyr::n_distinct(
-        meda_id[valid_for_overall_counting & medikationsanalyse_complete != "Unverified"],
+        counted_meda_id[valid_for_overall_counting & medikationsanalyse_complete != "Unverified"],
         na.rm = TRUE
       ),
       medication_analyses_complete = dplyr::n_distinct(
@@ -518,25 +580,26 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       ),
       MRP_drug_drug = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Drug", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Drug" | mrp_ip_klasse == "Drug - Drug"          |
+            mrp_ip_klasse == "Drug - Drug-Group", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_disease = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Disease", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Disease" | mrp_ip_klasse == "Drug - Disease", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_drug_renal_insufficiency = dplyr::n_distinct(
         dplyr::if_else(
-          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz", mrp_id, NA
+          mrp_ip_klasse_01 == "Drug-Niereninsuffizienz" | mrp_ip_klasse == "Drug - Labor", mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
       MRP_class_na = dplyr::n_distinct(
         dplyr::if_else(
-          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01), mrp_id, NA
+          Kontraindikation == "Checked" & is.na(mrp_ip_klasse_01) & is.na(mrp_ip_klasse), mrp_id, NA
         )[valid_for_overall_counting & mrpdokumentation_validierung_complete != "Unverified"],
         na.rm = TRUE
       ),
@@ -654,7 +717,20 @@ calculateFeSummary <- function(frontend_summary_data, grouping_variables = c("wa
       !!!fas2_1_total_count_expr
     )
 
-  frontend_summary <- dplyr::bind_rows(fe_grouped_counts, fe_total_counts)
+  unresolved_label <- "Ward assignment unresolved"
+  unresolved_counts <- dplyr::filter(fe_grouped_counts, is.na(ward_name))
+  if (nrow(unresolved_counts) == 0L) {
+    unresolved_counts <- fe_total_counts |>
+      dplyr::mutate(
+        dplyr::across(-dplyr::all_of(grouping_variables), ~0L),
+        dplyr::across(dplyr::any_of("calendar_week"), ~NA_character_)
+      )
+  }
+  frontend_summary <- dplyr::bind_rows(
+    dplyr::filter(fe_grouped_counts, !is.na(ward_name)),
+    dplyr::mutate(unresolved_counts, ward_name = unresolved_label),
+    fe_total_counts
+  )
 
   return(frontend_summary)
 }

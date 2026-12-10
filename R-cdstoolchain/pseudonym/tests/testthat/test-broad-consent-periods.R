@@ -8,12 +8,17 @@ test_that("current usage gate does not intersect historical collection periods",
   expect_false(calculateBroadConsentPatient(consentDocumentFixture(), NULL, as.Date("2019-12-31"))$included)
 })
 
-test_that("required permits must belong to the same document", {
+test_that("required permits may belong to different documents of the same event", {
   rows <- consentDocumentFixture()
   rows$consent_id[2L] <- "b"
   expect_identical(
     calculateBroadConsentPatient(rows, NULL, as.Date("2026-09-08"))$reason,
-    "missing_complete_consent_document"
+    "included"
+  )
+  rows$declared_at[2L] <- rows$declared_at[2L] + 1
+  expect_identical(
+    calculateBroadConsentPatient(rows, NULL, as.Date("2026-09-08"))$reason,
+    "missing_complete_consent_event"
   )
 })
 
@@ -38,12 +43,13 @@ test_that("cross-document retrospective revocation and renewed permits respect c
       ))
       expect_equal(calculate(rows)$periods$start, as.Date("1900-01-01"))
       expect_equal(calculate(rows[nrow(rows):1L, ])$periods, calculate(rows)$periods)
-      # Another deny wins even when it shares the declaration timestamp.
+      # A same-event retro deny cuts the extension, preserving regular permits.
       rows <- data.table::rbindlist(list(rows, consentProvisionFixture(
         deny_code, "deny",
         consent_id = "d", declared_at = "2022-01-01 12:00:00"
       )))
-      expect_false(calculate(rows)$included)
+      expect_true(calculate(rows)$included)
+      expect_equal(calculate(rows)$periods$start, as.Date("1900-01-01"))
       expect_equal(calculate(rows[nrow(rows):1L, ])$periods, calculate(rows)$periods)
     }
   }
@@ -245,7 +251,12 @@ test_that("simultaneous denies win independently of document IDs and row order",
         consentProvisionFixture(code, "deny", "1900-01-01", "2050-01-01", deny_id)
       ))
       result <- calculateBroadConsentPatient(rows, NULL, as.Date("2026-09-15"))
-      expect_false(result$included)
+      if (code %in% c("6", "8")) {
+        expect_false(result$included)
+      } else {
+        expect_true(result$included)
+        expect_equal(result$periods$start, as.Date("2020-01-01"))
+      }
       expect_equal(calculateBroadConsentPatient(rows[nrow(rows):1L, ], NULL, as.Date("2026-09-15")), result)
     }
   }

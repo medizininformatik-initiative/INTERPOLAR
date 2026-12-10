@@ -4,6 +4,20 @@ Generell ist das Modul "dataprocessor" dazu gedacht, Daten zu transformieren und
 
 Das Modul nutzt die im [Modul "cds2db"](../R-cds2db) typisierten Daten aus der Postgres-Datenbank, um Tabellen mit relevanten Patienten und Fallinformationen zu erstellen. Diese werden auch zurück in die Postgres-Datenbank geschrieben und anschließend über das [Modul "db2frontend"](../R-db2frontend) dem Frontend zur Verfügung gestellt.
 
+## Submodule und manuelle Auswertungen auf einen Blick
+
+Die Anleitung [Analysen im Batch ausführen](submodules/manual_start/README.md#analysen-im-batch-ausführen) beschreibt den Standortlauf.
+
+| Modul oder Auswertung | Zweck | Ausführung |
+| --- | --- | --- |
+| [Study 1a](submodules/01_Study_1a/) | Patienten- und Falldaten für das Frontend bereitstellen. | Reguläre Toolchain |
+| [MRP-Berechnung](submodules/02_MRP_Calculation/README.md) | Medikationsbezogene Probleme berechnen. | Reguläre Toolchain, abhängig von der Studienphase |
+| [Datenqualitätsanalyse](submodules/manual_start/Database_Quality_Analysis/README.md) | Datenverfügbarkeit und Werteverteilungen prüfen. | Manuell |
+| [MRP-Check](submodules/manual_start/MRP_Check/README.md) | MRPs für einen historischen Zeitraum auswerten. | Manuell |
+| [Statistische Berichte](submodules/manual_start/Statistical_Reports/README.md) | Kennzahlen zu Fällen, Medikationsanalysen und MRPs erzeugen. | Manuell |
+| [WP8-Export](submodules/manual_start/WP8_export/README.md) | Fallvignetten für die Prozessevaluation exportieren. | Manuell |
+| [TOP-Studienanalyse](../TOP-Framework/README.md) | TOP-Algorithmen auf Studienfälle anwenden und einen aggregierten Bericht erzeugen. | Manuell, über das eigene TOP-Startskript |
+
 ## Konfiguration
 
 Der Data Processor kann über die Datei [dataprocessor_config.toml](https://github.com/medizininformatik-initiative/INTERPOLAR/blob/main/R-dataprocessor/dataprocessor_config.toml) konfiguriert werden. Alle Parameter sind in der Datei durch Kommentare beschrieben.
@@ -39,6 +53,26 @@ dann mit einer Warnung fortgesetzt, damit historische Snapshots auswertbar
 bleiben. Eine neuere Datenbankversion wird weiterhin abgelehnt. Fehlen einer
 Auswertung benötigte Views oder Spalten, meldet die konkrete Datenbankabfrage
 die strukturelle Inkompatibilität.
+
+### Dateinamen manueller Auswertungen
+
+Das Ausleitungs-ZIP liegt unter `outputGlobal/dataprocessor/`, die lokalen
+Ausgaben unter `outputLocal/dataprocessor/`. Der Archivname enthält Analyse,
+Laufzeitpunkt, Toolchain-Version und die ausgewertete Datenbank. Die DQA erzeugt
+je Snapshot ein Archiv, zum Beispiel `DQA_2026-11-12_12-30-00_toolchain-2.2.2_bc_20260903.zip`.
+Die gemeinsame Kohortenbeschreibung nennt beide Snapshots.
+
+Für den Standortlauf zeigt `./ip-snapshot.sh list` beispielsweise den pseudonymisierten
+Snapshot `snap01_20260915_pseud`. Aktivieren Sie ihn mit
+`./ip-snapshot.sh activate snap01_20260915_pseud`. In der `database.toml` der Analyse
+tragen Sie `DB_NAME = "ip_snap01_20260915_pseud"` ein. Das Ergebnisarchiv endet auf
+`_snap01_20260915_pseud.zip`. Zum Lesen der Namen: `snap01_20260915` bezeichnet
+den zugehörigen Rohsnapshot.
+
+Öffnen Sie nach dem Entpacken zuerst `README.txt`. Die Berichte liegen direkt
+als Dateien im Archiv. `run_summary.csv` enthält den Laufstatus, die Schrittzeiten
+mit lokalem UTC-Offset und die Gesamtdauer. `SHA256SUMS` enthält die Prüfsummen.
+Bei einem Fehler enthält das Statusarchiv diese drei Begleitdateien.
 
 ### Anpassung der Codes für Körpergröße, -gewicht und BMI
 
