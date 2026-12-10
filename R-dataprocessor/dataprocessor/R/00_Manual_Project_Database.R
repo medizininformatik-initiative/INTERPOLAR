@@ -327,14 +327,27 @@ setManualStartDatabaseContext <- function(db_config) {
 }
 
 readManualStartDatabaseConfig <- function(
-  base_config_path, project_config_path, source = NULL, database_name = NULL
+  base_config_path, project_config_path, source = NULL, database_name = NULL,
+  batch_config_path = NULL, batch_source = if (is.null(source)) "regular" else source
 ) {
+  batch_section <- if (!is.null(batch_config_path)) RcppTOML::parseToml(batch_config_path)$sources[[batch_source]]
+  batch_name <- batch_section$DB_NAME
+  if (is.null(database_name) && !is.null(batch_name) && nzchar(trimws(batch_name))) database_name <- batch_name
   db_config <- etlutils::dbReadConfigWithOverrides(
     path_to_db_toml = base_config_path,
     path_to_override_toml = project_config_path,
     mandatory_override_parameters = if (is.null(database_name)) "DB_NAME" else character(),
     override_section = if (is.null(source)) NULL else c("sources", source)
   )
+  if (!is.null(batch_section)) {
+    batch_config <- etlutils::dbReadConfigWithOverrides(
+      base_config_path, batch_config_path,
+      override_section = c("sources", batch_source)
+    )
+    # Copy only explicit batch values; empty values retain the module/base configuration.
+    supplied <- names(batch_section)[vapply(batch_section, function(value) nzchar(trimws(as.character(value))), logical(1))]
+    db_config[supplied] <- batch_config[supplied]
+  }
   if (!is.null(database_name)) db_config[["DB_NAME"]] <- database_name
   db_config
 }
@@ -405,6 +418,8 @@ configureManualStartDatabase <- function(
   if (!is.null(database_name) && !is.null(broad_consent_name) && identical(source_names, "broad_consent")) {
     stop("Specify only one database override for the selected Broad Consent source.", call. = FALSE)
   }
+  batch_config_path <- Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_CONFIG", unset = "")
+  if (!nzchar(batch_config_path)) batch_config_path <- NULL
   # Resolve and validate every selected configuration before connecting or analysing.
   databases <- setNames(lapply(source_names, function(source) {
     override <- if (source == "broad_consent" && !is.null(broad_consent_name)) {
@@ -412,17 +427,12 @@ configureManualStartDatabase <- function(
     } else if (length(source_names) == 1L || source == "regular") {
       database_name
     }
-    db_config <- if (!is.null(override)) {
-      readManualStartDatabaseConfig(
-        config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path,
-        source = if (is.null(source_sections)) NULL else source,
-        database_name = override
-      )
-    } else if (is.null(source_sections)) {
-      readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path)
-    } else {
-      readManualStartDatabaseConfig(config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path, source)
-    }
+    db_config <- readManualStartDatabaseConfig(
+      config[["PATH_TO_DB_CONFIG_TOML"]], project_db_config_path,
+      source = if (is.null(source_sections)) NULL else source,
+      database_name = override, batch_config_path = batch_config_path,
+      batch_source = if (is.null(source_sections)) Sys.getenv("INTERPOLAR_DATAPROCESSOR_BATCH_SOURCE", "regular") else source
+    )
     validateManualStartDatabaseConfig(db_config, project_name)
     db_config
   }), source_names)

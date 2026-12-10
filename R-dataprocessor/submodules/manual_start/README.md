@@ -17,6 +17,20 @@ Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
 docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
 ```
 
+Die Datenbanknamen können zentral in `batch.toml` unter `[sources.regular]`
+und `[sources.broad_consent]` gesetzt werden. Pro Quelle gilt die Reihenfolge:
+CLI-Argument, nicht leerer Batch-Datenbankname, `database.toml` des Submoduls.
+Ein einzelner CLI-Override ändert nur die betreffende Quelle. Broad Consent wird
+nur an Analysen weitergereicht, die diese Quelle unterstützen.
+
+Die optionalen Verbindungswerte entsprechen der `database_example.toml`:
+`DB_HOST`, `DB_PORT`, `DB_DATAPROCESSOR_USER` und `DB_DATAPROCESSOR_PASSWORD`.
+Nicht leere Batch-Werte überschreiben die entsprechende Modulkonfiguration;
+leere oder fehlende Werte behalten deren Werte bzw. die geerbte normale
+Datenbankkonfiguration. CLI-Datenbanknamen ändern diese Verbindungswerte nicht.
+Batch-Overrides gelten nur für diesen Lauf. Einzelaufrufe lesen `batch.toml`
+nicht; die `database.toml` der Submodule werden nicht verändert.
+
 Mit `db-name=` lässt sich die reguläre Datenbank für den Batch angeben.
 `broad-consent-db-name=` wählt zusätzlich die Broad-Consent-Datenbank für die
 Kohortenbeschreibung. Die Verbindungsparameter stehen weiterhin in der

@@ -3,11 +3,25 @@ readBatchAnalyses <- function(config_path, submodule_dirs) {
   analyses <- config$analyses
   available <- gsub("_", "-", tolower(basename(submodule_dirs)), fixed = TRUE)
   if (
-    !identical(names(config), "analyses") || !is.character(analyses) ||
+    any(!names(config) %in% c("analyses", "sources")) || !is.character(analyses) ||
     !length(analyses) || anyNA(analyses) || anyDuplicated(analyses) ||
     any(!analyses %in% available)
   ) {
     stop("Batch TOML must list distinct manual submodules in analyses.", call. = FALSE)
+  }
+  sources <- config$sources
+  allowed <- c("DB_NAME", "DB_HOST", "DB_PORT", "DB_DATAPROCESSOR_USER", "DB_DATAPROCESSOR_PASSWORD")
+  if (!is.null(sources)) {
+    if (!is.list(sources) || any(!names(sources) %in% c("regular", "broad_consent"))) {
+      stop("Batch sources must be regular or broad_consent.", call. = FALSE)
+    }
+    for (source in sources) {
+      if (!is.list(source) || any(!names(source) %in% allowed) || any(!vapply(names(source), function(parameter) {
+        value <- source[[parameter]]
+        length(value) == 1L && !is.na(value) &&
+          (is.character(value) || (parameter == "DB_PORT" && is.numeric(value)))
+      }, logical(1)))) stop("Invalid batch database configuration.", call. = FALSE)
+    }
   }
   analyses
 }
@@ -18,8 +32,18 @@ runAnalysisBatch <- function(
   config_path = file.path(DATAPROCESSOR_MANUAL_START_PATH, "batch.toml")
 ) {
   analyses <- readBatchAnalyses(config_path, list.dirs(DATAPROCESSOR_MANUAL_START_PATH, recursive = FALSE))
-  getManualStartDatabaseName(args)
-  broad_consent_name <- getManualStartDatabaseName(args, "broad-consent-db-name")
+  batch_sources <- RcppTOML::parseToml(config_path)$sources
+  cli_broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
+  parameters <- c(regular = "db-name", broad_consent = "broad-consent-db-name")
+  for (source in names(parameters)) {
+    name <- batch_sources[[source]]$DB_NAME
+    if (
+      is.null(getManualStartDatabaseName(args, parameters[[source]])) &&
+      !is.null(name) && nzchar(trimws(name))
+    ) {
+      args <- c(args, paste0(parameters[[source]], "=", name))
+    }
+  }
   regular_args <- args[!startsWith(args, "broad-consent-db-name=")]
   commands <- list()
   accepts_broad <- FALSE
@@ -27,26 +51,36 @@ runAnalysisBatch <- function(
     project <- getCalledManualStartSubmoduleDirs(analysis)
     hooks <- loadManualSubmodule(project)
     if (isTRUE(hooks$separate_sources)) {
-      commands <- c(commands, manualSourceCommands(project, c(analysis, args)))
+      commands <- c(commands, manualSourceCommands(project, c(analysis, args), include_configured = TRUE))
       accepts_broad <- TRUE
     } else {
       joint_sources <- analysis == "cohort-description"
+      if (joint_sources && is.null(cli_broad) && length(args) != length(regular_args)) {
+        config <- readBatchModuleDatabase(project)
+        joint_sources <- "broad_consent" %in% names(config$sources)
+      }
       commands[[analysis]] <- c(analysis, if (joint_sources) args else regular_args)
       accepts_broad <- accepts_broad || joint_sources
     }
   }
-  if (!is.null(broad_consent_name) && !accepts_broad) {
+  if (!is.null(cli_broad) && !accepts_broad) {
     stop("broad-consent-db-name requires an analysis using the Broad Consent source.", call. = FALSE)
   }
+  # Pass the file path to workers so credentials stay out of command-line arguments.
+  for (job in names(commands)) attr(commands[[job]], "batch_config_path") <- normalizePath(config_path)
   runManualAnalyses(script_path, commands)
 }
 
-# Each source gets its own worker, status, staging directory and publication.
-manualSourceCommands <- function(project, args) {
-  analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
+readBatchModuleDatabase <- function(project) {
   config_file <- file.path(project, DATAPROCESSOR_PROJECT_DATABASE_CONFIG)
   # Workers validate the TOML independently so a bad file cannot stop other batch analyses.
-  config <- if (file.exists(config_file)) tryCatch(RcppTOML::parseToml(config_file), error = function(e) NULL)
+  if (file.exists(config_file)) tryCatch(RcppTOML::parseToml(config_file), error = function(e) NULL)
+}
+
+# Each source gets its own worker, status, staging directory and publication.
+manualSourceCommands <- function(project, args, include_configured = FALSE) {
+  analysis <- gsub("_", "-", tolower(basename(project)), fixed = TRUE)
+  config <- readBatchModuleDatabase(project)
   named <- !is.null(config$sources)
   broad <- getManualStartDatabaseName(args, "broad-consent-db-name")
   regular <- getManualStartDatabaseName(args)
@@ -56,6 +90,7 @@ manualSourceCommands <- function(project, args) {
   overrides <- list(regular = regular, broad_consent = broad)
   sources <- names(overrides)[!vapply(overrides, is.null, logical(1))]
   sections <- if (is.list(config$sources)) config$sources else list()
+  if (include_configured && !named && !is.null(config$DB_NAME)) sections <- list(regular = config)
   configured <- lapply(sections, function(section) {
     if (!is.list(section)) return(NA_character_)
     value <- section[["DB_NAME"]]
@@ -71,9 +106,9 @@ manualSourceCommands <- function(project, args) {
     }
     return(stats::setNames(list(args), analysis))
   }
-  if (!length(sources)) {
-    sources <- intersect(names(overrides), names(configured))
-    sources <- sources[vapply(configured[sources], function(name) is.na(name) || nzchar(name), logical(1))]
+  if (!length(sources) || include_configured) {
+    configured_sources <- intersect(names(overrides), names(configured))
+    sources <- union(sources, configured_sources[vapply(configured[configured_sources], function(name) is.na(name) || nzchar(name), logical(1))])
     if (!length(sources)) return(stats::setNames(list(args), analysis))
   }
   effective <- lapply(sources, function(source) {
@@ -88,6 +123,7 @@ manualSourceCommands <- function(project, args) {
     selector <- if (named) paste0("database-source=", source)
     job <- paste(analysis, gsub("_", "-", source), sep = "-")
     commands[[job]] <- c(shared, selector, if (!is.null(override)) paste0("db-name=", override))
+    if (include_configured) attr(commands[[job]], "batch_source") <- source
     if (!is.null(effective[[source]]) && !is.na(effective[[source]]) && is.null(override)) {
       attr(commands[[job]], "requested_database") <- effective[[source]]
     }
@@ -178,6 +214,13 @@ runBatchAnalysis <- function(script_path, args, analysis, started, analysis_star
     file.path(R.home("bin"), "Rscript"), shQuote(c(script_path, args)),
     stdout = log_path, stderr = log_path,
     env = c(
+      paste0("INTERPOLAR_DATAPROCESSOR_BATCH_CONFIG=", shQuote(
+        if (is.null(attr(args, "batch_config_path"))) "" else attr(args, "batch_config_path")
+      )),
+      paste0(
+        "INTERPOLAR_DATAPROCESSOR_BATCH_SOURCE=",
+        if (is.null(attr(args, "batch_source"))) "regular" else attr(args, "batch_source")
+      ),
       paste0("INTERPOLAR_DATAPROCESSOR_BATCH_JOB=", shQuote(analysis)),
       paste0("INTERPOLAR_DATAPROCESSOR_RUN_TIME=", sprintf("%.0f", as.numeric(started))),
       paste0("INTERPOLAR_DATAPROCESSOR_ANALYSIS_START=", sprintf("%.6f", as.numeric(analysis_started)))

@@ -172,7 +172,7 @@ test_that("manual projects inherit the normal connection and select DB_NAME", {
   )
   selected_config <- NULL
   testthat::local_mocked_bindings(
-    readManualStartDatabaseConfig = function(actual_base_path, actual_project_path) {
+    readManualStartDatabaseConfig = function(actual_base_path, actual_project_path, ...) {
       expect_equal(actual_base_path, base_config_path)
       expect_equal(actual_project_path, project_config_path)
       effective_config
