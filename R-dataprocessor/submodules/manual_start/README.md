@@ -1,52 +1,47 @@
 # Manuelle Auswertungen
 
-Die [Übersicht der Submodule und manuellen Auswertungen](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt alle Anleitungen, einschließlich der [TOP-Studienanalyse](../../../TOP-Framework/README.md).
+## Analysen im Batch ausführen
 
-## Release-Batch
+Die Liste `analyses` in der [batch.toml](batch.toml) legt fest, welche Analysen der Batch nacheinander ausführt. Standardmäßig sind alle vier aktiviert:
 
-In `batch.toml` stehen die Analysen in der Reihenfolge, in der sie laufen.
-Voreingestellt sind Kohortenbeschreibung, statistische Berichte,
-Datenqualitätsanalyse und MRP-Check. Der MRP-Check verwendet ohne Datumsargumente
-den frühesten `phase_a_start` und den spätesten `phase_b_end` aus den
-`PHASES_WARD_*`-Einstellungen der `dataprocessor_config.toml`. Sein Ergebnis
-und seine Run-Summary stehen im eigenen Batch-ZIP.
-Nicht benötigte Einträge können vor dem Start auskommentiert werden. Die
-Datenbankkonfiguration der gewählten Analysen muss eingerichtet sein.
+- [Kohortenbeschreibung](Cohort_Description/) (`cohort-description`)
+- [Statistische Berichte](Statistical_Reports/) (`statistical-reports`)
+- [Datenqualitätsanalyse](Database_Quality_Analysis/) (`database-quality-analysis`)
+- [MRP-Check](MRP_Check/) (`mrp-check`)
 
-```sh
-docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
-```
+Zum Auslassen einzelner Analysen die entsprechenden Zeilen mit `#` auskommentieren. Alle folgenden Befehle im INTERPOLAR-Hauptverzeichnis ausführen.
 
-Die Datenbanknamen können zentral in `batch.toml` unter `[sources.regular]`
-und `[sources.broad_consent]` gesetzt werden. Pro Quelle gilt die Reihenfolge:
-CLI-Argument, nicht leerer Batch-Datenbankname, `database.toml` des Submoduls.
-Ein einzelner CLI-Override ändert nur die betreffende Quelle. Broad Consent wird
-nur an Analysen weitergereicht, die diese Quelle unterstützen.
+1. **Snapshots prüfen.** PostgreSQL starten und prüfen, ob der pseudonymisierte Snapshot und der zugehörige Broad-Consent-Snapshot aktiviert sind.
 
-Die optionalen Verbindungswerte entsprechen der `database_example.toml`:
-`DB_HOST`, `DB_PORT`, `DB_DATAPROCESSOR_USER` und `DB_DATAPROCESSOR_PASSWORD`.
-Nicht leere Batch-Werte überschreiben die entsprechende Modulkonfiguration;
-leere oder fehlende Werte behalten deren Werte bzw. die geerbte normale
-Datenbankkonfiguration. CLI-Datenbanknamen ändern diese Verbindungswerte nicht.
-Batch-Overrides gelten nur für diesen Lauf. Einzelaufrufe lesen `batch.toml`
-nicht; die `database.toml` der Submodule werden nicht verändert.
+   ```sh
+   docker compose up -d cds_hub
+   ./ip-snapshot.sh list
+   ```
 
-Mit `db-name=` lässt sich die reguläre Datenbank für den Batch angeben.
-`broad-consent-db-name=` wählt zusätzlich die Broad-Consent-Datenbank für die
-Kohortenbeschreibung. Die Verbindungsparameter stehen weiterhin in der
-Datenbankkonfiguration.
+   Bei Bedarf den jeweiligen Snapshot mit `./ip-snapshot.sh activate <Snapshotname>` aktivieren. Den Snapshotnamen aus der Liste übernehmen.
 
-```sh
-docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch db-name=ip_regular_pseud broad-consent-db-name=ip_bc_pseud
-```
+2. **Beide Datenbanknamen einmal eintragen.** In der mitgelieferten [batch.toml](batch.toml) für jeden der beiden Abschnitte den tatsächlichen Datenbanknamen als `DB_NAME` eintragen.
 
-Die ZIPs liegen direkt unter `outputGlobal/dataprocessor/` und teilen
-sich den Zeitstempel des Batch-Aufrufs. Jedes ZIP enthält `run_summary.csv`
-mit freigegebenen Schrittzeiten und einer Gesamtlaufzeile sowie
-`SHA256SUMS`. Bei einem Fehler enthält das ZIP der betroffenen Analyse nur
-diese beiden Dateien. Die übrigen Analysen laufen weiter. Logs und lokale
-Ansichten liegen unter `outputLocal/dataprocessor/`.
+   ```toml
+   [sources.regular]
+   DB_NAME = "ip_snap01_20261125_pseud"
 
-Der Batch meldet am Ende einen Fehlerstatus, falls eine Analyse fehlgeschlagen
-ist. Einzelaufrufe mit Submodulnamen verwenden dieselben Ausgabepfade und
-enthalten ebenfalls eine Run-Summary.
+   [sources.broad_consent]
+   DB_NAME = "ip_snap01_20261125_pseud_broad_consent"
+   ```
+
+3. **Batch starten.**
+
+   ```sh
+   docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R batch
+   ```
+
+4. **Ergebnisse abgeben.** Die ZIP-Dateien dieses Laufs aus `outputGlobal/dataprocessor/` in die Nextcloud hochladen. Die Dateien eines Laufs tragen denselben Zeitstempel. Mit der Standardauswahl und beiden Snapshots entstehen fünf ZIPs, davon zwei für die Datenqualitätsanalyse. Die Dateien unter `outputLocal/` bleiben am Standort.
+
+### Weitere Hinweise
+
+**Standortkonfiguration.** Der Batch verwendet die vorhandenen Einstellungen des Data Processors. In `R-dataprocessor/dataprocessor_config.toml` sind das Standortkürzel (`SITE_CODE`) und je Station in `PHASES_WARD_*` die Felder `ward_name`, `department`, `ward_type`, `phase_a_start`, `phase_b_start` und `phase_b_end` hinterlegt. Die Zugangsdaten stammen aus der bestehenden Datenbankkonfiguration. `INPUT_REPO_PATH` verweist auf das WP7-Eingaberepository.
+
+**Laufstatus.** Jedes ZIP enthält den Status der Analyse in `run_summary.csv`. Schlägt ein Submodul fehl, läuft der Batch mit den übrigen bis zum Ende und meldet den Fehler. Das fehlgeschlagene Submodul anschließend mit korrigierter Modulkonfiguration einzeln starten. Alternativ die erfolgreichen Analysen in `batch.toml` auskommentieren und den Batch erneut starten. Die Logs liegen unter `outputLocal/dataprocessor/`.
+
+Die [Übersicht der Submodule](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt die Anleitungen für einzelne Analysen.

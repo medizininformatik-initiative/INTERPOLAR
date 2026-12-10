@@ -6,7 +6,7 @@ Das Modul nutzt die im [Modul "cds2db"](../R-cds2db) typisierten Daten aus der P
 
 ## Submodule und manuelle Auswertungen auf einen Blick
 
-Die folgenden Links führen zu den Anleitungen für Einrichtung und Ausführung.
+Die Anleitung [Analysen im Batch ausführen](submodules/manual_start/README.md#analysen-im-batch-ausführen) beschreibt den Standortlauf.
 
 | Modul oder Auswertung | Zweck | Ausführung |
 | --- | --- | --- |
