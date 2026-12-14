@@ -62,12 +62,19 @@ def dqa_intervals(local, job, start, end):
                     yield job, step, left, right, float(duration)
 
 
-def intervals(run, starts, end):
+def intervals(run, starts, end, interrupted):
     jobs = [(job, left, right) for (job, left), right in zip(starts, [s for _, s in starts[1:]] + [end])]
     for job, left, right in jobs:
         yield job, "total", left, right, right - left
         if job.startswith("database-quality-analysis"):
-            yield from dqa_intervals(run / "analyse/local/dataprocessor", job, left, right)
+            try:
+                yield from dqa_intervals(run / "analyse/local/dataprocessor", job, left, right)
+            except OSError:
+                if not interrupted:
+                    raise
+    # During interruption ZIPs may still be open or only partially copied.
+    if interrupted:
+        return
     # The batch already publishes validated prepare/analysis/render timings.
     for archive in (run / "analyse/global/dataprocessor").glob("*.zip"):
         with zipfile.ZipFile(archive) as z:
@@ -117,7 +124,7 @@ def write_report(run, begin, end, starts, status):
         return data
 
     result = []
-    spans = [("batch", "total", begin, end, end - begin), *intervals(run, starts, end)]
+    spans = [("batch", "total", begin, end, end - begin), *intervals(run, starts, end, status == -1)]
     for job, step, left, right, duration in spans:
         i = bisect.bisect_left(times, left)
         j = bisect.bisect_right(times, right)

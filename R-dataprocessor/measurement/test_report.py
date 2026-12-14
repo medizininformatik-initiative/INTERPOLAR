@@ -36,3 +36,21 @@ class BatchMeasurementTest(unittest.TestCase):
             self.assertEqual(float(rows["pg_fs_1_free_minimum"]["peak_at_s"]), 2)
             self.assertNotIn("private-site-value", report.read_text())
             self.assertNotIn("123456", report.read_text())
+
+    def test_interruption_preserves_samples_despite_unfinished_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            archive_dir = run / "analyse/global/dataprocessor"
+            archive_dir.mkdir(parents=True)
+            (archive_dir / "unfinished.zip").write_bytes(b"PK")
+            (run / "messreihe.csv").write_text(
+                "seconds,pg_temp,pg_ram,pg_temp_written,pg_database,pg_wal,batch_work,r_temp,outputs,r_ram\n"
+                "0,0,0,0,0,0,0,0,0,0\n"
+                "1,1048576,0,0,0,0,0,0,0,0\n"
+            )
+            write_report(run, 0, 2, [("cohort-description", 0.5)], -1)
+            with (run / "batch-messbericht.csv").open() as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual([r["job"] for r in rows], ["batch", "cohort-description"])
+            self.assertTrue(all(r["batch_exit"] == "-1" for r in rows))
+            self.assertEqual(float(rows[1]["temp_mib"]), 1)
