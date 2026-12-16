@@ -72,8 +72,8 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
 
 calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, observations, procedures) {
   cases <- data.table::copy(data.table::as.data.table(cases))
-  # Aggregation depends on the availability of interpretable source data, not on
-  # a positive finding. Missing source data must never silently become zero.
+  # Counts include every case. Binary indicators keep their own eligibility rules.
+  zeroIfAbsent <- function(x) data.table::fifelse(is.na(x), 0, x)
   put <- function(row, value) data.table::set(cases, j = paste0("m", row), value = value)
   count <- function(events, selected, available = rep(TRUE, nrow(events))) {
     result <- rep(NA_real_, nrow(cases))
@@ -97,13 +97,13 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   icd <- icd[!is.na(code) & grepl("^[A-Z][0-9]{2}([.][0-9A-Z]{1,2})?[!+*]?$", code)]
   full <- count(icd, icd$icd_terminal %in% TRUE, !is.na(icd$icd_terminal))
   put(65, full > 0)
-  put(67, full)
+  put(67, zeroIfAbsent(full))
   truncated <- data.table::copy(icd)
   truncated[, code := substr(code, 1, 3)]
   icd_hit <- coverage(icd, rep(TRUE, nrow(icd)), "hospital_end")
   put(69, icd_hit)
   categories <- count(truncated, rep(TRUE, nrow(truncated)))
-  put(71, data.table::fifelse(icd_hit, categories, 0))
+  put(71, zeroIfAbsent(categories))
   # The shared diagnosis loader already excludes refuted and erroneous diagnoses.
   cci <- rep(NA_real_, nrow(cases))
   if (nrow(icd)) {
@@ -119,9 +119,9 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   put(80, coverage(atc, rep(TRUE, nrow(atc)), "code_cutoff"))
   put(82, count(atc, atc$full) > 0)
   full_atc <- atc[full == TRUE]
-  put(85, count(full_atc, rep(TRUE, nrow(full_atc))))
+  put(85, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
   full_atc[, code := substr(code, 1, 4)]
-  put(87, count(full_atc, rep(TRUE, nrow(full_atc))))
+  put(87, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
   for (i in seq_along(strsplit("ABCDGHJLMNPRSV", "")[[1]])) {
     letter <- strsplit("ABCDGHJLMNPRSV", "")[[1]][i]
     selected <- startsWith(atc$code, letter)
@@ -149,7 +149,7 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
       # Both template blocks use the agreed INTERPOLAR-relevant scope.
       for (base in c(162L, 210L)) {
         put(base + offset + rows[i], n > 0)
-        put(base + 24 + offset + rows[i], n)
+        put(base + 24 + offset + rows[i], zeroIfAbsent(n))
       }
     }
     renal <- obs[egfr == TRUE]

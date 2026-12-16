@@ -1,4 +1,9 @@
 # Shared by the package export and the standalone HTML renderer.
+cohortTemplates <- c(
+  released = "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.3.0_v20.xlsx",
+  review = "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.4.0_v21.xlsx"
+)
+
 selectCohortTemplate <- function(directory) {
   files <- list.files(directory, pattern = "[.]xlsx$", full.names = TRUE, ignore.case = TRUE)
   files <- files[utils::file_test("-f", files) & !startsWith(basename(files), "~$")]

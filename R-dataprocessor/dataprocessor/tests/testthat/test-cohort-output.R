@@ -69,7 +69,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   expect_identical(standalone$run, data$run)
   expect_identical(standalone$views, data$views)
   expect_identical(standalone$countRules, data$countRules)
-  expect_identical(data$countRules$template, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")
+  expect_identical(data$countRules$template, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.4.0_v21.xlsx")
   gender <- data$countRules$texts[["31"]]
   expect_match(gender[["Missing Information"]], "within the selected cohort", ignore.case = TRUE)
   expect_false(grepl("Count cases with pat_gender = female", gender$N, fixed = TRUE))

@@ -31,9 +31,9 @@ test_that("export and viewer use the last workbook by filename, including rename
   sys.source(file.path(source_dir, "render-cohort-html.R"), renderer)
   expect_true(file.copy(file.path(source_dir, "select-cohort-template.R"), assets))
   render <- function() renderer$writeCohortHTML(list(), "test", file.path(assets, "result.html"), asset_dir = assets)
-  workbook <- file.path(source_dir, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")
+  workbook <- file.path(source_dir, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.4.0_v21.xlsx")
   active <- file.path(assets, basename(workbook))
-  older <- file.path(assets, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v18.xlsx")
+  older <- file.path(assets, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.2.0_v18.xlsx")
   writeLines("", older)
   expect_true(file.copy(workbook, active))
   writeLines("", file.path(assets, "~$lock.xlsx"))
@@ -50,7 +50,7 @@ test_that("export and viewer use the last workbook by filename, including rename
   })
   unlink(later)
 
-  # With no file named v19, the last available workbook still wins.
+  # Renaming the released workbook keeps its contents usable.
   expect_true(file.rename(active, file.path(assets, "z-next.xlsx")))
   expect_identical(readCohortTemplate(assets), readCohortTemplate())
   expect_no_error(render())
@@ -113,6 +113,8 @@ test_that("every expanded result cell is mapped and all populations are exported
   cells <- calculateCohortCells(fixture$cases, specification)
   expect_false(anyDuplicated(cells$address) > 0)
   expect_equal(cells[address == "C6"]$value, 3)
+  expect_false("D6" %in% cells$address)
+  expect_true(all(is.na(cells[address %in% c("M9", "N9")]$value)))
   expect_equal(cells[address == "C7"]$value, 3)
   expect_equal(cells[address == "C28"]$value, 1)
   expect_equal(cells[address == "B28"]$value, 1)
@@ -130,7 +132,7 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(report[2L, Characteristic], "Number of cases")
   expect_equal(report[5L, get("Missing Information")], "0")
   expect_equal(report[2L, N], "<5")
-  expect_equal(report[2L, n], "<5")
+  expect_equal(report[2L, n], "")
   expect_equal(report[82L - 4L, Characteristic], "Cases deceased during hospital stay")
   expect_equal(unlist(report[83L - 4L, .(`Missing Information`, N, n)], use.names = FALSE), c("0", "<5", "<5"))
   expect_false(any(unlist(report) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
@@ -165,7 +167,8 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
   expect_identical(result$m162, rep(FALSE, 3))
   expect_identical(result$m210, rep(FALSE, 3))
-  expect_equal(result$m198, rep(0, 3))
+  numeric_codes <- c(67L, 71L, 85L, 87L, outer(c(186L, 198L, 234L, 246L), c(0L, 2L, 4L, 7L, 9L), "+"))
+  for (field in paste0("m", numeric_codes)) expect_equal(result[[field]], rep(0, 3), label = field)
 
   cases[2, code_cutoff := as.POSIXct(NA)]
   cases[3, hospital_end := hospital_start - 1]
@@ -177,7 +180,7 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   }
   expect_identical(result$m96, c(FALSE, NA, FALSE))
   expect_identical(result$m174, c(TRUE, FALSE, NA))
-  expect_equal(result$m198, c(1, 0, NA))
+  expect_equal(result$m198, c(1, 0, 0))
   expect_true(is.na(result$m82[2]))
 
   # Hospital and MedA cutoff windows can be evaluable for different cases.
@@ -185,7 +188,7 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   ops <- meds[, .(patient_id, start_datetime, proc_code_code = "8-853", ops_terminal = TRUE)]
   result <- calculateCohortCodeFeatures(cases, rbind(diagnoses, diagnoses), meds, obs, ops)
   expect_identical(result$m69, c(TRUE, FALSE, NA))
-  expect_equal(result$m71, c(1, 0, NA))
+  expect_equal(result$m71, c(1, 0, 0))
   expect_identical(result$m291, c(TRUE, NA, FALSE))
   expect_identical(result$m312, c(TRUE, NA, FALSE))
   expect_identical(result$m297, c(FALSE, NA, FALSE))
@@ -337,4 +340,14 @@ test_that("each published ATC group and OPS chapter counts only its own matches"
     expect_identical(features[[paste0("m", metric)]], chapter == chapters[i])
     expect_identical(features[[paste0("m", metric + 2L)]], chapter == chapters[i] & full)
   }
+})
+
+test_that("V21 publishes extrema only from five evaluable cases", {
+  cases <- cohortFixture()$cases[rep(1L, 6L)]
+  cases[, age := c(20:24, NA_integer_)]
+  spec <- readCohortTemplate()$specification[metric_row == 21L & gender_group == 0L & age_group == 0L]
+  expect_equal(nrow(spec), 1L)
+  extremes <- function(x) calculateCohortCells(x, spec)[grepl("^[MN]", address)]$value
+  expect_equal(extremes(cases), c(20, 24))
+  expect_equal(extremes(cases[-1L]), c(NA_real_, NA_real_))
 })

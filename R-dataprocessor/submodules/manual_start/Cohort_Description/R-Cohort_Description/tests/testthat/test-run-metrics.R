@@ -11,6 +11,7 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
   )
   testthat::local_mocked_bindings(
     getModuleDirNames = function(...) list(local_dir = local_dir, global_dir = global_dir),
+    getVariablesByPrefix = function(...) list(c("regular_ward = 'A'", "additional_wards = 'B','C'")),
     getProcessPeakMemoryKiB = function() 2048,
     extractVariablesListValues = function(group, column) values[[column]],
     getVarByNameOrDefaultIfMissing = function(...) "site",
@@ -24,11 +25,12 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
       expect_true(is.na(initial$elapsed_seconds))
       if (fail) stop("simulated analysis failure")
       list(known_ip_contacts = data.table::data.table(
-        encounter_id = c("missing", "present"), encounter_found = c(FALSE, TRUE)
+        ward_name = c("B", "C"), encounter_id = c("missing", "present"), encounter_found = c(FALSE, TRUE)
       ))
     },
     loadCohortAnalysisData = function(prepared, timezone) {
       expect_identical(prepared$known_ip_contacts$encounter_id, "present")
+      expect_identical(prepared$known_ip_contacts$ward_name, "A")
       list(
         cases = data.table::data.table(),
         quality = data.table::data.table(check = "example", count = 0L)
@@ -36,6 +38,8 @@ test_that("normal cohort start writes metrics on success and on an analysis erro
     },
     exportCohortDescription = function(cases, wards, timezone, site, directory, source) {
       expect_identical(directory, report_dir)
+      expect_identical(wards$ward_name, "A")
+      expect_equal(format(wards$phase_b_end, "%F %R"), "2025-06-02 00:00")
       data.table::data.table(file = "example.csv")
     },
     .package = "CohortDescription"

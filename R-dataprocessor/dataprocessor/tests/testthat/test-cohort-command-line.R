@@ -11,7 +11,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
   dir.create(assets, recursive = TRUE)
   helper <- testthat::test_path("../../../submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/select-cohort-template.R")
   expect_true(file.copy(helper, assets))
-  workbook <- file.path(assets, "v19.xlsx")
+  workbook <- file.path(assets, "initial.xlsx")
   file.create(workbook)
   selected <- character()
   calls <- character()
@@ -35,7 +35,7 @@ test_that("the full cohort command checks both sources and runs one worker per s
     },
     runDataProcessorWorker = function(script_path, args, run_dir) {
       selected <<- c(selected, Sys.getenv("INTERPOLAR_COHORT_WORKBOOK"))
-      file.create(file.path(assets, "v20.xlsx"))
+      file.create(file.path(assets, "later.xlsx"))
       expect_identical(run_dir, normalizePath(root))
       if (any(startsWith(args, "db-name="))) {
         expect_false(any(startsWith(args, "broad-consent-db-name=")))

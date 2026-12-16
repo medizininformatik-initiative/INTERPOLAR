@@ -1,7 +1,7 @@
 # Cohort Description
 
 The module generates all seven FAS (1, 2.1, 2.2, 3, 4, 4.1, 4.2) for every
-configured station and study, including empty combinations: 35 CSV tables per station in a full run.
+analysis ward and study, including empty combinations: 35 CSV tables per station in a full run.
 BS, CRS A and CRS B use the regular snapshot; TRS and RES use the Broad Consent snapshot.
 TRS includes available Broad Consent cases admitted from 1 January 2023 through
 31 December 2026. RES uses the CRS B eligibility rules on the Broad Consent snapshot.
@@ -48,7 +48,15 @@ DB_NAME = "ip_snap01_20261125_pseud_broad_consent"
 Select the database produced by the Broad Consent workflow as `broad_consent`.
 Connection settings inherit from the normal database configuration. Configure
 ward phase dates, department and ward type in `dataprocessor_config.toml`, and
-provide the normal WP7 input repository. Run from the repository root:
+provide the normal WP7 input repository.
+
+For CRS B and RES, set each ward’s `phase_b_end` to its last study date
+(e.g. `2026-08-31`) or an exclusive timestamp (e.g. `2026-09-01 00:00:00`).
+The four-week discharge deadline still uses the latest end at the site.
+If you use `COMBINE_WARDS_FOR_ANALYSIS_1`, contacts on `additional_wards`
+count under `regular_ward` with its phase dates, department and ward type.
+
+Run from the repository root:
 
 ```sh
 docker compose run --build --rm --no-deps r-env Rscript R-dataprocessor/StartDataProcessor.R cohort-description
@@ -77,7 +85,9 @@ the extracted directory to check the CSVs.
 Open the HTML file in `outputLocal/dataprocessor/reports/cohort_description/`
 to view the same cohort tables locally. Select the data source, station, study
 and FAS. The HTML opens directly in a browser. `NA` denotes an unavailable
-statistic.
+statistic. Per-case counts include every case in the selected group. No
+qualifying records means zero. Minimum and maximum require at least five
+evaluable cases.
 
 Click or right-click a cell and choose **Kommentar hinzufügen** to open the
 comment editor. **Kommentare prüfen** shows comments from all selections in the
@@ -123,7 +133,8 @@ and relative path for each exported CSV and the archived counting rules.
 
 ### Maintain the cohort template
 
-Keep cohort workbooks in `R-Cohort_Description/inst/extdata`. At the start of each cohort run, the last `.xlsx` in filename order is selected for both the CSV exports and the HTML viewer. In
+Keep cohort workbooks in `R-Cohort_Description/inst/extdata`. The regular
+export uses V21 for INTERPOLAR 2.4.0. Keep V20 for the 2.3.0 comparison. In
 `IP-weit (lokal expandiert)`, the labels are in column A and the `x` markers
 in B–N select the statistics to export. Columns X–Z identify the metric,
 gender group and age group for each result row. A group of 0 includes all

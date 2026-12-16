@@ -119,6 +119,7 @@ calculateCohortCells <- function(cases, specification) {
     }
     selected <- which(selected %in% TRUE)
     summary <- summariseCohortValues(values[selected], cases$patient_id[selected], seed = 1260L)
+    if (summary$N < 5L) summary[, `:=`(min = NA_real_, max = NA_real_)]
     if (mrp_total) summary[, n := sum(values[selected])]
     mask <- strsplit(spec$mask, "", fixed = TRUE)[[1]] == "1"
     if (length(mask) != length(cohortResultFields)) stop("Invalid template result mask.")

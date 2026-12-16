@@ -67,12 +67,20 @@ createCohortDescription <- function(source = "regular") {
   columns <- c("ward_name", "phase_a_start", "phase_b_start", "phase_b_end", "ward_type", "department")
   wards <- data.table::as.data.table(setNames(lapply(columns, function(column)
     unname(etlutils::extractVariablesListValues("PHASES_WARD", column))), columns))
-  for (column in c("phase_a_start", "phase_b_start", "phase_b_end")) {
+  wards[, phase_b_end := cohortEndBoundary(phase_b_end, timezone)]
+  for (column in c("phase_a_start", "phase_b_start")) {
     data.table::set(wards, j = column, value = etlutils::parseTimestamp(wards[[column]], timezone))
   }
+  # Use one analysis ward for phase assignment, contact counts and CSV output.
+  aliases <- cohortWardAliases(wards$ward_name)
+  wards <- wards[!ward_name %in% names(aliases)]
   # Validate dates before loading clinical data.
   buildCohortPeriods(wards, source, timezone)
   prepared <- runCohortStep("Link known INTERPOLAR contacts", prepareCohortDescription())
+  if (length(aliases)) {
+    contacts <- prepared$known_ip_contacts
+    contacts[ward_name %in% names(aliases), ward_name := unname(aliases[ward_name])]
+  }
   diagnostic_dir <- metrics_dir
   prepared$known_ip_contacts <- retainLinkedCohortContacts(prepared$known_ip_contacts, diagnostic_dir)
   prepared$meda_diagnostic_dir <- diagnostic_dir
