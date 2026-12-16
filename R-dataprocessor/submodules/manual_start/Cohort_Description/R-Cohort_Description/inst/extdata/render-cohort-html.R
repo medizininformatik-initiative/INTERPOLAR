@@ -173,7 +173,12 @@ cohortFindings <- function(table, rules = NULL) {
 }
 
 
-readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL) {
+encodeCohortRows <- function(data) {
+  json <- jsonlite::toJSON(data, na = "null")
+  base64enc::base64encode(memCompress(charToRaw(enc2utf8(json)), type = "gzip"))
+}
+
+readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL, review_context = NULL) {
   views <- list()
   members <- character()
   for (directory in source_dirs) {
@@ -196,13 +201,13 @@ readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL) {
       }
       selection <- as.list(manifest[index, .(source, ward, phase, fas, title, period, ward_description)])
       selection$definition <- manifest$definition_status[index]
-      rows <- jsonlite::toJSON(as.matrix(table), na = "null")
+      if (!is.null(review_context)) checkCohortReviewInput(table, review_context, tables[index])
       views[[length(views) + 1L]] <- list(
         selection = selection,
         file = paste(basename(directory), manifest$file[index], sep = "/"),
         headers = as.list(names(table)),
         findings = cohortFindings(table, rules),
-        rows = base64enc::base64encode(memCompress(charToRaw(enc2utf8(rows)), type = "gzip"))
+        rows = encodeCohortRows(as.matrix(table))
       )
     }
   }
@@ -235,10 +240,10 @@ loadCohortRules <- function(asset_dir) {
 
 # The CSV retains worksheet rows but not indentation. Keep the heading path
 # separate from the archived counting rules and validate labels in the viewer.
-cohortSectionPaths <- function(workbook, template) {
+cohortSectionPaths <- function(workbook, template, sheet = "IP-weit (lokal expandiert)") {
   indent <- integer(nrow(template))
   for (style in openxlsx::loadWorkbook(workbook)$styleObjects) {
-    if (style$sheet != "IP-weit (lokal expandiert)" || is.null(style$style$indent)) next
+    if (style$sheet != sheet || is.null(style$style$indent)) next
     rows <- style$rows[style$cols == 1L]
     indent[rows] <- as.integer(style$style$indent)
   }
@@ -290,6 +295,10 @@ writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_di
   report$deliveries <- deliveries
   report$sections <- context$sections
   report$previousSections <- attr(context$sections, "previous")
+  if (!is.null(context$review)) {
+    report$review <- context$review
+    html[html == "render();"] <- paste(readLines(file.path(context$assets, "cohort-review.js"), encoding = "UTF-8"), collapse = "\n")
+  }
   if (!is.null(tables)) {
     html[html == "// cohort-summary"] <- paste(readLines(file.path(context$assets, "cohort-summary.js"), encoding = "UTF-8"), collapse = "\n")
     report$tables <- lapply(tables, function(table) {
@@ -318,7 +327,7 @@ let editedCell;
 
 function commentKey(target) {
   return JSON.stringify([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
-    target.type, target.row, target.column]);
+    target.type, target.row, target.column, target.review?.sheet]);
 }
 
 function markComment(cell, target) {
@@ -334,8 +343,8 @@ function markComment(cell, target) {
   }
 }
 
-function commentable(cell, view, type, row, column, value) {
-  const target = {selection: view.selection, type, row, column, value};
+function commentable(cell, view, type, row, column, value, review) {
+  const target = {selection: view.selection, type, row, column, value, review};
   cell.tabIndex = 0;
   cell.setAttribute('aria-haspopup', 'true');
   commentTargets.set(cell, target);
@@ -372,6 +381,7 @@ function commentSelection({site, source, ward, phase, fas}) {
 }
 
 function commentCellLocation(target) {
+  if (target.review) return [target.review.sheet, target.review.address, target.column].join(' · ');
   return target.row === '' ? target.column : 'Excel-Zeile ' + target.row + ' · ' + target.column;
 }
 
@@ -380,6 +390,7 @@ function commentLocation(target) {
 }
 
 function commentCellValue(target) {
+  if (target.review) return target.review.label;
   return 'Zellwert: ' + (target.value || 'leer');
 }
 
@@ -389,6 +400,13 @@ function editComment(cell) {
   document.querySelector('#comment-selection').textContent = commentSelection(editedTarget.selection);
   document.querySelector('#comment-location').textContent = commentCellLocation(editedTarget);
   document.querySelector('#comment-value').textContent = commentCellValue(editedTarget);
+  if (editedTarget.review) {
+    hideTooltip();
+    const details = document.createElement('details');
+    details.appendChild(document.createElement('summary')).textContent = 'Definitionen anzeigen';
+    details.appendChild(document.createElement('span')).textContent = reviewCaption(editedTarget.review);
+    document.querySelector('#comment-value').append(details);
+  }
   commentInput.value = existing?.text ?? '';
   commentInput.setCustomValidity('');
   document.querySelector('#delete-comment').hidden = !existing;
@@ -444,12 +462,17 @@ function csvField(value) {
   return '"' + value.replaceAll('"', '""') + '"';
 }
 
-function downloadComments() {
+function standardCommentRows() {
   const rows = [['Lauf', ...(report.deliveries ? ['Standort'] : []), 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar']];
   for (const {target, text} of comments.values()) {
     rows.push([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
       target.type, target.row, target.column, target.value, text]);
   }
+  return rows;
+}
+
+function downloadComments() {
+  const rows = report.review ? reviewCommentRows() : standardCommentRows();
   const csv = rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
@@ -464,7 +487,8 @@ function downloadComments() {
 
 async function goToComment(target) {
   commentOverview.close();
-  if (!fields.every(([field], index) => controls[index].value === target.selection[field])) {
+  if (report.review) await revealReviewComment(target);
+  else if (!fields.every(([field], index) => controls[index].value === target.selection[field])) {
     await render(0, target.selection);
   }
   const key = commentKey(target);
@@ -1079,6 +1103,7 @@ function compareRows(view, rows, version) {
   "  fileIntegrity.textContent = state + \" — \" + view.file;",
   "  document.querySelector('#period').textContent = formatDates(view.selection.period);",
   "  document.querySelector('#ward').textContent = view.selection.ward_description;",
+  "  if (report.review) return renderReview(view, version);",
   "  const head = document.querySelector('thead');",
   "  head.replaceChildren();",
   "  const heading = head.insertRow();",
@@ -1254,7 +1279,11 @@ renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL,
   checks <- checkCohortFiles(directory)
   rule_path <- file.path(directory, "count_rules.json")
   rules <- if (file.exists(rule_path)) jsonlite::read_json(rule_path, simplifyVector = FALSE)
-  cohort <- readCohortTables(source_dirs, allow_missing = TRUE, rules = rules)
+  reviewing <- !is.null(context$review)
+  if (reviewing && identical(rules$template, cohortTemplates[["review"]])) {
+    stop("Biometrie-Review benötigt eine Ausleitung aus 2.3.0.", call. = FALSE)
+  }
+  cohort <- readCohortTables(source_dirs, allow_missing = TRUE, rules = rules, review_context = if (reviewing) context)
   if (!length(cohort$views)) stop("No readable cohort manifests", call. = FALSE)
   missing <- cohort$members[!file.exists(cohort$members)]
   if (length(missing)) {
@@ -1263,7 +1292,7 @@ renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL,
 
 
   tables <- delivery <- NULL
-  if (!is.null(context)) {
+  if (!is.null(context) && !reviewing) {
     delivery <- cohortDelivery(directory, run, context)
     if (!joint) tables <- singleCohortTables(run, context, delivery)
   }
@@ -1315,25 +1344,31 @@ writeCohortComparison <- function(results, reports, destination, input, context)
   }
   if (!length(views)) return(invisible(NULL))
   tables <- NULL
-  if (!is.null(context)) {
+  if (!is.null(context) && is.null(context$review)) {
     tables <- cohortWorkbookData(results, context$assets, context, lapply(reports, "[[", "delivery"))
     tables <- includeMissingSites(tables, results, input, destination)
   }
-  publishReport(file.path(destination, "Standortvergleich.html"), function(path) {
+  filename <- if (is.null(context$review)) "Standortvergleich.html" else "Biometrie_Review.html"
+  publishReport(file.path(destination, filename), function(path) {
     writeCohortHTML(views, "Standortvergleich", path, rules = NULL, deliveries = deliveries, tables = tables, context = context)
   })
   if (!is.null(tables)) writeCohortWorkbook(tables, context$assets, file.path(destination, "outputGlobal_Gesamt.xlsx"))
 }
 
-renderCohortInput <- function(input, target = NULL, mode = "grouped", assets = NULL) {
-  context <- if (!is.null(assets)) loadCohortAggregation(assets, environment(renderCohortInput))
+renderCohortInput <- function(input, target = NULL, mode = "grouped", assets = NULL, review = FALSE) {
+  env <- environment(renderCohortInput)
+  context <- if (review) {
+    for (script in c("select-cohort-template.R", "cohort-review.R")) sys.source(file.path(assets, script), env)
+    cohortReviewContext(assets)
+  } else if (!is.null(assets)) loadCohortAggregation(assets, env)
   input <- normalizePath(input, mustWork = TRUE)
   extracted <- if (any(file.exists(file.path(cohortSourceDirs(input), "cohort_manifest.csv")))) "Kohortenbeschreibung.html"
   results <- reportInputs(input, target, "^Cohort_Description_.*[.]zip$", mode, extracted)
+  if (review) results$output <- paste0(tools::file_path_sans_ext(results$output), "_Review.html")
   if (dir.exists(results$archive[1L])) {
     return(renderCohortDirectory(input, results$output, basename(input), context = context, run = results))
   }
-  joint <- mode == "grouped" && dir.exists(input)
+  joint <- mode == "grouped" && dir.exists(input) && !review
   if (is.null(target)) target <- input
   combine <- function(runs, reports, destination) writeCohortComparison(runs, reports, destination, input, context)
   renderReportRuns(results, mode, target, function(run) {
@@ -1353,7 +1388,9 @@ if (sys.nframe() == 0L) {
   for (package in c("data.table", "jsonlite", "base64enc", "digest")) {
     if (!requireNamespace(package, quietly = TRUE)) stop("Missing R package: ", package, call. = FALSE)
   }
-  args <- reportArguments()
-  if (file.exists(file.path(assets, "aggregate-cohort.R"))) args$assets <- assets
+  cli <- commandArgs(trailingOnly = TRUE)
+  args <- reportArguments(cli[cli != "--review"])
+  args$review <- "--review" %in% cli
+  if (args$review || file.exists(file.path(assets, "aggregate-cohort.R"))) args$assets <- assets
   do.call(renderCohortInput, args)
 }

@@ -210,3 +210,36 @@ The viewer reads columns Q–S of the selected workbook in `inst/extdata` for
 Missing Information, N and n. In each rule cell, a line containing `---`
 separates the explanation from its technical definition. Expanded age and
 gender rows use the corresponding rule with their subgroup filter.
+
+## Special case for biometricians only
+
+Use `--review` to check the proposed 2.4.0 definitions (V21) against the
+2.3.0 definitions (V20). The numbers come from your 2.3.0 export. The
+generator creates a separate HTML file and does not recalculate the values.
+
+From the INTERPOLAR repository root, run
+
+```sh
+Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R ~/Downloads ~/Reports --review
+```
+
+You can replace `~/Downloads` with a ZIP or an extracted result folder.
+Open the matching `_Review.html` file under `~/Reports`. With multiple groups,
+the default folder selection also creates `Biometrie_Review.html` for
+switching between sites.
+
+1. Choose **Lokal** for local results or **INTERPOLAR-weit** for the planned
+   cross-site analysis on sheet 3. Dots mark planned output cells. You can
+   comment on these cells even though they have no values.
+2. Open **Hinweise & Regeln** for the selected sheet’s general rules.
+   Select **Nur Änderungen** to focus on changes. Hover over a marked cell
+   to compare both versions. Blue (T) marks wording changes, yellow (D)
+   definitions, orange (C) calculation rules and green (NEW) new measures.
+   Purple (A) refers to the first occurrence of the same change.
+   Select **Änderungen ohne Wiederholungen** to skip repeated changes.
+3. Click or right-click a cell, choose **Kommentar hinzufügen** and save
+   your comment with **Kommentar übernehmen**.
+4. Before closing the page, choose **Kommentare prüfen** → **CSV herunterladen**.
+   Comments stay in the browser tab until you download them. The CSV includes
+   the worksheet, cell address, definitions, selection and comments. It omits
+   result values. Check the free text before sharing the CSV. Keep the HTML local.
