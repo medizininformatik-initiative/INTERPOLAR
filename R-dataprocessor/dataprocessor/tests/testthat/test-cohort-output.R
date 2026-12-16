@@ -122,3 +122,115 @@ test_that("report selection compares local and UTC runs and reserves original ta
   paths <- c("a.zip", "a.zip", "a_2.zip", "a.zip")
   expect_identical(renderer$reportHtmlPaths(paths, root), file.path(root, c("a.html", "a_3.html", "a_2.html", "a_4.html")))
 })
+
+test_that("cohort findings link to Excel rows and respect suppressed counts and MRP totals", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  table <- data.table::data.table(
+    Characteristic = c("Population size", "Number of cases", "Number of patients", "Male gender", "MRP", "Incomplete"),
+    N = c("", "20", "25", "10", "15", "<5"), n = c("", "", "", "12", "30", "7"),
+    Q1 = c("", "", "", "", "", "8"), Median = c("", "", "", "", "", "6")
+  )
+  table[["Missing Information"]] <- c("", "", "", "5", "", "")
+  table[["Proportion (estimate)"]] <- c("", "", "", "1.2", "", "NA")
+  findings <- env$cohortFindings(table)
+  expect_equal(sort(vapply(findings, function(x) x$row, integer(1))), c(7, 8, 8, 8, 10))
+  expect_false(any(vapply(findings, function(x) grepl("<5", x$observed), logical(1))))
+})
+
+test_that("V20 category sums use the age-specific denominator and require visible counts", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  rules <- list(template = "test_v20.xlsx", rows = c(rep(0, 4), 28, 33, 38), filters = rep("", 7))
+  table <- data.table::data.table(Characteristic = rep("Cases aged 18-40 years", 3), N = "20", n = c("5", "5", "9"))
+  expect_match(env$cohortFindings(table, rules)[[1]]$rule, "Summe der Kategorien")
+  table$n[1] <- "<5"
+  expect_length(env$cohortFindings(table, rules), 0)
+})
+
+test_that("three-character ICD coverage can be lower than the number of evaluable stays", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  rules <- list(
+    template = "test_v19.xlsx", rows = c(rep(0, 4), 71, 71, 73, 73),
+    filters = c(rep("", 4), "", "male", "", "male")
+  )
+  table <- data.table::data.table(
+    Characteristic = rep("Overall", 4), N = c("100", "40", "100", "40"), n = c("80", "40", "", "")
+  )
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$n[2] <- "<5"
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$n[2] <- "41"
+  finding <- env$cohortFindings(table, rules)
+  expect_length(finding, 1L)
+  expect_equal(finding[[1]]$row, 8L)
+  expect_identical(finding[[1]]$column, "N")
+  expect_match(finding[[1]]$observed, "N = 40 · Zeile 6 n = 41")
+})
+
+test_that("v19 diagnosis checks distinguish evaluable cases, positive findings and Charlson scores", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  rules <- list(template = "test_v19.xlsx", rows = c(rep(0, 4), 67, 69, 71, 73, 78), filters = rep("", 9))
+  table <- data.table::data.table(
+    Characteristic = "Overall", N = c("15", "15", "20", "20", "15"), n = c("10", "", "15", "", ""),
+    Mean = c("", "0.66", "", "0.75", "0"), Q1 = c("", "0", "", "1", "0")
+  )
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$N[5] <- "12"
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$N[c(2, 5)] <- c("10", "16")
+  issues <- env$cohortFindings(table, rules)
+  expect_equal(vapply(issues, function(x) x$row, integer(1)), c(6, 9))
+  expect_match(issues[[1]]$observed, "Zeile 5 N = 15")
+  expect_match(issues[[2]]$observed, "Zeile 7 n = 15")
+  table$N[1] <- "<5"
+  table$n[3] <- "<5"
+  expect_length(env$cohortFindings(table, rules), 0L)
+})
+
+test_that("time comparisons require complete matching cases in each v19 stratum", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  rules <- list(
+    template = "test_v19.xlsx", rows = c(rep(0, 4), 9, 12, 10, 13, 43, 44, 62, 62),
+    filters = c(rep("", 9), "young", "", "young")
+  )
+  table <- data.table::data.table(
+    Characteristic = "Overall", N = rep("20", 8),
+    Mean = c("2025-02-02 00:00:00", "2025-02-01 00:00:00", "3", "2", "6", "3", "5", "4")
+  )
+  table$N[c(6, 8)] <- "10"
+  table[["Missing Information"]] <- "0"
+  issues <- env$cohortFindings(table, rules)
+  expect_equal(vapply(issues, function(x) x$row, integer(1)), c(5, 7, 12))
+  expect_match(issues[[3]]$observed, "Zeile 10 Mean = 3")
+  table$N[2] <- "19"
+  table[["Missing Information"]][3:4] <- "1"
+  table[["Missing Information"]][6] <- "<5"
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$N[1:4] <- "<5"
+  table[["Missing Information"]] <- "0"
+  table$N[c(6, 8)] <- "0"
+  expect_length(env$cohortFindings(table, rules), 0L)
+})
+
+test_that("V21 counts all cases even when binary code checks have smaller denominators", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
+  rules <- list(template = "test_v21.xlsx", rows = c(rep(0, 4), 67, 69, 71, 73, 84, 87, 89), filters = rep("", 11))
+  table <- data.table::data.table(
+    Characteristic = rep("Overall", 7), N = c("12", rep("20", 6)),
+    n = c("9", "", "11", "", "10", "", "")
+  )
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$N[6] <- "10"
+  expect_match(env$cohortFindings(table, rules)[[1]]$rule, "Zählmerkmalen")
+})

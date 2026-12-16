@@ -1,5 +1,178 @@
 #!/usr/bin/env Rscript
 
+# Work on published cells only. Masked counts, missing values and empty cells
+# remain distinct in the report and are never imputed for a comparison.
+cohortFindings <- function(table, rules = NULL) {
+  findings <- list()
+  if (!nrow(table)) return(list(list(row = 0L, column = "", rule = "Tabelle fehlt oder ist leer", observed = "")))
+  numericCell <- function(header) {
+    if (!header %in% names(table)) return(rep(NA_real_, nrow(table)))
+    x <- table[[header]]
+    values <- suppressWarnings(as.numeric(x))
+    dates <- grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$", x)
+    if (any(dates)) values[dates] <- as.numeric(as.POSIXct(x[dates], format = "%Y-%m-%d %H:%M:%S", tz = "UTC"))
+    values[!is.finite(values)] <- NA_real_
+    values
+  }
+  add <- function(indices, column, rule, fields, reference = NULL) {
+    for (i in indices) {
+      observed <- paste(fields, vapply(fields, function(field) table[[field]][i], character(1)), sep = " = ", collapse = ", ")
+      if (!is.null(reference)) observed <- paste(observed, reference, sep = " · ")
+      findings[[length(findings) + 1L]] <<- list(row = i + 4L, column = column, rule = rule, observed = observed)
+    }
+  }
+  for (field in c("N", "n", "Missing Information")) {
+    x <- numericCell(field)
+    add(which(x < 0 | x != floor(x)), field, "Anzahl muss eine nichtnegative ganze Zahl sein", field)
+  }
+  denominator <- numericCell("N")
+  count <- numericCell("n")
+  missing <- numericCell("Missing Information")
+  labels <- trimws(table[["Characteristic"]])
+  cases <- match("Number of cases", labels)
+  patients <- match("Number of patients", labels)
+  if (isTRUE(denominator[patients] > denominator[cases])) {
+    add(patients, "N", "Patientenzahl übersteigt Fallzahl", "N", paste("Fälle =", denominator[cases]))
+  }
+  # MRP totals count events. Only rows with a proportion count cases in n.
+  proportion <- "Proportion (estimate)"
+  if (proportion %in% names(table)) {
+    applicable <- nzchar(table[[proportion]]) & !is.na(table[[proportion]])
+    add(which(applicable & count > denominator), "n", "Zähler übersteigt Nenner", c("n", "N"))
+  }
+  for (field in grep("^Proportion ", names(table), value = TRUE)) {
+    x <- numericCell(field)
+    add(which(x < 0 | x > 1), field, "Anteil außerhalb von 0 bis 1", field)
+  }
+  # Only known whole-cohort denominators, never subgroups or conditional populations.
+  if (is.finite(denominator[cases])) {
+    whole <- labels %in% c(
+      "Male gender", "Female gender", "Gender divers or unknown",
+      "Different INTERPOLAR wards", "All INTERPOLAR wards (including duplicates)"
+    ) |
+      startsWith(labels, "Days until admission to first INTERPOLAR ward")
+    add(
+      which(whole & denominator + missing != denominator[cases]), "N",
+      "N und fehlende Fälle ergeben zusammen eine andere Fallzahl", c("N", "Missing Information"),
+      paste("Fälle =", denominator[cases])
+    )
+  }
+  fields <- c("Minimum", "Q1", "Median", "Q3", "Maximum")
+  for (i in seq_len(length(fields) - 1L)) {
+    left <- numericCell(fields[i])
+    for (j in seq.int(i + 1L, length(fields))) {
+      right <- numericCell(fields[j])
+      add(which(left > right), fields[j], paste(fields[i], "größer als", fields[j]), fields[c(i, j)])
+      left[!is.na(right)] <- NA_real_
+    }
+  }
+  average <- numericCell("Mean")
+  for (field in c("Minimum", "Maximum")) {
+    bound <- numericCell(field)
+    invalid <- if (field == "Minimum") average < bound else average > bound
+    add(which(invalid), "Mean", "Mittelwert außerhalb der Spannweite", c("Mean", field))
+  }
+  add(which(numericCell("SD") < 0), "SD", "Negative Standardabweichung", "SD")
+  minimum <- numericCell("Minimum")
+  add(
+    which(startsWith(labels, "Days until admission to first INTERPOLAR ward") & minimum < 0),
+    "Minimum", "Negative Dauer bis zur Stationsaufnahme", "Minimum"
+  )
+  wards <- match(c("Different INTERPOLAR wards", "All INTERPOLAR wards (including duplicates)"), labels)
+  add(wards[which(minimum[wards] < 1)], "Minimum", "Weniger als eine Station", "Minimum")
+  for (field in c(fields, "Mean")) {
+    x <- numericCell(field)
+    if (isTRUE(x[wards[1]] > x[wards[2]])) {
+      add(wards[1], field, "Mehr verschiedene Stationen als Stationsaufenthalte", field, paste("Alle =", x[wards[2]]))
+    }
+  }
+  # Compact worksheet numbers are meaningful only with the shared V19–V21 mapping.
+  if (!is.null(rules$template) && grepl("_v(19|20|21)[.]xlsx$", rules$template) && length(rules$rows) == nrow(table) + 4L) {
+    source <- unlist(rules$rows)[-(1:4)]
+    stratum <- unlist(rules$filters)[-(1:4)]
+    # The compact sheet lists the hospital duration strata separately (43–61), whereas
+    # all first-ward duration strata map to row 62. Match by the same filter.
+    comparison_source <- source
+    comparison_source[source %in% 43:61] <- 43L
+    lookup <- paste(comparison_source, stratum)
+    compare <- function(a, b, field, reference = field, operator = "<=", rule, same_cases = FALSE) {
+      rows <- which(source %in% a)
+      other <- match(paste(b[match(source[rows], a)], stratum[rows]), lookup)
+      if (same_cases) {
+        # Equal N alone cannot establish that the same cases contributed.
+        keep <- which(denominator[rows] > 0 & denominator[rows] == denominator[other] &
+          missing[rows] == 0 & missing[other] == 0)
+        rows <- rows[keep]
+        other <- other[keep]
+      }
+      x <- numericCell(field)[rows]
+      y <- numericCell(reference)[other]
+      invalid <- switch(operator,
+        "<=" = x > y,
+        ">=" = x < y,
+        "<" = x >= y,
+        "=" = x != y
+      )
+      for (j in which(invalid)) {
+        add(rows[j], field, rule, field, paste("Zeile", other[j] + 4L, reference, "=", table[[reference]][other[j]]))
+      }
+    }
+    for (field in c(fields, "Mean")) {
+      compare(c(9, 10), c(12, 13), field, operator = "<", rule = "Aufnahme liegt nicht vor Entlassung", same_cases = TRUE)
+      compare(62, 43, field, rule = "Stationsdauer übersteigt Krankenhausdauer", same_cases = TRUE)
+    }
+    add(which(source %in% c(43:61, 62) & minimum <= 0), "Minimum", "Verweildauer nicht positiv", "Minimum")
+    compare(67, 71, "n", rule = "Mehr Fälle mit vollständiger als mit dreistelliger Diagnose")
+    # An evaluable hospital stay can have zero matching ICD categories.
+    compare(73, 71, "N", "n", ">=", "Mehr Fälle mit dreistelliger Diagnose als auswertbare Aufenthalte")
+    if (endsWith(rules$template, "_v21.xlsx")) {
+      # All per-case counts include zeros, independent of binary eligibility.
+      compare(c(69, 87, 89), rep(73, 3), "N", "N", "=", "Abweichende Fallzahl bei Zählmerkmalen")
+    } else {
+      compare(69, 67, "N", "N", "=", "Unterschiedliche Fallzahlen für die Prüfung endständiger ICD-Codes")
+      compare(c(87, 89), c(84, 84), "N", "n", "=", "ATC-Bezugsgruppe prüfen")
+    }
+    compare(78, 71, "N", "n", "<=", "Mehr Fälle mit Charlson-Score als mit interpretierbarer Diagnose")
+    # Age-by-gender rows use the age group as their denominator. Compare
+    # across gender blocks for a fixed age group, not adjacent age rows.
+    categories <- list(22:24, c(26, 31, 36), c(28, 33, 38), c(29, 34, 39), c(30, 35, 40))
+    for (group in categories) {
+      indices <- match(group, source)
+      if (anyNA(indices)) next
+      for (field in c("N", "Missing Information")) {
+        x <- numericCell(field)[indices]
+        if (length(unique(x[is.finite(x)])) > 1L) {
+          add(
+            indices[1L], field, "Abweichende Bezugsgrößen innerhalb der Kategorien", field,
+            paste("Zeilen", paste(indices + 4L, collapse = ", "))
+          )
+        }
+      }
+      if (
+        all(is.finite(count[indices])) && length(unique(denominator[indices])) == 1L &&
+        isTRUE(sum(count[indices]) != denominator[indices[1L]])
+      ) {
+        add(
+          indices[1L], "n", "Summe der Kategorien weicht von N ab", c("N", "n"),
+          paste("Zeilen", paste(indices + 4L, collapse = ", "), "· Summe =", sum(count[indices]))
+        )
+      }
+    }
+    overall <- match(paste(source, ""), lookup)
+    subset_rows <- which(nzchar(stratum) & denominator > denominator[overall])
+    for (j in subset_rows) {
+      add(j, "N", "Untergruppe größer als Gesamtgruppe", "N", paste("Zeile", overall[j] + 4L, "N =", denominator[overall[j]]))
+    }
+    any_atc <- seq(93L, 158L, 5L)
+    compare(c(84, any_atc + 2L), c(82, any_atc), "n", rule = "Mehr Fälle mit siebenstelligem ATC als mit beliebigem ATC")
+    for (field in c("N", "Missing Information")) {
+      compare(c(any_atc, any_atc + 2L), rep(c(82, 84), each = length(any_atc)), field, operator = "=", rule = "ATC-Bezugsgruppen unterscheiden sich")
+    }
+  }
+  findings
+}
+
+
 readCohortTables <- function(source_dirs, allow_missing = FALSE) {
   views <- list()
   members <- character()
