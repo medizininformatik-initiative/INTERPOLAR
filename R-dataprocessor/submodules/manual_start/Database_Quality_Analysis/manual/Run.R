@@ -15,9 +15,19 @@ publish <- function(module_dirs, sources, output_context) {
   }
   # Both roots belong exclusively to this run. Keep each audience's relative paths.
   members <- list.files(c(global_root, local_root), recursive = TRUE, full.names = TRUE)
+  # On case-insensitive volumes the local report path and staging root coincide.
+  members <- members[!grepl("[.]html$", members)]
   archiveManualOutputs(members, module_dirs, "DQA", output_context, member_directory, descriptions = c(
     stats::setNames("enthält die Spaltenbelegung und die Detailblätter.", workbook_name),
     "Value_Summary/" = "enthält Werteverteilungen und Statistiken je Tabelle.",
     "Code_Summary/" = "enthält die Auswertungen der konfigurierten Codes."
   ))
+
+  assets <- file.path(project, "R-Database_Quality_Analysis", "inst", "extdata")
+  renderer <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), renderer)
+  renderer$loadDqaRenderer(assets, renderer)
+  archive <- file.path(module_dirs$global_dir, paste0("DQA_", output_context, ".zip"))
+  target <- file.path(module_dirs$local_dir, "reports", "database_quality_analysis")
+  measureManualPhase("render", renderer$renderDqa(archive, target))
 }
