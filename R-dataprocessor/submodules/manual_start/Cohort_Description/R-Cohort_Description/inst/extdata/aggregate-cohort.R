@@ -1,0 +1,205 @@
+#!/usr/bin/env Rscript
+
+# A ward manifest without release metadata is a comparison-only delivery.
+# A site total requires level=site, release_status=approved, version fields
+# and the same archived counting rules as the released template. Never infer approval from a path.
+# Median variance is an optional additional aggregate per row, not a local CI.
+readCohortDelivery <- function(run, template, rules) {
+  pattern <- "^(count_rules[.]json|(regular|broad_consent)/[^/]+[.]csv)$"
+  archive_hash <- if (dir.exists(run$archive)) NA_character_ else digest::digest(file = run$archive, algo = "sha256")
+  read <- function(directory, members) {
+    manifests <- grep("/cohort_manifest[.]csv$", members, value = TRUE)
+    if (!length(manifests)) stop("Manifest fehlt")
+    checksum <- file.exists(file.path(directory, "SHA256SUMS"))
+    archived <- if ("count_rules.json" %in% members) jsonlite::read_json(file.path(directory, "count_rules.json"))
+    compatible <- identical(archived, rules)
+    pieces <- list()
+    for (manifest in manifests) {
+      root <- dirname(manifest)
+      index <- data.table::fread(file.path(directory, manifest), colClasses = "character", na.strings = NULL)
+      required <- c("file", "source", "ward", "phase", "fas", "period", "definition_status")
+      if (
+        !all(required %in% names(index)) || any(index$source != root) || anyDuplicated(index$file) ||
+        any(basename(index$file) != index$file) || anyDuplicated(index, by = c("ward", "phase", "fas"))
+      ) {
+        stop("Manifest unvollständig oder mehrdeutig")
+      }
+      metadata <- c("level", "release_status", "cutoff", "data_version", "config_version", "analysis_version")
+      for (key in setdiff(metadata, names(index))) index[, (key) := ""]
+      for (i in seq_len(nrow(index))) {
+        entry <- index[i]
+        member <- file.path(root, entry$file)
+        if (!member %in% members) stop("Tabelle fehlt: ", member)
+        table <- data.table::fread(file.path(directory, member), colClasses = "character", na.strings = NULL)
+        columns <- c(
+          "Characteristic", "Missing Information", "N", "n", "Proportion (estimate)",
+          "Proportion (lower bound 95% CI)", "Proportion (upper bound 95% CI)",
+          "Median", "Q1", "Q3", "Mean", "SD", "Minimum", "Maximum"
+        )
+        if (!all(columns %in% names(table))) stop("Unvollständige Spalten: ", member)
+        extra <- c("bootstrap_variance", "bootstrap_valid", "method_status")
+        for (key in setdiff(extra, names(table))) table[, (key) := ""]
+        fields <- c(columns, extra)
+        table <- table[, ..fields]
+        table[, excel_row := .I + 4L]
+        labels <- trimws(table$Characteristic)
+        # Older deliveries can still be displayed by ward. Only matching
+        # counting rules qualify for aggregation, even if the rows align.
+        if (
+          !identical(labels, trimws(template$label[-(1:4)])) &&
+          (compatible || !identical(labels, trimws(template$previous_label[-(1:4)])))
+        ) {
+          stop("Merkmalsraster weicht von der Vorlage ab")
+        }
+        table <- table[template[metric > 0L], on = "excel_row", nomatch = NULL]
+        table[, reported := Reduce(`|`, lapply(.SD, function(x) !is.na(x) & nzchar(x))), .SDcols = columns[-1L]]
+        for (key in c(required, metadata)) data.table::set(table, j = key, value = entry[[key]])
+        table[, site := run$group]
+        table[, delivery_hash := archive_hash]
+        table[, archive := run$path]
+        identifiers <- c("cutoff", "period", "data_version", "config_version", "analysis_version")
+        complete_metadata <- rep(all(vapply(identifiers, function(key) {
+          field <- trimws(entry[[key]])
+          !is.na(field) && !field %in% c("", "NA", "<5")
+        }, logical(1))), nrow(table))
+        table[, status := data.table::fcase(
+          !phase %in% c("BS", "CRS A", "CRS B", "CRS-A", "CRS-B", "RES", "TRS") | !fas %in% c("FAS 1", "FAS 2.1", "FAS 2.2", "FAS 3", "FAS 4", "FAS 4.1", "FAS 4.2"), "Außerhalb des Analyseumfangs",
+          !level %in% "site", "Stationswert – kein Standortgesamtwert",
+          !release_status %in% "approved", "Freigabe fehlt",
+          !definition_status %in% "agreed", "Definition nicht bestätigt",
+          !complete_metadata, "Versions- oder Zeitangabe fehlt",
+          rep(!checksum, .N), "Prüfsumme fehlt",
+          rep(!compatible, .N), "Zählregeln fehlen oder weichen ab",
+          !reported, "Merkmal nicht geliefert",
+          (is.finite(cohortCount(n)) & is.finite(cohortCount(N)) & nzchar(get("Proportion (estimate)")) & cohortCount(n) > cohortCount(N)), "Zähler größer als Nenner",
+          default = "verwendbar"
+        )]
+        pieces[[length(pieces) + 1L]] <- table
+      }
+    }
+    if (!length(pieces)) stop("Lieferung ohne Tabellen")
+    data.table::rbindlist(pieces)
+  }
+  if (!dir.exists(run$archive)) return(readReportArchive(run$archive, pattern, read))
+  members <- list.files(run$archive, recursive = TRUE)
+  members <- grep(pattern, members, value = TRUE)
+  if (file.exists(file.path(run$archive, "SHA256SUMS"))) {
+    checks <- checkCohortFiles(run$archive)
+    if (!all(checks[members] %in% "Prüfsumme stimmt überein")) stop("Fehlende oder ungültige Prüfsumme")
+  }
+  read(run$archive, members)
+}
+
+cohortAggregationContext <- function(assets) {
+  workbook <- selectCohortTemplate(assets)
+  rules <- readCohortViewerRules(workbook)
+  rules$template <- basename(workbook)
+  rules <- rules[c("template", "rows", "filters", "texts")]
+  rules <- jsonlite::parse_json(jsonlite::toJSON(rules, auto_unbox = TRUE))
+  expanded <- readCohortSheet(workbook, "IP-weit (lokal expandiert)", c("Characteristic", "Metric ID"))
+  template <- data.table::data.table(
+    excel_row = seq_len(nrow(expanded)), label = ifelse(is.na(expanded$Characteristic), "", expanded$Characteristic),
+    metric = suppressWarnings(as.integer(expanded[["Metric ID"]])), compact_row = unlist(rules$rows),
+    subgroup = unlist(rules$filters)
+  )
+  previous <- file.path(assets, cohortTemplates[["released"]])
+  if (basename(workbook) == cohortTemplates[["review"]] && file.exists(previous)) {
+    old <- readCohortSheet(previous, "IP-weit (lokal expandiert)", c("Characteristic", "Metric ID"))
+    if (!identical(old[["Metric ID"]], expanded[["Metric ID"]])) stop("Incompatible cohort metric IDs")
+    template[, previous_label := ifelse(is.na(old$Characteristic), "", old$Characteristic)]
+  }
+  list(template = template, rules = rules, expanded = expanded, assets = assets)
+}
+
+cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(assets), deliveries = NULL) {
+  expanded <- context$expanded
+  if (anyDuplicated(runs$group)) stop("Mehr als ein Lauf je Standort")
+  errors <- list()
+
+  rows <- lapply(seq_len(nrow(runs)), function(i) {
+    tryCatch(
+      {
+        if (is.null(deliveries)) return(readCohortDelivery(runs[i, ], context$template, context$rules))
+        item <- deliveries[[i]]
+        if (is.null(item)) stop("Lieferung nicht lesbar")
+        if (inherits(item, "error")) stop(item)
+        item
+      },
+      error = function(e) {
+        errors[[length(errors) + 1L]] <<- data.table::data.table(site = runs$group[i], archive = runs$path[i], status = conditionMessage(e))
+        NULL
+      }
+    )
+  })
+  comparison <- data.table::rbindlist(rows)
+  keys <- c("source", "phase", "fas", "excel_row", "metric", "compact_row", "subgroup", "Characteristic")
+  audit <- errors
+  totals <- medians <- NULL
+  if (nrow(comparison)) {
+    comparison[, phase := sub("^CRS-", "CRS ", phase)]
+    comparison[, duplicated_site := FALSE]
+    comparison[level == "site", duplicated_site := .N > 1L, by = c("site", keys)]
+    comparison[duplicated_site == TRUE, status := "Mehrere Standortgesamtwerte"]
+    audit[[length(audit) + 1L]] <- comparison[, .(
+      site, archive, source, ward, phase, fas, excel_row, Characteristic, metric, subgroup, period,
+      cutoff, data_version, config_version, analysis_version, release_status, status
+    )]
+    combinations <- unique(comparison[, .(source, phase, fas)])
+    combinations <- combinations[rep(seq_len(.N), each = nrow(runs))]
+    combinations[, site := rep(runs$group, length.out = .N)]
+    absent <- combinations[!comparison, on = c("source", "phase", "fas", "site")]
+    if (nrow(absent)) {
+      absent[, status := "Kombination nicht geliefert"]
+      audit[[length(audit) + 1L]] <- absent
+    }
+    eligible <- comparison[status == "verwendbar"]
+    if (nrow(eligible)) {
+      expected <- nrow(runs)
+      totals <- eligible[, combineCohortRow(.SD, expected, Characteristic[1L]), by = keys]
+      # The template stores separate rules for missing values, N and n or the value per case.
+      # Use the same first lines as the viewer, without repeating the technical notes.
+      definitions <- vapply(context$rules$texts, function(fields) {
+        text <- unlist(fields[c("Missing Information", "N", "n")], use.names = FALSE)
+        paste(sub("\n.*", "", text[!is.na(text)]), collapse = " ")
+      }, character(1))
+      totals[, definition := definitions[as.character(compact_row)]]
+      numeric_rows <- eligible[expanded[["Median"]][excel_row] %in% "x"]
+      if (nrow(numeric_rows)) medians <- numeric_rows[, cohortMedianContributions(.SD), by = keys]
+    }
+  }
+  empty <- data.frame(Status = "Keine geeigneten freigegebenen Standortgesamtwerte")
+  list(
+    Lieferumfang_Pruefung = data.table::rbindlist(audit, fill = TRUE),
+    Standortvergleich = if (nrow(comparison)) comparison else empty,
+    Gesamtkohorte = if (NROW(totals)) totals else empty,
+    SAP_Medianen_MA = if (NROW(medians)) medians else empty
+  )
+}
+
+includeMissingSites <- function(tables, runs, input, target) {
+  if (dir.exists(input)) {
+    dirs <- list.dirs(input, recursive = FALSE, full.names = TRUE)
+    dirs <- dirs[normalizePath(dirs) != normalizePath(target, mustWork = FALSE)]
+    absent <- setdiff(basename(dirs), runs$group)
+    if (length(absent)) {
+      tables$Lieferumfang_Pruefung <- data.table::rbindlist(list(
+        tables$Lieferumfang_Pruefung, data.table::data.table(site = absent, status = "Kein Kohorten-ZIP")
+      ), fill = TRUE)
+      if ("K_expected" %in% names(tables$Gesamtkohorte)) tables$Gesamtkohorte[, K_expected := K_expected + length(absent)]
+    }
+  }
+  tables
+}
+
+writeCohortWorkbook <- function(tables, assets, path, prefix = "") {
+  target <- dirname(path)
+  if (any(vapply(tables, nrow, integer(1)) > 1048575L)) stop("Excel-Zeilengrenze überschritten. Lieferumfang eingrenzen.")
+  if (!dir.exists(target) && !dir.create(target, recursive = TRUE)) stop("Cannot create output directory")
+  temporary <- tempfile(tmpdir = target, fileext = ".xlsx")
+  on.exit(unlink(temporary))
+  etlutils::writeExcelFile(tables, temporary, TRUE)
+  if (!file.rename(temporary, path)) stop("Cannot publish ", path)
+  message(path)
+  writeCohortTemplates(tables, assets, target, prefix)
+  invisible(tables)
+}
