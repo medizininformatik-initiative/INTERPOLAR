@@ -75,8 +75,8 @@
 #' \item Calculates front-end summaries for only the first ward stay and first medication analysis
 #' per case, with weekly summaries.
 #'
-#' \item Writes the resulting summary tables to the global output as an
-#' HTML report. If WRITE_TABLE_LOCAL is TRUE, intermediate datasets
+#' \item Writes six aggregate CSV tables and their captions for the HTML renderer.
+#' If WRITE_TABLE_LOCAL is TRUE, intermediate datasets
 #' are additionally written to the local output folder.
 #' }
 #'
@@ -87,9 +87,9 @@
 #' where possible and annotated with processing exclusion reasons.
 #'
 #' @section Output:
-#' - Local output: intermediate patient, encounter, ward, front-end, and
+#' - Local output: the rendered report and intermediate patient, encounter, ward, front-end, and
 #' summary datasets when WRITE_TABLE_LOCAL is TRUE.
-#' - Global output: an HTML report containing front-end summary tables
+#' - Global output: CSV files containing front-end summary tables
 #' based on the reporting period and the defined INTERPOLAR ward periods.
 #'
 #' The global report includes overall and weekly summaries. The summaries
@@ -479,130 +479,59 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     "evaluation: always clinically irrelevant"
   )
 
-  frontend_summary_html_table <- etlutils::buildHtmlTable(
-    frontend_summary,
-    filename_without_extension = paste0("frontend_summary_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data), " to ",
-      getLastCaseDateInFe(frontend_summary_data), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case"),
-    colnames = c("ward", colnames_reporting_counts)
+  tables <- list(
+    hospital = frontend_summary,
+    hospital_weekly = frontend_summary_weekly,
+    ward = frontend_summary_ward_stay_defined,
+    ward_weekly = frontend_summary_weekly_ward_stay_defined,
+    first = frontend_summary_only_first_ward_stay_and_meda,
+    first_weekly = frontend_summary_weekly_only_first_ward_stay_and_meda
   )
+  wards <- getWardStartsAndEnds()
+  ward_periods <- paste0(wards$ward_name, " (", wards$ward_start, " to ", wards$ward_end, ")", collapse = "; ")
+  periods <- vapply(list(
+    frontend_summary_data, frontend_summary_data_ward_stay_defined, frontend_summary_data_only_first_ward_stay_and_meda
+  ), function(data) {
+    paste0(
+      " for period: ", REPORT_PERIOD_START, " to ", REPORT_PERIOD_END, " (hospitalizations from: ",
+      getFirstCaseDateInFe(data), " to ", getLastCaseDateInFe(data), "; wards: ", ward_periods, ")"
+    )
+  }, character(1))
+  directory <- file.path(etlutils::getModuleDirNames("dataprocessor")$global_dir, "reports", "statistical_reports")
+  writeReportingTables(tables, directory, periods, colnames_reporting_counts)
+  invisible(NULL)
+}
 
-  frontend_summary_weekly_html_table <- etlutils::buildHtmlTable(
-    frontend_summary_weekly,
-    filename_without_extension = paste0("frontend_summary_weekly_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "Weekly Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data), " to ",
-      getLastCaseDateInFe(frontend_summary_data), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case"),
-    colnames = c("ward", "calendar week", colnames_reporting_counts)
+# Only these aggregate tables and their presentation metadata are released.
+writeReportingTables <- function(tables, directory, periods, labels) {
+  dir.create(directory, showWarnings = FALSE, recursive = TRUE)
+  summaries <- c(
+    "Front-End Summary", "Ward-Stay defined Front-End Summary",
+    "First Ward-Stay and Medication Analysis defined Front-End Summary"
   )
-
-  frontend_summary_html_table_ward_stay_defined <- etlutils::buildHtmlTable(
-    frontend_summary_ward_stay_defined,
-    filename_without_extension = paste0("frontend_summary_ward_stay_defined_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "Ward-Stay defined Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data_ward_stay_defined), " to ",
-      getLastCaseDateInFe(frontend_summary_data_ward_stay_defined), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
-    colnames = c("ward", colnames_reporting_counts)
+  notes <- c(
+    "Medication analysis and MRP counts for all documented medication analyses of all INTERPOLAR ward contacts for each case.",
+    "All INTERPOLAR ward contacts for each case. Inclusion in the reporting period uses ward stay boundaries.",
+    paste(
+      "First INTERPOLAR ward contact per case within the ward-stay reporting period.",
+      "Medication analyses use the first incomplete or complete analysis by date.",
+      "Completed analyses and MRP measures use the first completed analysis on that contact."
+    )
   )
-
-  frontend_summary_weekly_html_table_ward_stay_defined <- etlutils::buildHtmlTable(
-    frontend_summary_weekly_ward_stay_defined,
-    filename_without_extension = paste0("frontend_summary_weekly_ward_stay_defined_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "Weekly Ward-Stay defined Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data_ward_stay_defined), " to ",
-      getLastCaseDateInFe(frontend_summary_data_ward_stay_defined), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("Medication analysis and mrp counts: for all documented medication analysis of all
-                 INTERPOLAR ward contacts for each case; inclusion in reporting period is defined by
-                 the ward stay boundaries of each case"),
-    colnames = c("ward", "calendar week", colnames_reporting_counts)
+  description <- data.table::data.table(
+    file = paste0(names(tables), ".csv"),
+    caption = paste0(rep(c("", "Weekly "), 3L), rep(paste0(summaries, periods), each = 2L)),
+    footnote = rep(notes, each = 2L)
   )
-
-  frontend_summary_html_table_only_first_ward_stay_and_meda <- etlutils::buildHtmlTable(
-    frontend_summary_only_first_ward_stay_and_meda,
-    filename_without_extension = paste0("frontend_summary_only_first_ward_stay_and_meda_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "First Ward-Stay and Medication Analysis defined Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data_only_first_ward_stay_and_meda), " to ",
-      getLastCaseDateInFe(frontend_summary_data_only_first_ward_stay_and_meda), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
-                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
-                 first completed analysis on that contact."),
-    colnames = c("ward", colnames_reporting_counts, "encounters in FAS2_1")
-  )
-
-  frontend_summary_weekly_html_table_only_first_ward_stay_and_meda <- etlutils::buildHtmlTable(
-    frontend_summary_weekly_only_first_ward_stay_and_meda,
-    filename_without_extension = paste0("frontend_summary_weekly_only_first_ward_stay_and_meda_", format(Sys.Date(), "%Y%m%d")),
-    caption = paste0(
-      "Weekly First Ward-Stay and Medication Analysis defined Front-End Summary for period: ", REPORT_PERIOD_START, " to ",
-      REPORT_PERIOD_END, " (hospitalizations from: ", getFirstCaseDateInFe(frontend_summary_data_only_first_ward_stay_and_meda), " to ",
-      getLastCaseDateInFe(frontend_summary_data_only_first_ward_stay_and_meda), "; wards: ",
-      paste0(
-        getWardStartsAndEnds()$ward_name, " (", getWardStartsAndEnds()$ward_start, " to ",
-        getWardStartsAndEnds()$ward_end, ")",
-        collapse = "; "
-      ), ")"
-    ),
-    footnote = c("First INTERPOLAR ward contact per case, within the ward-stay reporting period. Medication analyses:
-                 first incomplete or complete analysis by analysis date. Completed analyses and MRP measures:
-                 first completed analysis on that contact."),
-    colnames = c("ward", "calendar week", colnames_reporting_counts, "encounters in FAS2_1")
-  )
-
-  etlutils::writeHtmlPage(
-    html_content_list = list(
-      frontend_summary_html_table,
-      frontend_summary_weekly_html_table,
-      frontend_summary_html_table_ward_stay_defined,
-      frontend_summary_weekly_html_table_ward_stay_defined,
-      frontend_summary_html_table_only_first_ward_stay_and_meda,
-      frontend_summary_weekly_html_table_only_first_ward_stay_and_meda
-    ),
-    output_location = "global",
-    pagename = "INTERPOLAR-Reporting"
-  )
-
-  # TODO: evtl. implement separate script/enhanced data quality checks (raw & processed data) ----------
+  for (index in seq_along(tables)) {
+    table <- tables[[index]]
+    headers <- c(
+      "ward", if ("calendar_week" %in% names(table)) "calendar week", labels,
+      if ("encounters_FAS2_1" %in% names(table)) "encounters in FAS2_1"
+    )
+    if (length(headers) != ncol(table)) stop("Unexpected statistical report columns: ", description$file[index])
+    data.table::fwrite(table, file.path(directory, description$file[index]))
+    description[index, headers_json := as.character(jsonlite::toJSON(headers))]
+  }
+  data.table::fwrite(description, file.path(directory, "report.csv"))
 }

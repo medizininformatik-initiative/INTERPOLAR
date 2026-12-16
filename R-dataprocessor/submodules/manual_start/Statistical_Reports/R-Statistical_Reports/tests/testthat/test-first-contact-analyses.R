@@ -26,7 +26,7 @@ test_that("first contact counts first eligible MedA and only MRPs of first compl
       overall_count_less_than_5 = FALSE, main_enc_any_processing_exclusion_fe = FALSE,
       sub_enc_any_processing_exclusion_fe = FALSE, sub_enc_all_processing_exclusion_fe = FALSE,
       main_enc_not_in_inclusion_criteria = FALSE, MDAT_wissenschaftlich_nutzen = TRUE,
-      Kontraindikation = "Checked", mrp_ip_klasse_01 = "Drug-Drug",
+      Kontraindikation = "Checked", mrp_ip_klasse_01 = "Drug-Drug", mrp_ip_klasse = NA_character_,
       mrp_dokup_hand_emp_akz = dplyr::if_else(mrp_id == "c", "Intervention vorgeschlagen und umgesetzt", NA_character_),
       ret_ip_klasse_01 = "Drug-Drug", ret_gewissheit1 = NA_character_, ret_gewiss_grund1_abl = NA_character_,
       ret_gewiss_grund1_abl_01 = NA_character_, ret_gewiss_grund_abl_klin1_neg___1 = NA_character_

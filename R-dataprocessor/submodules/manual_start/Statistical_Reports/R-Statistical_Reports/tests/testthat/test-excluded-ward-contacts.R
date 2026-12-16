@@ -56,7 +56,7 @@ test_that("historical ward contacts determine MedA assignment within the same ca
 
   manual <- dplyr::transmute(medas, record_id,
     mrp_meda_id = meda_id, mrp_id = paste0("m", record_id),
-    mrpdokumentation_validierung_complete = "Complete", mrp_pigrund___21 = "Checked", mrp_ip_klasse_01 = "Drug-Drug",
+    mrpdokumentation_validierung_complete = "Complete", mrp_pigrund___21 = "Checked", mrp_ip_klasse_01 = "Drug-Drug", mrp_ip_klasse = NA_character_,
     mrp_dokup_hand_emp_akz = "Intervention vorgeschlagen und umgesetzt"
   )
   retro <- dplyr::transmute(manual, record_id,
