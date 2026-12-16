@@ -147,7 +147,8 @@ test_that("pseudonym exports only external workflow entry points", {
       "preflightSnapshotPseudonymization",
       "pseudonymizeSnapshotDatabase",
       "reviewBroadConsentSnapshot",
-      "setFhirPseudonymizationRules"
+      "setFhirPseudonymizationRules",
+      "depseudonymizeSnapshotValue", "depseudonymizeSnapshotValues"
     )
   )
 })

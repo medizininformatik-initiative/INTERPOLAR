@@ -14,6 +14,7 @@
 #      ./ip-snapshot.sh create  <name> [--with-pseudonymized|--with-broad-consent]
 #                                      [--consent-details] [--chunk-size <rows>]
 #      ./ip-snapshot.sh pseudonymize  <name_date> [--chunk-size <rows>]
+#      ./ip-snapshot.sh depseudonymize <name_date> <name_date_pseud>
 #      ./ip-snapshot.sh create-broad-consent  <name_date_pseud> [--consent-details] [--chunk-size <rows>]
 #      ./ip-snapshot.sh review-broad-consent  <name_date_pseud> [--chunk-size <patients>]
 #      ./ip-snapshot.sh delete  <name_date>
@@ -78,6 +79,8 @@ Usage: ${0##*/} [--docker-mode compose|swarm] <action> <name>
   <action>   "list"         – lists all snapshots
              "create"       – creates a snapshot <name>.sql.gz
              "pseudonymize" – creates a pseudonymized snapshot <name_date>_pseud.sql.gz
+             "depseudonymize" – look up FHIR IDs using two activated snapshots (raw, pseudonymized)
+                              reads outputLocal/snapshot_depseudonymization/queries.csv
              "create-broad-consent"
                             – creates a Broad Consent snapshot from an activated snapshot database
              "review-broad-consent"
@@ -123,6 +126,7 @@ Examples:
                                        → processes at most 10000 rows per chunk
   $0 review-broad-consent  snapshot_20250929_pseud
                                        → reviews Consent decisions without creating a snapshot
+  $0 depseudonymize snapshot_20250929 snapshot_20250929_pseud
   $0 create-broad-consent  snapshot_20250929_pseud
                                        → creates snapshot_20250929_pseud_broad_consent.sql.gz
   $0 delete  snapshot_20250929       → deletes snapshot_20250929.sql.gz
@@ -205,8 +209,13 @@ db_exec() {
 # Exit-Code 2 bei Fehlkonfiguration (kein Kommando, kein Swarm-Task).
 run_r_env() {
     local volume_args=()
+    local user_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+            --as-caller)
+                user_args=(--user "$(id -u):$(id -g)")
+                shift
+                ;;
             -v)
                 if [[ $# -lt 2 ]]; then
                     echo "Error: run_r_env: -v requires a volume specification." >&2
@@ -235,9 +244,9 @@ run_r_env() {
         fi
         local task_id
         task_id="$(swarm_task_id interpolar_r-env interpolar-r-env)" || return 2
-        docker exec -i "${task_id}" "$@"
+        docker exec -i ${user_args[@]+"${user_args[@]}"} "${task_id}" "$@"
     else
-        docker compose run --rm --no-deps ${volume_args[@]+"${volume_args[@]}"} r-env "$@"
+        docker compose run --rm --no-deps ${user_args[@]+"${user_args[@]}"} ${volume_args[@]+"${volume_args[@]}"} r-env "$@"
     fi
 }
 
@@ -851,6 +860,14 @@ fi
 
 # Zweiter Durchlauf: restliche Optionen nach Aktion und Name.
 shift 2 2>/dev/null || shift "$#"
+if [[ "$action" == depseudonymize ]]; then
+    if [[ ! "${1:-}" =~ ^[A-Za-z0-9_]+$ || "$1" == "$name" ]]; then
+        echo "Error: depseudonymize requires the raw and pseudonymized snapshot names." >&2
+        exit 3
+    fi
+    pseudonym_db="ip_$1"
+    shift
+fi
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --docker-mode)
@@ -931,7 +948,7 @@ elif [[ "${with_pseudonymized}" == "true" || "${with_broad_consent}" == "true" |
 fi
 
 # Nur einfache Dateinamen/DB-Namen zulassen, weil der Name auch in SQL-DB-Namen verwendet wird.
-if [[ "${action}" =~ ^(create|pseudonymize|create-broad-consent|review-broad-consent|delete|activate|deactivate)$ && ! "${name}" =~ ^[A-Za-z0-9_]+$ ]]; then
+if [[ "${action}" =~ ^(create|pseudonymize|depseudonymize|create-broad-consent|review-broad-consent|delete|activate|deactivate)$ && ! "${name}" =~ ^[A-Za-z0-9_]+$ ]]; then
     echo "Error: the name may only contain letters, numbers, and underscores." >&2
     exit 2
 fi
@@ -1023,6 +1040,28 @@ case "${action}" in
         create_pseudonymized_snapshot "${name}" "${chunk_size}"
         ;;
 
+    depseudonymize)
+        if [[ "$name" =~ _pseud(_broad_consent)?$ ]]; then
+            echo "Error: select a raw snapshot." >&2
+            exit 3
+        fi
+        if ! database_exists "$db_name" </dev/null; then
+            echo "Error: source snapshot database '$db_name' is not activated." >&2
+            exit 1
+        fi
+        if ! database_exists "$pseudonym_db"; then
+            echo "Error: pseudonymized snapshot database '$pseudonym_db' is not activated." >&2
+            exit 1
+        fi
+        lookup_dir="outputLocal/snapshot_depseudonymization"
+        if [[ ! -e "$lookup_dir/queries.csv" ]]; then
+            (umask 077; mkdir -p "$lookup_dir" && set -C && printf 'table;column;pseudonym\n' > "$lookup_dir/queries.csv") || exit 1
+            echo "Fill in $lookup_dir/queries.csv and repeat the command." >&2
+            exit 1
+        fi
+        run_r_env --as-caller -- Rscript R-cdstoolchain/StartSnapshotDepseudonymization.R \
+            source-db="$db_name" pseudonym-db="$pseudonym_db" || exit 1
+        ;;
     review-broad-consent)
         if ! database_exists "ip_${name}" ; then
             echo "Error: source snapshot database 'ip_${name}' is not activated." >&2
@@ -1128,7 +1167,7 @@ case "${action}" in
         fi
         ;;
     *)
-        echo "Error: unknown action \"${action}\". Allowed actions are \"create\", \"pseudonymize\", \"create-broad-consent\", \"review-broad-consent\", \"list\", \"activate\", \"deactivate\", and \"delete\"." >&2
+        echo "Error: unknown action \"${action}\". Allowed actions are \"create\", \"pseudonymize\", \"depseudonymize\", \"create-broad-consent\", \"review-broad-consent\", \"list\", \"activate\", \"deactivate\", and \"delete\"." >&2
         print_usage
         exit 3
         ;;

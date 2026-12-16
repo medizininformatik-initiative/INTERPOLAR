@@ -56,8 +56,13 @@ def database(name):
 
 # Processing itself is outside this shell test; verify its database arguments.
 if args[:2] == ["compose", "run"]:
+    if "R-cdstoolchain/StartSnapshotDepseudonymization.R" in args:
+        assert args[2:8] == ["--rm", "--no-deps", "--user", f"{os.getuid()}:{os.getgid()}", "r-env", "Rscript"]
+        assert len(args) == 11 and args[-2].startswith("source-db=ip_")
+        assert args[-1] == "pseudonym-db=" + args[-2].split("=", 1)[1] + "_pseud"
+        print("lookup completed")
     for arg in args:
-        if arg.startswith(("source-db=", "target-db=")):
+        if arg.startswith(("source-db=", "target-db=", "pseudonym-db=")):
             database(arg.split("=", 1)[1])
     sys.exit(0)
 
@@ -110,6 +115,7 @@ for snapshot_name in snapshot_20260903 MiXeD_20260903 SNAPSHOT_20260903; do
     printf 'SELECT 1;\n' | gzip > "${test_dir}/Snapshots/${snapshot_name}.sql.gz"
     run_snapshot activate "${snapshot_name}"
     [[ -f "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}" ]]
+    if "${snapshot_script}" depseudonymize "$snapshot_name" "${snapshot_name}_pseud" 2>/dev/null; then exit 1; fi
     run_snapshot deactivate "ip_${snapshot_name}" <<< 'y'
     [[ ! -e "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}" ]]
 
@@ -120,6 +126,15 @@ for snapshot_name in snapshot_20260903 MiXeD_20260903 SNAPSHOT_20260903; do
         [[ -f "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}${suffix}" ]]
         [[ ! -e "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}${suffix}_build" ]]
     done
+    queries="${test_dir}/outputLocal/snapshot_depseudonymization/queries.csv"
+    if [[ ! -f "$queries" ]]; then
+        if "${snapshot_script}" depseudonymize "${snapshot_name}" "${snapshot_name}_pseud" 2>/dev/null; then exit 1; fi
+        [[ "$(head -1 "$queries")" == "table;column;pseudonym" ]]
+        printf 'patient;pat_id;synthetic-query\n' >> "$queries"
+    fi
+    run_snapshot depseudonymize "${snapshot_name}" "${snapshot_name}_pseud"
+    [[ "$output" == *"lookup completed"* && "$output" != *"synthetic-query"* ]]
+    grep -q synthetic-query "$queries"
     touch "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}_pseud_broad_consent_build"
     run_snapshot create-broad-consent "${snapshot_name}_pseud"
     [[ -f "${SNAPSHOT_TEST_DATABASES}/ip_${snapshot_name}_pseud_broad_consent" ]]
