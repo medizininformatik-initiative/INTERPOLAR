@@ -6,6 +6,8 @@ BS, CRS A and CRS B use the regular snapshot; TRS and RES use the Broad Consent 
 TRS includes available Broad Consent cases admitted from 1 January 2023 through
 31 December 2026. RES uses the CRS B eligibility rules on the Broad Consent snapshot.
 
+Already have a result ZIP? Go straight to [Create reports from an existing export](#create-reports-from-an-existing-export).
+
 ## Prepare the databases
 
 Start PostgreSQL and list the available snapshots:
@@ -87,7 +89,7 @@ to view the same cohort tables locally. Select the data source, station, study
 and FAS. The HTML opens directly in a browser. `NA` denotes an unavailable
 statistic. Per-case counts include every case in the selected group. No
 qualifying records means zero. Minimum and maximum require at least five
-evaluable cases.
+evaluable cases. The matching Excel workbook is in the same folder.
 
 Click or right-click a cell and choose **Kommentar hinzufügen** to open the
 comment editor. **Kommentare prüfen** shows comments from all selections in the
@@ -111,25 +113,88 @@ The log reports aggregate counts. Local details are written to
 `unavailable_hospital_cases.csv` and `unavailable_patients.csv` in the
 Broad Consent diagnostics folder.
 
-### Recreate the HTML from an extracted ZIP
+## Create reports from an existing export
 
-From the INTERPOLAR checkout, run the renderer with the extracted result directory.
-It reads the counting rules and template name from `count_rules.json` in the archive.
-For older archives, the count tooltips indicate that the rules were not archived.
-The required R packages are `data.table`, `jsonlite`, `base64enc` and `digest`.
+Run the following commands from the INTERPOLAR repository root. The generator
+reads the exported data locally and leaves the ZIP unchanged.
+
+### Folder of ZIPs
+
+To read exports from `~/Downloads` and write reports to `~/Reports`, run
 
 ```sh
-Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R /path/to/extracted-result
+Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R ~/Downloads ~/Reports
 ```
 
-Open the resulting `Kohortenbeschreibung.html` in your browser. To retain the run
-name in the comments CSV, use the ZIP filename without `.zip` as the extraction
-directory name.
+For each direct subfolder, the generator selects the newest
+`Cohort_Description_*.zip` anywhere in that subtree by the timestamp in its
+name. ZIPs directly in the source folder form one additional group.
+
+Open `~/Reports/Standortvergleich.html` for the combined view or
+`~/Reports/outputGlobal_Gesamt.xlsx` for the workbook. Each selected ZIP
+also gets its own HTML report in the corresponding subfolder.
+
+For a different selection, append one of these options. Both produce
+individual HTML and Excel reports.
+
+- `--latest` selects one ZIP across the entire directory tree.
+- `--all` processes every matching ZIP.
+
+### Single ZIP or extracted result
+
+Replace the example filename with your ZIP name and run
+
+```sh
+Rscript R-dataprocessor/submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata/render-cohort-html.R ~/Downloads/Cohort_Description_example.zip
+```
+
+The HTML and Excel files appear beside the ZIP with the same base name.
+For an extracted result, pass its folder instead. A folder with
+`cohort_manifest.csv` in `regular/` or `broad_consent/` takes precedence
+over ZIPs by default and produces `Kohortenbeschreibung.html` and
+`Kohortenbeschreibung.xlsx`.
+
+### Paths and requirements
+
+Without an input path the generator uses the current directory. The optional
+second path sets the output folder. Otherwise individual reports stay beside
+their inputs and combined reports go into the source folder. Rerunning the
+command replaces reports with the same name.
+
+The required R packages are `data.table`, `jsonlite`, `base64enc`, `digest`,
+`openxlsx` and `etlutils`. The viewer reads archived counting rules from
+`count_rules.json`. If an older export lacks these rules, the count tooltips
+indicate this.
 
 The renderer checks the CSVs against `SHA256SUMS`. A changed table remains
 visible with a warning above it. The file check summary lists paths for
 changed and missing files. The checksum list records the SHA-256 digest
 and relative path for each exported CSV and the archived counting rules.
+
+### Check plausibility and compare results
+
+The generator checks each exported table separately. Hover over a highlighted
+cell or focus it with the keyboard to see the reason and the compared values.
+Open **Details** → **Plausibilität** and select a finding to jump to the cell.
+Checks use the available counts, proportions, summary statistics and ward data.
+Masked counts such as `<5` remain unknown.
+
+The default folder command creates `Standortvergleich.html` even for one site.
+
+- **Einzelstandorte** shows the original tables. Under **Details** → **Lieferungen und
+  Standortvergleich**, choose an Excel row and a ward for each site.
+  Downloaded comments include the site and run.
+- **Lieferübersicht** lists missing deliveries and reasons for exclusions.
+- **Standortvergleich** shows the supplied values by site and ward.
+- **Gesamtkohorte** shows pooled results for approved site totals with matching
+  definitions. Ward values alone support comparison.
+- **Metaanalyse** shows site medians, contributions, weights and uncertainty.
+
+Use the filters and search box to find a study, FAS or characteristic.
+
+For each eligible source, study and FAS, the script fills sheet 3 of a copy of
+the selected workbook using LibreOffice with Java UNO and JDK 11 or later. An `x`
+marks an unfilled cell. See **Gesamtkohorte** for the full subgroup results.
 
 ### Maintain the cohort template
 

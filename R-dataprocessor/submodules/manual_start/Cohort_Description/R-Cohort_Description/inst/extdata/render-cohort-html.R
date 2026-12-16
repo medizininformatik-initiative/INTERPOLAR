@@ -173,7 +173,7 @@ cohortFindings <- function(table, rules = NULL) {
 }
 
 
-readCohortTables <- function(source_dirs, allow_missing = FALSE) {
+readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL) {
   views <- list()
   members <- character()
   for (directory in source_dirs) {
@@ -194,11 +194,14 @@ readCohortTables <- function(source_dirs, allow_missing = FALSE) {
       } else {
         data.table::fread(tables[index], colClasses = "character", na.strings = NULL)
       }
+      selection <- as.list(manifest[index, .(source, ward, phase, fas, title, period, ward_description)])
+      selection$definition <- manifest$definition_status[index]
       rows <- jsonlite::toJSON(as.matrix(table), na = "null")
       views[[length(views) + 1L]] <- list(
-        selection = as.list(manifest[index, .(source, ward, phase, fas, title, period, ward_description)]),
+        selection = selection,
         file = paste(basename(directory), manifest$file[index], sep = "/"),
-        headers = names(table),
+        headers = as.list(names(table)),
+        findings = cohortFindings(table, rules),
         rows = base64enc::base64encode(memCompress(charToRaw(enc2utf8(rows)), type = "gzip"))
       )
     }
@@ -230,13 +233,75 @@ loadCohortRules <- function(asset_dir) {
   c(list(template = basename(workbook)), readCohortViewerRules(workbook))
 }
 
-writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir)) {
+# The CSV retains worksheet rows but not indentation. Keep the heading path
+# separate from the archived counting rules and validate labels in the viewer.
+cohortSectionPaths <- function(workbook, template) {
+  indent <- integer(nrow(template))
+  for (style in openxlsx::loadWorkbook(workbook)$styleObjects) {
+    if (style$sheet != "IP-weit (lokal expandiert)" || is.null(style$style$indent)) next
+    rows <- style$rows[style$cols == 1L]
+    indent[rows] <- as.integer(style$style$indent)
+  }
+  # Subgroup headings can have the same indentation as the measurement.
+  # Keep the outline intact until the next metric, including nested lab blocks.
+  metric <- template$metric
+  labels <- trimws(template$label)
+  repeated <- duplicated(metric) | duplicated(metric, fromLast = TRUE)
+  outline <- integer()
+  group <- integer()
+  single <- integer()
+  sections <- list()
+  previous <- trimws(template$previous_label)
+  previous_paths <- list()
+  for (row in which(nzchar(labels) & template$excel_row >= 5L)) {
+    if (is.na(metric[row])) {
+      single <- integer()
+      if (isTRUE(metric[row - 1L] == metric[row + 1L])) {
+        group <- row
+      } else {
+        group <- integer()
+        outline <- c(outline[indent[outline] < indent[row]], row)
+      }
+      path <- c(outline, group)
+    } else if (repeated[row]) {
+      path <- c(outline, group, row)
+    } else {
+      # A value row can itself be the parent of other values (e.g. gender).
+      # Independent measures after an expanded block must not inherit its last subgroup.
+      if (isTRUE(repeated[row - 1L]) && !is.na(metric[row - 1L])) {
+        outline <- integer()
+        group <- integer()
+      }
+      single <- c(single[indent[single] < indent[row]], row)
+      path <- c(outline, single)
+    }
+    sections[[as.character(row)]] <- labels[path]
+    if (length(previous) && any(labels[path] != previous[path])) previous_paths[[as.character(row)]] <- previous[path]
+  }
+  if (length(previous_paths)) attr(sections, "previous") <- previous_paths
+  sections
+}
+
+writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir), origin = NULL, deliveries = NULL, tables = NULL, context = NULL) {
   html <- cohortHTMLTemplate
   # Escape markup inside the JSON script element, including any closing script tag.
-  data <- jsonlite::toJSON(list(run = output_context, views = views, checks = as.list(checks), countRules = rules), auto_unbox = TRUE, null = "null")
+  report <- list(run = output_context, views = views, checks = as.list(checks), countRules = rules)
+  report$origin <- origin
+  report$deliveries <- deliveries
+  report$sections <- context$sections
+  report$previousSections <- attr(context$sections, "previous")
+  if (!is.null(tables)) {
+    html[html == "// cohort-summary"] <- paste(readLines(file.path(context$assets, "cohort-summary.js"), encoding = "UTF-8"), collapse = "\n")
+    report$tables <- lapply(tables, function(table) {
+      json <- jsonlite::toJSON(table, dataframe = "columns", digits = NA, na = "null")
+      list(rows = base64enc::base64encode(memCompress(charToRaw(enc2utf8(json)), type = "gzip")))
+    })
+  }
+  data <- jsonlite::toJSON(report, auto_unbox = TRUE, null = "null")
   data <- gsub("<", "\\\\u003c", data)
   html[html == "__COHORT_DATA__"] <- data
   writeLines(enc2utf8(html), path, useBytes = TRUE)
+  invisible(report)
 }
 
 cohortCommentsScript <- r"---(
@@ -252,7 +317,7 @@ let editedTarget;
 let editedCell;
 
 function commentKey(target) {
-  return JSON.stringify([report.run, ...fields.map(([field]) => target.selection[field]),
+  return JSON.stringify([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
     target.type, target.row, target.column]);
 }
 
@@ -302,8 +367,8 @@ function openCommentMenu(event, cell) {
   commentMenu.focus({preventScroll: true});
 }
 
-function commentSelection({source, ward, phase, fas}) {
-  return [sourceNames[source] ?? source, ward, phase, fas].filter(Boolean).join(' · ');
+function commentSelection({site, source, ward, phase, fas}) {
+  return [site, sourceNames[source] ?? source, ward, phase, fas].filter(Boolean).join(' · ');
 }
 
 function commentCellLocation(target) {
@@ -380,9 +445,9 @@ function csvField(value) {
 }
 
 function downloadComments() {
-  const rows = [['Lauf', 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar']];
+  const rows = [['Lauf', ...(report.deliveries ? ['Standort'] : []), 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar']];
   for (const {target, text} of comments.values()) {
-    rows.push([report.run, ...fields.map(([field]) => target.selection[field]),
+    rows.push([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
       target.type, target.row, target.column, target.value, text]);
   }
   const csv = rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
@@ -507,21 +572,17 @@ cohortHTMLTemplate <- c(
   "<title>Kohortenbeschreibung</title>",
   "<style>",
   "*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#142d34;font:16px system-ui}",
-  "main{display:flex;flex-direction:column;height:100dvh;margin:0 auto;padding:clamp(12px,2vw,32px)}",
+  "main{display:flex;flex-direction:column;height:100dvh;margin:0 auto;padding:clamp(8px,1vw,16px)}",
   ".results{display:flex;flex:1;flex-direction:column;min-height:0}",
-  "h1{font-size:clamp(1.7rem,4vw,2.6rem);margin:.2em 0}",
+  "h1{font-size:clamp(1.2rem,2vw,1.7rem);margin:.2em 0}",
   "h2{font-size:1.15rem;margin:0}",
-  "section{min-width:0;background:white;border:1px solid #d5e0e2;border-radius:12px;padding:clamp(12px,1.5vw,24px);margin-top:16px}",
-  ".filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px}",
-  "select{margin-top:7px;display:block;width:100%;font:inherit;padding:8px;color:inherit}",
+  "section{min-width:0;background:white;border:1px solid #d5e0e2;border-radius:12px;padding:10px;margin-top:8px}",
+  ".filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}",
+  "select{margin-top:3px;display:block;width:100%;font:inherit;padding:5px;color:inherit}",
   ".integrity-warning{color:#762800;background:#fff2dc;border-left:4px solid #aa4b00;padding:6px 10px}",
   "#integrity-details{max-height:22vh;overflow:auto}",
   "p{color:#405961;margin:.5em 0}",
   "#status:empty{display:none}",
-  ".scroll-controls{display:flex;align-items:center;gap:8px;margin:12px 0}",
-  ".scroll-controls[hidden]{display:none}",
-  ".scroll-controls input{min-width:0;max-width:28rem;flex:1;accent-color:#28616d}",
-  ".scroll-controls button{font:inherit;padding:4px 12px}",
   ".table{flex:1;min-height:0;overflow:auto;border:1px solid #d5e0e2}",
   "table{width:100%;min-width:102rem;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:.875rem}",
   "th,td{text-align:right;padding:8px;border-bottom:1px solid #d5e0e2;overflow-wrap:anywhere}",
@@ -529,7 +590,8 @@ cohortHTMLTemplate <- c(
   "th:first-child,td:first-child{position:sticky;left:0;width:clamp(9rem,27vw,24rem);text-align:left;border-right:1px solid #d5e0e2}",
   "th:first-child{z-index:3}",
   "td:first-child{z-index:1;background:#fff}",
-  "tbody tr:nth-child(even) td{background:#f3f6f7}",
+  "tbody tr:nth-child(even) td:where(:not(.integrity-warning)){background:#f3f6f7}",
+  "#tooltip .warning-reason{font-weight:600;color:#ffda93}",
   ".excel-row{display:inline-block;min-width:4ch;margin-right:.65rem;color:#405961;font-variant-numeric:tabular-nums}",
   "@media (max-height:560px){",
   "  main{height:auto;min-height:100dvh}",
@@ -546,12 +608,17 @@ cohortHTMLTemplate <- c(
   "#tooltip .tooltip-heading{display:block;font-weight:650}",
   "#tooltip > * + div{margin-top:5px;padding-top:5px;border-top:1px solid #a9c5ca}",
   "#tooltip{",
-  "  position:fixed;z-index:5;max-width:min(24rem,calc(100vw - 24px));padding:8px 12px;",
+  "  position:fixed;z-index:5;max-width:min(36rem,calc(100vw - 24px));padding:8px 12px;",
   "  background:#163f48;color:white;border-radius:6px;pointer-events:none;",
   "  font-size:.875rem;overflow-wrap:anywhere;white-space:pre-line",
   "}",
-  ".result-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;",
-  "  position:sticky;top:0;z-index:4;background:white}",
+  "header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+  "header h1{margin-right:auto}",
+  "main:has(.results[hidden]) header button{display:none}",
+  "#report-details{width:min(68rem,95vw);max-height:90dvh}",
+  "#report-details summary{cursor:pointer;padding:6px 0;font-weight:600}",
+  ".results{padding:0;overflow:hidden}",
+  ".results .table{border:0}",
   ".comment-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}",
   ".comment-button,#comment-menu,.comment-dialog button{font:inherit;color:inherit;padding:6px 10px}",
   "#comment-menu{position:fixed;z-index:6;background:white;border:1px solid #6b969e;border-radius:6px;box-shadow:0 3px 12px #163f4840}",
@@ -571,31 +638,61 @@ cohortHTMLTemplate <- c(
   "#comment-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;",
   "  column-gap:12px;border-top:1px solid #d5e0e2;padding:12px 0}",
   "#comment-list p{grid-column:1 / -1;white-space:pre-wrap;margin:0}",
+  "#plausibility{max-height:28vh;overflow:auto}",
+  ".site-grid{display:flex;gap:12px;overflow:auto;padding:8px 0}",
+  ".site-grid article{min-width:275px;flex:1;background:#f3f7fa;padding:12px;border-radius:6px}",
+  ".site-grid select{display:block;width:100%;margin:8px 0}",
+  ".site-grid dl{display:grid;grid-template-columns:1fr auto;gap:6px;font-variant-numeric:tabular-nums}",
+  ".site-grid dd{margin:0;text-align:right;font-weight:600}",
+  "#comparison{margin:8px 0;max-height:42vh;overflow:auto}",
+  "#cohort-tabs,#cohort-summary form,#cohort-summary .paging{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}",
+  "#cohort-tabs:empty{display:none}",
+  "#cohort-tabs button,#cohort-summary button,#cohort-summary input{font:inherit;padding:6px 12px;border:1px solid #639398;border-radius:6px;background:white}",
+  "#cohort-tabs button[aria-pressed=true]{background:#20555d;color:white}",
+  "#cohort-tabs button,#cohort-summary button:enabled{cursor:pointer}",
+  "#cohort-summary{display:flex;flex:1;flex-direction:column;min-height:0}",
+  "#cohort-summary label{flex:1;min-width:9rem}",
+  "#cohort-summary output{margin:6px 0}",
+  "#cohort-summary table{table-layout:auto;min-width:100%;width:max-content}",
+  "#cohort-summary :is(th,td){min-width:7rem;max-width:23rem;white-space:normal}",
+  "#cohort-summary :is(th,td):first-child{min-width:13rem;max-width:28vw}",
+  "#cohort-summary[hidden],#cohort-summary .paging[hidden],.results[hidden],.filters[hidden]{display:none}",
+  "@media(max-width:720px),(max-height:680px){main{height:auto;min-height:100dvh}#cohort-summary .table{flex:none;height:65dvh}}",
   "</style>",
-  "<main><header><h1>Kohortenbeschreibung</h1><p id=\"run\"></p>",
-  "  <p>Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
-  "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare ansehen und als CSV herunterladen.",
-  "  Lade die geprüfte CSV anschließend in die Nextcloud hoch.</p>",
+  "<main><header><h1>Kohortenbeschreibung</h1>",
+  "  <button type='button' class='comment-button' id='open-details' aria-haspopup='dialog'>Details</button>",
+  "  <button type='button' class='comment-button' id='open-comment-overview'>Kommentare prüfen (0)</button>",
   "</header>",
-  "<section class=\"filters\" aria-label=\"Auswahl\"></section>",
-  "<section class=\"results\">",
-  "  <div class=\"result-heading\">",
-  "    <h2 id=\"selection\">Ergebnisse</h2>",
-  "    <button type=\"button\" class=\"comment-button\" id=\"open-comment-overview\">Kommentare prüfen (0)</button>",
-  "  </div>",
-  "  <details id=\"integrity-details\" hidden><summary></summary><ul></ul></details>",
-  "  <p id=\"file-integrity\" hidden></p>",
-  "  <p id=\"period\"></p><p id=\"ward\"></p><p id=\"status\" role=\"status\"></p>",
-  "  <div class=\"scroll-controls\" hidden>",
-  "    <button type=\"button\" id=\"scroll-left\" aria-label=\"Spalten nach links scrollen\">←</button>",
-  "    <input id=\"scroll-x\" type=\"range\" min=\"0\" max=\"0\" value=\"0\" aria-label=\"Horizontale Tabellenposition\">",
-  "    <button type=\"button\" id=\"scroll-right\" aria-label=\"Spalten nach rechts scrollen\">→</button>",
-  "  </div>",
-  "  <div class=\"table\" tabindex=\"0\" role=\"region\" aria-labelledby=\"selection\">",
+  "<nav id='cohort-tabs' aria-label='Kohortenansichten'></nav>",
+  "<section class='filters' aria-label='Auswahl'></section>",
+  "<section class='results'>",
+  "  <p id='status' role='status'></p>",
+  "  <div class='table' tabindex='0' role='region' aria-label='Kohortentabelle'>",
   "    <table><thead></thead><tbody></tbody></table>",
   "  </div>",
   "</section>",
+  "<section id='cohort-summary' hidden>",
+  "  <p></p><form></form>",
+  "  <div class='paging'><input type='search' aria-label='Tabelle durchsuchen' placeholder='Tabelle durchsuchen'>",
+  "  <button class='back'>Zurück</button><button class='next'>Weiter</button></div>",
+  "  <output aria-live='polite'></output><div class='table' tabindex='0'></div>",
+  "</section>",
   "</main>",
+  "<dialog id='report-details' class='comment-dialog' aria-labelledby='selection'>",
+  "  <div class='comment-overview-heading'><h2 id='selection'>Ergebnisse</h2>",
+  "    <form method='dialog'><button class='comment-icon-button' aria-label='Schließen'>×</button></form></div>",
+  "  <details id='comparison' hidden><summary>Lieferungen und Standortvergleich</summary>",
+  "    <ul></ul><label>Excel-Zeile <select></select></label><div class='site-grid'></div></details>",
+  "  <details id='plausibility'><summary></summary><ul></ul>",
+  "    <p>Vergleiche nur auswertbare Angaben. Prüfe fehlende Werte und Wertebereiche standortübergreifend.",
+  "    ATC-Codeebenen und gleiche Stations- und Krankenhausdauer bitte fachlich beurteilen.</p></details>",
+  "  <details id=\"integrity-details\" hidden><summary></summary><ul></ul></details>",
+  "  <p id=\"file-integrity\" hidden></p>",
+  "  <p id='run'></p><p id='period'></p><p id='ward'></p>",
+  "  <p>Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
+  "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare ansehen und als CSV herunterladen.",
+  "  Lade die geprüfte CSV anschließend in die Nextcloud hoch.</p>",
+  "</dialog>",
   "<button type=\"button\" id=\"comment-menu\" hidden></button>",
   "<div id=\"comment-editor\" class=\"comment-dialog\" role=\"dialog\" aria-labelledby=\"comment-editor-title\" hidden>",
   "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
@@ -653,7 +750,113 @@ cohortHTMLTemplate <- c(
   "  document.querySelector('#run').textContent = 'Lauf vom ' +",
   "    new Intl.DateTimeFormat('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'}).format(time) + ' Uhr';",
   "}",
+  "if (report.origin) {",
+  "  const origin = document.createElement('p');",
+  "  origin.textContent = 'Quelle: ' + report.origin.path;",
+  "  document.querySelector('#run').after(origin);",
+  "}",
   "const fields = [['source','Datenquelle'],['ward','Station'],['phase','Studie'],['fas','FAS']];",
+  r"---(
+const comparison = document.querySelector('#comparison');
+const deliveries = report.deliveries ?? {};
+if (report.deliveries) {
+  comparison.hidden = false;
+  fields.unshift(['site', 'Standort']);
+  const inventory = comparison.querySelector('ul');
+  for (const [site, entry] of Object.entries(deliveries)) {
+    const item = document.createElement('li');
+    item.textContent = [site, entry.path, entry.status].join(' · ');
+    inventory.append(item);
+  }
+}
+async function decodeRows(view) {
+  const bytes = Uint8Array.from(atob(view.rows), byte => byte.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Response(stream).json();
+}
+let selectedRow = 6;
+function compareRows(view, rows, version) {
+  if (!report.deliveries) return;
+  const selector = comparison.querySelector('select');
+  selector.replaceChildren();
+  rows.forEach(([label, ...cells], i) => {
+    if (cells.some(Boolean)) selector.add(new Option((i+5) + ' · ' + label, i+5));
+  });
+  if ([...selector.options].some(option => Number(option.value) === selectedRow)) selector.value = selectedRow;
+  const grid = comparison.querySelector('.site-grid');
+  function show() {
+    selectedRow = Number(selector.value);
+    grid.replaceChildren();
+    for (const [site, entry] of Object.entries(deliveries)) {
+      const card = document.createElement('article');
+      const heading = document.createElement('strong');
+      heading.textContent = site;
+      card.append(heading);
+      grid.append(card);
+      const candidates = views.filter(candidate => candidate.selection.site === site &&
+        ['source','phase','fas'].every(key => candidate.selection[key] === view.selection[key]));
+      const ward = card.appendChild(document.createElement('select'));
+      ward.setAttribute('aria-label', 'Station ' + site);
+      candidates.forEach((v, i) => ward.add(new Option(v.selection.ward, i)));
+      const index = candidates.findIndex(v => v.selection.ward === view.selection.ward);
+      if (index >= 0) ward.selectedIndex = index;
+      const panel = card.appendChild(document.createElement('div'));
+      if (!candidates.length) {
+        ward.hidden = true;
+        panel.textContent = 'Kombination nicht geliefert · ' + entry.status;
+        continue;
+      }
+      async function display() {
+        const candidate = candidates[ward.selectedIndex];
+        const data = candidate === view ? rows : await decodeRows(candidate);
+        if (version !== selectionVersion || !card.isConnected || candidates[ward.selectedIndex] !== candidate) return;
+        panel.replaceChildren();
+        const text = line => { panel.appendChild(document.createElement('p')).textContent = line; };
+        text(candidate.selection.period);
+        text(candidate.selection.ward_description);
+        text(candidate.selection.definition ?? 'Definition nicht dokumentiert');
+        text(entry.checks[candidate.file] ?? 'Ohne Prüfsumme');
+        const row = data[selectedRow-5];
+        if (!row || row[0] !== rows[selectedRow-5]?.[0]) {
+          text('Zeile fehlt oder weicht ab');
+          return;
+        }
+        const rule = entry.rules?.rows?.[selectedRow-1];
+        const active = deliveries[view.selection.site].rules;
+        const activeRule = active?.rows?.[selectedRow-1];
+        if (
+          !rule || !activeRule || entry.rules.template !== active.template ||
+          entry.rules.filters[selectedRow-1] !== active.filters[selectedRow-1] ||
+          JSON.stringify(entry.rules.texts[rule]) !== JSON.stringify(active.texts[activeRule])
+        ) {
+          text('Definition abweichend oder unbestätigt');
+        }
+        const details = panel.appendChild(document.createElement('dl'));
+        candidate.headers.slice(1).forEach((header, i) => {
+          const value = row[i+1];
+          if (!value && !['N','n','Missing Information'].includes(header)) return;
+          details.appendChild(document.createElement('dt')).textContent = header;
+          details.appendChild(document.createElement('dd')).textContent =
+            value === 'NA' ? 'Nicht verfügbar' : !value ? 'Nicht ausgewiesen' : formatCell(value, header);
+        });
+        for (const finding of candidate.findings.filter(f => f.row === selectedRow)) text(finding.rule);
+        const open = panel.appendChild(document.createElement('button'));
+        open.textContent = 'Zur Tabellenzeile';
+        open.onclick = async () => {
+          detailsDialog.close();
+          comparison.open = false;
+          await render(0, candidate.selection);
+          document.querySelector('[data-excel-row="' + selectedRow + '"]')?.scrollIntoView({block: 'center'});
+        };
+      }
+      ward.onchange = display;
+      display();
+    }
+  }
+  selector.onchange = show;
+  show();
+}
+)---",
   "const sourceNames = {regular: 'Regulär', broad_consent: 'Broad Consent'};",
   "const proportionFormat = new Intl.NumberFormat('de-DE', {",
   "  minimumFractionDigits: 2, maximumFractionDigits: 2",
@@ -758,27 +961,9 @@ cohortHTMLTemplate <- c(
   "  return select;",
   "});",
   "const viewport = document.querySelector('.table');",
-  "const scrollControls = document.querySelector('.scroll-controls');",
-  "const scrollPosition = document.querySelector('#scroll-x');",
-  "const left = document.querySelector('#scroll-left');",
-  "const right = document.querySelector('#scroll-right');",
-  "",
-  "function syncScrollControls() {",
-  "  const max = viewport.scrollWidth - viewport.clientWidth;",
-  "  const position = Math.round(viewport.scrollLeft);",
-  "  scrollControls.hidden = max <= 0;",
-  "  scrollPosition.max = max;",
-  "  scrollPosition.value = position;",
-  "  left.disabled = position <= 0;",
-  "  right.disabled = position >= max;",
-  "}",
-  "",
-  "scrollPosition.addEventListener('input', () => { viewport.scrollLeft = Number(scrollPosition.value); });",
-  "left.addEventListener('click', () => viewport.scrollBy(-Math.max(160, viewport.clientWidth / 3), 0));",
-  "right.addEventListener('click', () => viewport.scrollBy(Math.max(160, viewport.clientWidth / 3), 0));",
-  "viewport.addEventListener('scroll', syncScrollControls, {passive: true});",
-  "new ResizeObserver(syncScrollControls).observe(viewport);",
-  "",
+  "const detailsDialog = document.querySelector('#report-details');",
+  "const openDetails = document.querySelector('#open-details');",
+  "openDetails.onclick = () => detailsDialog.showModal();",
   "const tooltip = document.querySelector('#tooltip');",
   "let tooltipTarget;",
   "",
@@ -802,8 +987,24 @@ cohortHTMLTemplate <- c(
   "  tooltipTarget = target;",
   "  const heading = document.createElement('span');",
   "  heading.className = 'tooltip-heading';",
-  "  heading.textContent = target.dataset.tooltip;",
+  "  // Keep the time window visible without burying the category in a long title.",
+  "  const context = [];",
+  r"---(  heading.textContent = target.dataset.tooltip.replace(/ \[([^\]]{60,})\]/g, (_, text) => {
+    context.push(text);
+    return '';
+  });)---",
   "  tooltip.replaceChildren(heading);",
+  "  if (target.dataset.warning) {",
+  "    const warning = document.createElement('div');",
+  "    warning.className = 'warning-reason';",
+  "    warning.textContent = target.dataset.warning;",
+  "    tooltip.append(warning);",
+  "  }",
+  "  for (const text of context) {",
+  "    const detail = document.createElement('div');",
+  "    detail.textContent = text;",
+  "    tooltip.append(detail);",
+  "  }",
   "  if (target.dataset.tooltipText) {",
   "    for (const part of target.dataset.tooltipText.split(/\\r?\\n---\\r?\\n/)) {",
   "      const explanation = document.createElement('div');",
@@ -849,6 +1050,8 @@ cohortHTMLTemplate <- c(
   "  closeCommentMenu();",
   "  hideTooltip();",
   "  let matches = views;",
+  "  const changed = [];",
+
   "  fields.forEach(([field], index) => {",
   "    const select = controls[index];",
   "    if (index >= resetFrom) {",
@@ -856,14 +1059,22 @@ cohortHTMLTemplate <- c(
   "      const options = [...new Set(matches.map(view => view.selection[field]))];",
   "      select.replaceChildren(...options.map(value => new Option(field === \"source\" ? sourceNames[value] : value, value)));",
   "      if (options.includes(current)) select.value = current;",
+  "      else if (current && report.deliveries) changed.push(fields[index][1] + ': ' + current);",
   "    }",
   "    matches = matches.filter(view => view.selection[field] === select.value);",
   "  });",
   "  const view = matches[0];",
-  "  document.querySelector('h2').textContent = view.selection.title;",
+  "  document.querySelector('#selection').textContent = view.selection.title;",
   "  const fileIntegrity = document.querySelector(\"#file-integrity\");",
-  "  const state = report.checks[view.file] ?? \"Ohne Prüfsumme\";",
-  "  fileIntegrity.hidden = Object.keys(report.checks).length === 0;",
+  "  const delivery = deliveries[view.selection.site];",
+
+  "  const checks = delivery?.checks ?? report.checks;",
+  "  if (delivery) document.querySelector('#run').textContent = delivery.path;",
+  "  const state = checks[view.file] ?? \"Ohne Prüfsumme\";",
+  "  const warning = issues.length > 0 || (Object.keys(checks).length > 0 && state !== verified);",
+  "  openDetails.classList.toggle('integrity-warning', warning);",
+  "  openDetails.textContent = warning ? 'Details · Dateiprüfung beachten' : 'Details';",
+  "  fileIntegrity.hidden = Object.keys(checks).length === 0;",
   "  fileIntegrity.classList.toggle(\"integrity-warning\", state !== verified);",
   "  fileIntegrity.textContent = state + \" — \" + view.file;",
   "  document.querySelector('#period').textContent = formatDates(view.selection.period);",
@@ -883,39 +1094,49 @@ cohortHTMLTemplate <- c(
   "  const body = document.querySelector('tbody');",
   "  body.replaceChildren();",
   "  viewport.scrollTo(0, 0);",
-  "  syncScrollControls();",
   "  const status = document.querySelector('#status');",
-  "  status.textContent = '';",
+  "  status.textContent = changed.length ? 'Auswahl nicht geliefert. Ersetzt wurde ' + changed.join(', ') : '';",
   "  if (typeof DecompressionStream !== 'function') {",
   "    status.textContent = 'Öffnen Sie die Ansicht in einem aktuellen Browser.';",
   "    return;",
   "  }",
   "  let rows;",
   "  try {",
-  "    const bytes = Uint8Array.from(atob(view.rows), byte => byte.charCodeAt(0));",
-  "    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));",
-  "    rows = await new Response(stream).json();",
+  "    rows = await decodeRows(view);",
   "  } catch {",
   "    if (version === selectionVersion) status.textContent = 'Diese Tabelle konnte nicht gelesen werden.';",
   "    return;",
   "  }",
   "  if (version !== selectionVersion) return;",
-  "  let section = \"\";",
+  "  const sections = report.sections ?? {};",
+  "  const previous = report.previousSections ?? {};",
+  "  const usePrevious = Object.entries(previous).some(([r, path]) => [path].flat().at(-1) === rows[r - 5]?.[0]?.trim() && [sections[r]].flat().at(-1) !== rows[r - 5]?.[0]?.trim());",
+  "  let baseSection = [];",
+  "  let section = [];",
   "  let measure = \"\";",
   "  // The result CSV retains Excel rows 5 onward, including empty rows.",
   "  for (const [index, values] of rows.entries()) {",
   "    const excelRow = index + 5;",
   "    if (values.every(value => !value)) continue;",
   "    const row = body.insertRow();",
+  "    row.dataset.excelRow = excelRow;",
   "    const [label, ...statistics] = values;",
+  "    const path = [usePrevious ? previous[excelRow] ?? sections[excelRow] : sections[excelRow]].flat();",
+  "    const matchesTemplate = path.at(-1) === label?.trim();",
   "    if (label && statistics.every(value => !value)) {",
-  "      section = label;",
-  "      if (!/^Cases with (?:male|female|gender)/i.test(label)) measure = label;",
+  "      const subgroup = /^Cases with (?:male|female|gender)/i.test(label);",
+  "      if (matchesTemplate) section = path;",
+  "      else if (subgroup) section = [...baseSection, label];",
+  "      else if (/^(Overall|all|any)$/i.test(label) && rows[index - 1]?.slice(1).every(value => !value)) {",
+  "        section = [...baseSection, label];",
+  "      } else section = [label];",
+  "      if (!subgroup) baseSection = section;",
+  "      if (!subgroup && label !== 'Overall') measure = label;",
   "      row.className = 'group-heading';",
   "      const heading = document.createElement('th');",
   "      heading.scope = 'row';",
   "      heading.append(rowNumber(excelRow), label);",
-  "      setTooltip(heading, formatDates(label));",
+  "      setTooltip(heading, formatDates(section.join(' · ')));",
   "      row.append(heading);",
   "      commentable(heading, view, 'Abschnitt', excelRow, view.headers[0], label);",
   "      for (const header of view.headers.slice(1)) {",
@@ -925,18 +1146,20 @@ cohortHTMLTemplate <- c(
   "      }",
   "      continue;",
   "    }",
+  "    // Generic labels are shared by many measurements. Only use the template path",
+  "    // if its heading matches the current delivery; otherwise keep the CSV context.",
+  "    const generic = /^(Overall$|Cases aged)/i.test(label);",
+  "    const matchingSection = section.every((part, i) => part === path[i]) || path.includes(section.at(-1));",
+  "    const parts = matchesTemplate && (!generic || matchingSection) ? path : [...section, label];",
+  "    const fullMeasure = formatDates([...new Set(parts.filter(Boolean))].join(' · '));",
   "    values.forEach((value, index) => {",
   "      const header = view.headers[index];",
   "      const cell = row.insertCell();",
   "      const displayedValue = formatCell(value, header);",
   "      cell.textContent = displayedValue;",
   "      if (index === 0) cell.prepend(rowNumber(excelRow));",
-  "      const subgroup = /^(Overall|Cases aged|Cases with (?:male|female|gender))/i.test(label);",
-  "      const fullMeasure = formatDates([measure, section, subgroup ? '' : label]",
-  "        .filter((part, index, parts) => part && parts.indexOf(part) === index).join(' · '));",
-  "      const heading = formatDates([fullMeasure, subgroup ? label : '', index > 0 ? header : '']",
-  "        .filter(Boolean).join(' · '));",
-  "      const rules = report.countRules;",
+  "      const heading = index > 0 ? fullMeasure + ' · ' + header : fullMeasure;",
+  "      const rules = delivery?.rules ?? report.countRules;",
   "      const source = rules?.rows?.[excelRow - 1];",
   "      const rule = rules?.texts?.[source]?.[header];",
   "      const filter = rules?.filters?.[excelRow - 1];",
@@ -950,38 +1173,187 @@ cohortHTMLTemplate <- c(
   "      commentable(cell, view, 'Datenzelle', excelRow, header, displayedValue);",
   "    });",
   "  }",
-  "  syncScrollControls();",
+  "  showFindings(view, body);",
+  "  compareRows(view, rows, version);",
   "}",
+  r"---(
+function showFindings(view, body) {
+  const panel = document.querySelector('#plausibility');
+  const results = panel.querySelector('ul');
+  results.replaceChildren();
+  panel.querySelector('summary').textContent = 'Plausibilität · ' + view.findings.length + ' Hinweise zur Auswahl';
+  for (const finding of view.findings) {
+    const item = document.createElement('li');
+    const cell = body.querySelector('[data-excel-row="' + finding.row + '"]')?.cells[view.headers.indexOf(finding.column)];
+    if (cell) {
+      cell.classList.add('integrity-warning');
+      const reason = finding.rule + ' · ' + finding.observed;
+      cell.dataset.warning = [cell.dataset.warning, reason].filter(Boolean).join('\n');
+      const button = document.createElement('button');
+      button.textContent = 'Zeile ' + finding.row + ' · ' + finding.column;
+      button.onclick = () => {
+        detailsDialog.close();
+        cell.tabIndex = -1;
+        cell.focus();
+        cell.scrollIntoView({block: 'center', inline: 'center'});
+      };
+      item.append(button);
+    }
+    item.append(' ' + finding.rule + ' · ' + finding.observed);
+    results.append(item);
+  }
+}
+)---",
   cohortCommentsScript,
   "render();",
+  "// cohort-summary",
   "</script>",
   "</html>"
 )
 
+cohortSourceDirs <- function(directory) {
+  paths <- file.path(directory, c("regular", "broad_consent"))
+  paths[dir.exists(paths)]
+}
+
+loadCohortAggregation <- function(assets, env = parent.frame()) {
+  for (file in c("select-cohort-template.R", "cohort-pooling.R", "cohort-excel.R", "aggregate-cohort.R")) {
+    sys.source(file.path(assets, file), env)
+  }
+  context <- env$cohortAggregationContext(assets)
+  context$sections <- cohortSectionPaths(env$selectCohortTemplate(assets), context$template)
+  context
+}
+
+# Read from the same extracted snapshot as the viewer, even for synced folders.
+cohortDelivery <- function(directory, run, context) {
+  archive <- run$archive
+  run$archive <- directory
+  tryCatch(
+    {
+      rows <- readCohortDelivery(run, context$template, context$rules)
+      if (!dir.exists(archive)) data.table::set(rows, j = "delivery_hash", value = digest::digest(file = archive, algo = "sha256"))
+      rows
+    },
+    error = identity
+  )
+}
+
+singleCohortTables <- function(run, context, delivery) {
+  cohortWorkbookData(run, context$assets, context, list(delivery))
+}
+
+writeSingleCohortWorkbook <- function(tables, context, html_path) {
+  stem <- tools::file_path_sans_ext(html_path)
+  writeCohortWorkbook(tables, context$assets, paste0(stem, ".xlsx"), paste0(basename(stem), "_"))
+}
+
+renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL, context = NULL, run = NULL, joint = FALSE) {
+  source_dirs <- cohortSourceDirs(directory)
+  if (!length(source_dirs)) stop("Expected regular/ or broad_consent/ in cohort result", call. = FALSE)
+  checks <- checkCohortFiles(directory)
+  rule_path <- file.path(directory, "count_rules.json")
+  rules <- if (file.exists(rule_path)) jsonlite::read_json(rule_path, simplifyVector = FALSE)
+  cohort <- readCohortTables(source_dirs, allow_missing = TRUE, rules = rules)
+  if (!length(cohort$views)) stop("No readable cohort manifests", call. = FALSE)
+  missing <- cohort$members[!file.exists(cohort$members)]
+  if (length(missing)) {
+    message("Missing cohort files: ", paste(file.path(basename(dirname(missing)), basename(missing)), collapse = ", "))
+  }
+
+
+  tables <- delivery <- NULL
+  if (!is.null(context)) {
+    delivery <- cohortDelivery(directory, run, context)
+    if (!joint) tables <- singleCohortTables(run, context, delivery)
+  }
+  report <- NULL
+  publishReport(html_path, function(path) {
+    report <<- writeCohortHTML(cohort$views, sub("^Cohort_Description_", "", run_name), path, checks, rules = rules, origin = origin, tables = tables, context = context)
+  })
+  if (!is.null(tables)) writeSingleCohortWorkbook(tables, context, html_path)
+  if (joint) report$delivery <- delivery
+  invisible(report)
+}
+
+renderCohortArchive <- function(archive, html_path, origin, context, run, joint) {
+  members <- reportZipMembers(archive)
+  directory <- tempfile("cohort-result-")
+  if (!dir.create(directory, mode = "0700")) stop("Could not create temporary directory", call. = FALSE)
+  on.exit(unlink(directory, recursive = TRUE))
+
+  files <- members[members %in% c("count_rules.json", "SHA256SUMS", "run_summary.csv", "README.txt") |
+    grepl("^(regular|broad_consent)/[^/]+[.]csv$", members)]
+  extractReportFiles(archive, files, directory)
+  run_name <- tools::file_path_sans_ext(basename(archive))
+  renderCohortDirectory(directory, html_path, run_name, origin, context, run, joint)
+}
+
+writeCohortComparison <- function(results, reports, destination, input, context) {
+  deliveries <- list()
+  views <- list()
+  for (index in seq_len(nrow(results))) {
+    site <- results$group[index]
+    report <- reports[[index]]
+    status <- if (is.null(report)) {
+      "Nicht lesbar"
+    } else if (any(vapply(report$views, function(view) !view$file %in% names(report$checks), logical(1)))) {
+      "Fehlende Prüfsummen"
+    } else if (any(unlist(report$checks) != "Prüfsumme stimmt überein")) {
+      "Dateiprüfung beachten"
+    } else {
+      "Eingelesen"
+    }
+    deliveries[[site]] <- list(
+      path = results$path[index], status = status, run = report$run,
+      rules = report$countRules, checks = report$checks
+    )
+    for (view in report$views) {
+      view$selection$site <- site
+      views[[length(views) + 1L]] <- view
+    }
+  }
+  if (!length(views)) return(invisible(NULL))
+  tables <- NULL
+  if (!is.null(context)) {
+    tables <- cohortWorkbookData(results, context$assets, context, lapply(reports, "[[", "delivery"))
+    tables <- includeMissingSites(tables, results, input, destination)
+  }
+  publishReport(file.path(destination, "Standortvergleich.html"), function(path) {
+    writeCohortHTML(views, "Standortvergleich", path, rules = NULL, deliveries = deliveries, tables = tables, context = context)
+  })
+  if (!is.null(tables)) writeCohortWorkbook(tables, context$assets, file.path(destination, "outputGlobal_Gesamt.xlsx"))
+}
+
+renderCohortInput <- function(input, target = NULL, mode = "grouped", assets = NULL) {
+  context <- if (!is.null(assets)) loadCohortAggregation(assets, environment(renderCohortInput))
+  input <- normalizePath(input, mustWork = TRUE)
+  extracted <- if (any(file.exists(file.path(cohortSourceDirs(input), "cohort_manifest.csv")))) "Kohortenbeschreibung.html"
+  results <- reportInputs(input, target, "^Cohort_Description_.*[.]zip$", mode, extracted)
+  if (dir.exists(results$archive[1L])) {
+    return(renderCohortDirectory(input, results$output, basename(input), context = context, run = results))
+  }
+  joint <- mode == "grouped" && dir.exists(input)
+  if (is.null(target)) target <- input
+  combine <- function(runs, reports, destination) writeCohortComparison(runs, reports, destination, input, context)
+  renderReportRuns(results, mode, target, function(run) {
+    origin <- if (run$group != ".") list(group = run$group, path = run$path)
+    report <- renderCohortArchive(run$archive, run$output, origin, context, run, joint)
+    if (joint && nrow(results) == 1L) combine(results, list(report), target)
+    report
+  }, combine)
+}
+
 if (sys.nframe() == 0L) {
-  args <- commandArgs(trailingOnly = TRUE)
-  if (length(args) > 1L) stop("Usage: Rscript render-cohort-html.R [result-directory]", call. = FALSE)
-  result_dir <- normalizePath(if (length(args)) args[[1L]] else ".", mustWork = TRUE)
+  script <- normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L]))
+  assets <- dirname(script)
+  helper <- file.path(assets, "report-inputs.R")
+  if (!file.exists(helper)) helper <- file.path(assets, "../../../..", "report-inputs.R")
+  sys.source(helper, envir = environment())
   for (package in c("data.table", "jsonlite", "base64enc", "digest")) {
     if (!requireNamespace(package, quietly = TRUE)) stop("Missing R package: ", package, call. = FALSE)
   }
-  source_dirs <- file.path(result_dir, c("regular", "broad_consent"))
-  source_dirs <- source_dirs[dir.exists(source_dirs)]
-  if (!length(source_dirs)) stop("Expected regular/ or broad_consent/ in ", result_dir, call. = FALSE)
-  checks <- checkCohortFiles(result_dir)
-  cohort <- readCohortTables(source_dirs, allow_missing = TRUE)
-  if (!length(cohort$views)) stop("No readable cohort manifests", call. = FALSE)
-  output_context <- sub("^Cohort_Description_", "", basename(result_dir))
-  html_path <- file.path(result_dir, "Kohortenbeschreibung.html")
-  temporary_html <- tempfile(".cohort-", tmpdir = result_dir)
-  tryCatch(
-    {
-      rule_path <- file.path(result_dir, "count_rules.json")
-      rules <- if (file.exists(rule_path)) jsonlite::read_json(rule_path, simplifyVector = FALSE)
-      writeCohortHTML(cohort$views, output_context, temporary_html, checks, rules = rules)
-      if (!file.rename(temporary_html, html_path)) stop("Could not publish ", html_path, call. = FALSE)
-    },
-    finally = unlink(temporary_html)
-  )
-  cat(html_path, "\n", sep = "")
+  args <- reportArguments()
+  if (file.exists(file.path(assets, "aggregate-cohort.R"))) args$assets <- assets
+  do.call(renderCohortInput, args)
 }

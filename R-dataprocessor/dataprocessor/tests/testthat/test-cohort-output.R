@@ -1,3 +1,67 @@
+checkCohortRenderer <- function(root, extracted, archive, script_copy, standalone_html) {
+  # The extracted result takes precedence even when a matching ZIP is present.
+  mixed_zip <- file.path(extracted, "Cohort_Description_mixed.zip")
+  expect_true(file.copy(archive, mixed_zip))
+  renderer <- new.env(parent = globalenv())
+  sys.source(file.path(extracted, "report-inputs.R"), renderer)
+  sys.source(script_copy, renderer)
+  renderer$renderCohortInput(extracted)
+  expect_false(file.exists(file.path(extracted, "Cohort_Description_mixed.html")))
+
+  sibling <- file.path(dirname(archive), "Cohort_Description_second.zip")
+  expect_true(file.copy(archive, sibling))
+  renderer$renderCohortInput(archive)
+  expect_identical(readLines(sub("[.]zip$", ".html", archive), encoding = "UTF-8"), standalone_html)
+  expect_false(file.exists(file.path(dirname(archive), "Standortvergleich.html")))
+  sibling_html <- sub("[.]zip$", ".html", sibling)
+  expect_false(file.exists(sibling_html))
+  broken_html <- file.path(dirname(archive), "Cohort_Description_broken.html")
+  writeLines("previous report", broken_html)
+  writeLines("invalid ZIP", file.path(dirname(archive), "Cohort_Description_broken.zip"))
+  writeLines("ignored", file.path(dirname(archive), "unrelated.zip"))
+  expect_error(renderer$renderCohortInput(dirname(archive), mode = "--all"), "Could not render all")
+  expect_identical(readLines(broken_html), "previous report")
+  expect_true(file.exists(sibling_html))
+  expect_false(file.exists(file.path(dirname(archive), "unrelated.html")))
+  # Exercise the standalone script with a nested, synthetic collection.
+  collection <- file.path(root, "Site exports")
+  target <- file.path(root, "HTML reports")
+  relative <- c(
+    "A/Archive/Cohort_Description_2026-12-08_12-00-00.zip",
+    "A/Current/More/Cohort_Description_2026-12-10_12-00-00.zip",
+    "B/Cohort_Description_2026-12-08_12-00-00.zip",
+    "Cohort_Description_2026-12-09_12-00-00.zip",
+    "Cohort_Description_2026-12-09_11-00-00.zip"
+  )
+  for (path in file.path(collection, relative)) {
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    expect_true(file.copy(archive, path))
+  }
+  Sys.setFileTime(file.path(collection, relative[1L]), Sys.time() + 3600)
+  run_renderer <- function(...) {
+    system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script_copy, collection, target, ...)))
+  }
+  outputs <- sub("[.]zip$", ".html", relative)
+  expect_identical(run_renderer("--latest"), 0L)
+  expect_equal(list.files(target, recursive = TRUE), outputs[2L])
+  writeLines("obsolete", file.path(target, outputs[2L]))
+  expect_identical(run_renderer(), 0L)
+  expect_setequal(list.files(target, recursive = TRUE), c(outputs[c(2L, 3L, 4L)], "Standortvergleich.html"))
+  joint <- readLines(file.path(target, "Standortvergleich.html"), encoding = "UTF-8")
+  comparison <- jsonlite::fromJSON(joint[startsWith(joint, '{"run":')], simplifyVector = FALSE)
+  expect_setequal(names(comparison$deliveries), c("A", "B", "."))
+  expect_identical(comparison$deliveries$A$path, relative[2])
+  expect_identical(comparison$views[[1]]$rows, comparison$views[[3]]$rows)
+  nested <- readLines(file.path(target, outputs[2L]), encoding = "UTF-8")
+  report <- jsonlite::fromJSON(nested[startsWith(nested, '{"run":')], simplifyVector = FALSE)
+  expect_identical(report$origin, list(group = "A", path = relative[2L]))
+  expect_identical(report$run, "2026-12-10_12-00-00")
+  expect_identical(comparison$views[[1]]$rows, report$views[[1]]$rows)
+  expect_identical(run_renderer("--all"), 0L)
+  expect_setequal(list.files(target, recursive = TRUE), c(outputs, "Standortvergleich.html"))
+  expect_equal(unname(tools::md5sum(file.path(collection, relative))), rep(unname(tools::md5sum(archive)), length(relative)))
+}
+
 test_that("cohort archive publishes both completed sources with CSV checksums", {
   project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
   hooks <- loadManualSubmodule(project)
@@ -47,6 +111,13 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   ))
   data <- readLines(html, encoding = "UTF-8")
   data <- jsonlite::fromJSON(data[startsWith(data, '{"run":')], simplifyVector = FALSE)
+  workbook <- sub("[.]html$", ".xlsx", html)
+  expect_true(file.exists(workbook))
+  expect_identical(names(data$tables), openxlsx::getSheetNames(workbook))
+  measure <- "Number of completed medication analyses per case [during hospital stay]"
+  expect_identical(unlist(data$sections[["2375"]]), c(measure, "Overall"))
+  expect_identical(unlist(data$sections[["2380"]]), c(measure, "Overall", "Cases with male gender"))
+  expect_identical(unlist(data$sections[["2395"]]), c(measure, "On first INTERPOLAR ward"))
   expect_length(data$views, 2L)
   expect_identical(data$views[[1L]]$selection$title, "</script>")
   rows <- memDecompress(base64enc::base64decode(data$views[[1L]]$rows), type = "gzip", asChar = TRUE)
@@ -55,6 +126,7 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   script <- file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R")
   script_copy <- file.path(extracted, basename(script))
   expect_true(file.copy(script, script_copy))
+  expect_true(file.copy(file.path(dirname(project), "report-inputs.R"), extracted))
   expect_true(file.copy(file.path(dirname(script), "select-cohort-template.R"), extracted))
   newer <- openxlsx::loadWorkbook(file.path(dirname(script), data$countRules$template))
   openxlsx::writeData(newer, "IP-weite Population (lokal)", "Different denominator\n---\nNew rule.",
@@ -65,6 +137,23 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
     expect_identical(system2(file.path(R.home("bin"), "Rscript"), basename(script_copy)), 0L)
   })
   standalone_html <- readLines(file.path(extracted, "Kohortenbeschreibung.html"), encoding = "UTF-8")
+  # A ZIP yields only its own reports. A single folder is also a complete comparison. The short fixture has
+  # no approved totals, so both formats must show the same reason.
+  target <- file.path(root, "summary")
+  single <- file.path(root, "single")
+  dir.create(single)
+  expect_true(file.copy(archive, single))
+  expect_identical(system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script, single, target))), 0L)
+  joint <- readLines(file.path(target, "Standortvergleich.html"), encoding = "UTF-8")
+  expect_true(any(grepl("cohort-tabs", joint, fixed = TRUE)))
+  summary <- jsonlite::fromJSON(joint[startsWith(joint, '{"run":')], simplifyVector = FALSE)
+  excel <- file.path(target, "outputGlobal_Gesamt.xlsx")
+  expect_identical(names(summary$tables), openxlsx::getSheetNames(excel))
+  for (sheet in names(summary$tables)) {
+    embedded <- memDecompress(base64enc::base64decode(summary$tables[[sheet]]$rows), type = "gzip", asChar = TRUE)
+    expect_equal(jsonlite::fromJSON(embedded), as.list(openxlsx::read.xlsx(excel, sheet)))
+  }
+  checkCohortRenderer(root, extracted, archive, script_copy, standalone_html)
   standalone <- jsonlite::fromJSON(standalone_html[startsWith(standalone_html, '{"run":')], simplifyVector = FALSE)
   expect_identical(standalone$run, data$run)
   expect_identical(standalone$views, data$views)
@@ -219,6 +308,39 @@ test_that("time comparisons require complete matching cases in each v19 stratum"
   table[["Missing Information"]] <- "0"
   table$N[c(6, 8)] <- "0"
   expect_length(env$cohortFindings(table, rules), 0L)
+})
+
+test_that("cohort tooltips retain each measure across the expanded worksheet", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-cohort-html.R"), env)
+  context <- env$loadCohortAggregation(assets, env)
+  template <- context$template
+  paths <- context$sections
+  rows <- which(!is.na(template$metric))
+  expect_identical(
+    vapply(paths[as.character(rows)], function(path) path[length(path)], character(1), USE.NAMES = FALSE),
+    trimws(template$label[rows])
+  )
+  # All age and gender strata of an expanded metric must share its full heading.
+  for (block in split(rows, template$metric[rows])) {
+    if (length(block) == 1L) next
+    parent <- paths[[as.character(block[1L] - 1L)]]
+    expect_true(length(parent) > 0L && all(vapply(paths[as.character(block)], function(path) {
+      identical(path[seq_along(parent)], parent)
+    }, logical(1))), info = paste("Row", block[1L]))
+  }
+  expect_identical(paths[["351"]][2:4], c("B: blood and blood forming organs", "any", "Overall"))
+  expect_identical(paths[["356"]][3:4], c("any", "Cases with male gender"))
+  expect_identical(paths[["376"]][3], "at least one 7-digit ATC classification")
+  expect_true("Cases with normal values" %in% paths[["981"]])
+  expect_identical(paths[["28"]][2], "Male gender")
+  # The operation measure starts a new section after the duration measures.
+  expect_identical(paths[["2557"]], template$label[2557L])
+  expect_identical(paths[["2558"]], template$label[2557:2558])
+  expect_length(paths[["2577"]], 1L)
+  expect_length(paths[["2606"]], 1L)
 })
 
 test_that("V21 counts all cases even when binary code checks have smaller denominators", {

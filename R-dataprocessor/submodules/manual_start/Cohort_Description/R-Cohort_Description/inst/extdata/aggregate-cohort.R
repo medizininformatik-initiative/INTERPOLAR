@@ -203,3 +203,12 @@ writeCohortWorkbook <- function(tables, assets, path, prefix = "") {
   writeCohortTemplates(tables, assets, target, prefix)
   invisible(tables)
 }
+
+if (sys.nframe() == 0L) {
+  args <- commandArgs(trailingOnly = TRUE)
+  if (length(args) != 2L) stop("Usage: Rscript aggregate-cohort.R <input> <target>")
+  assets <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1L])))
+  sys.source(file.path(assets, "render-cohort-html.R"), envir = environment())
+  sys.source(file.path(assets, "../../../../report-inputs.R"), envir = environment())
+  renderCohortInput(args[1], args[2], assets = assets)
+}
