@@ -202,6 +202,23 @@ as.DateWithTimezone <- function(x, tz = GLOBAL_TIMEZONE, format = NULL, origin =
   }
 }
 
+#' Count completed calendar years
+#'
+#' A birthday on February 29 is reached on March 1 in years without a leap day.
+#' Convert timestamps to dates in the relevant time zone before calling this function.
+#'
+#' @param birth_date Date of birth, as a Date vector.
+#' @param reference_date Date of assessment, as a Date vector.
+#' @return Integer ages, negative for dates before birth and NA for missing dates.
+#' @export
+completedYears <- function(birth_date, reference_date) {
+  birth <- as.POSIXlt(birth_date)
+  reference <- as.POSIXlt(reference_date)
+  before_birthday <- reference$mon < birth$mon |
+    (reference$mon == birth$mon & reference$mday < birth$mday)
+  reference$year - birth$year - before_birthday
+}
+
 #' Convert Time Format
 #'
 #' This function converts the time format of columns in a data table.

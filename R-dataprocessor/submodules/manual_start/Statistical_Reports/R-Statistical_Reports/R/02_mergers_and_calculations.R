@@ -479,6 +479,7 @@ addMainEncId <- function(encounter_table) {
 #' @return A data frame or tibble with an additional column:
 #'   - `main_enc_period_start`: The `enc_period_start` date corresponding to the `main_enc_id`.
 #'     This represents the start date of the primary encounter for each record.
+#'   - `main_enc_age_at_admission`: The main encounter's age if the snapshot stores ages.
 #'
 #' @details
 #' The function performs a left join between the encounter table and a mapping
@@ -495,8 +496,11 @@ addMainEncPeriodStart <- function(encounter_table_with_main_enc) {
   encounter_table_with_MainEncPeriodStart <- encounter_table_with_main_enc |>
     dplyr::left_join(
       encounter_table_with_main_enc |>
-        dplyr::select(enc_id, enc_period_start) |>
-        dplyr::rename(main_enc_id = enc_id, main_enc_period_start = enc_period_start),
+        dplyr::select(
+          main_enc_id = enc_id, main_enc_period_start = enc_period_start,
+          # A birthday between admission and transfer can change the ward encounter's age.
+          dplyr::any_of(c(main_enc_age_at_admission = "enc_age_at_admission"))
+        ),
       by = "main_enc_id"
     ) |>
     dplyr::relocate(main_enc_period_start, .after = main_enc_id) |>
@@ -573,7 +577,7 @@ restrictToDefinedWards <- function(merged_pat_fall_fe_table) {
 #' This function calculates the patient's age at the start of the main encounter period
 #' (Einrichtungskontakt) by computing the difference between the main encounter start date and the
 #' patient's birthdate. It adds a new column `age_at_hospitalization` to the merged table.
-#' The age is calculated in completed years, rounding down to the nearest whole number.
+#' The age is calculated in completed calendar years.
 #' If the age already exists in the dataset (e.g., from a pre-calculated column), it can be used
 #' directly by specifying the `age_at_admission` parameter in the format: `age_at_admission = "column_name"`.
 #'
@@ -589,9 +593,8 @@ restrictToDefinedWards <- function(merged_pat_fall_fe_table) {
 #'   encounter start.
 #'
 #' @details
-#' The function calculates age by taking the difference between `main_enc_period_start` and
-#' `pat_birthdate`, converting it into days, dividing by 365.25 to account for leap years,
-#' and rounding down to the nearest whole number. If any patients cannot have their age
+#' Without a stored age, the function uses [etlutils::completedYears()] at admission.
+#' A February 29 birthday falls on March 1 in non-leap years. If patients cannot have their age
 #' determined (i.e., if `age_at_hospitalization` is `NA`), a warning is issued, and those
 #' records are printed for review. The `processing_exclusion_reason` column is updated to
 #' indicate these cases: "patient_without_determined_age". Similarly, if any patients have
@@ -618,11 +621,10 @@ calculateAge <- function(merged_table_with_MainEncPeriodStart,
       dplyr::distinct()
   } else {
     merged_table_with_age <- merged_table_with_MainEncPeriodStart |>
-      dplyr::mutate(age_at_hospitalization = floor(as.numeric(difftime(
-        as.Date({{ main_enc_period_start }}),
-        as.Date({{ pat_birthdate }}, format = "%Y-%m-%d"),
-        units = "days"
-      )) / 365.25)) |>
+      dplyr::mutate(age_at_hospitalization = etlutils::completedYears(
+        etlutils::as.DateWithTimezone({{ pat_birthdate }}, format = "%Y-%m-%d"),
+        etlutils::as.DateWithTimezone({{ main_enc_period_start }})
+      )) |>
       dplyr::relocate(age_at_hospitalization, .after = {{ pat_birthdate }}) |>
       dplyr::select(-{{ pat_birthdate }}) |>
       dplyr::distinct()

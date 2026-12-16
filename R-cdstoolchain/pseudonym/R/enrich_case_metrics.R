@@ -13,16 +13,11 @@ extractFhirReferenceId <- function(references, resource_type) {
 }
 
 calculateCompletedYears <- function(reference_dates, birth_dates) {
-  reference_dates <- as.Date(reference_dates)
-  birth_dates <- as.Date(birth_dates)
-  age <- floor(as.numeric(difftime(reference_dates, birth_dates, units = "days")) / 365.25)
-  age[
-    is.na(reference_dates) |
-      is.na(birth_dates) |
-      birth_dates < SNAPSHOT_MINIMUM_BIRTHDATE |
-      age < 0
-  ] <- NA_real_
-  as.integer(age)
+  reference_dates <- etlutils::as.DateWithTimezone(reference_dates)
+  birth_dates <- etlutils::as.DateWithTimezone(birth_dates)
+  age <- etlutils::completedYears(birth_dates, reference_dates)
+  age[birth_dates < SNAPSHOT_MINIMUM_BIRTHDATE | age < 0L] <- NA_integer_
+  age
 }
 
 emptyAgeCalculationReview <- function() {
@@ -62,8 +57,8 @@ getAgeCalculationReview <- function(
     return(emptyAgeCalculationReview())
   }
 
-  reference_dates <- as.Date(table[[reference_column]])
-  birthdates <- as.Date(birthdates)
+  reference_dates <- etlutils::as.DateWithTimezone(table[[reference_column]])
+  birthdates <- etlutils::as.DateWithTimezone(birthdates)
   matched_patient_keys <- as.character(matched_patient_keys)
   if (length(matched_patient_keys) == 0) {
     matched_patient_keys <- rep(NA_character_, nrow(table))
@@ -89,7 +84,7 @@ getAgeCalculationReview <- function(
     return(emptyAgeCalculationReview())
   }
 
-  raw_age <- floor(as.numeric(difftime(reference_dates, birthdates, units = "days")) / 365.25)
+  raw_age <- etlutils::completedYears(birthdates[issue_rows], reference_dates[issue_rows])
   fhir_patient_ids <- ageReviewColumn(table, spec[["review_patient_column"]])
   if (!is.null(spec[["review_patient_reference_type"]])) {
     fhir_patient_ids <- extractFhirReferenceId(
@@ -109,7 +104,7 @@ getAgeCalculationReview <- function(
     PATIENT_LOOKUP_KEY = matched_patient_keys[issue_rows],
     BIRTHDATE = birthdates[issue_rows],
     REFERENCE_DATE = reference_dates[issue_rows],
-    RAW_CALCULATED_AGE = as.integer(raw_age[issue_rows]),
+    RAW_CALCULATED_AGE = raw_age,
     N = 1L
   )
 }

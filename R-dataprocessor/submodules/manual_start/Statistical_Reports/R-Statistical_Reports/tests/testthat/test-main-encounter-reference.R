@@ -1,6 +1,39 @@
 source(testthat::test_path("..", "..", "R", "00_help-functions.R"), local = TRUE)
 source(testthat::test_path("..", "..", "R", "02_mergers_and_calculations.R"), local = TRUE)
 
+test_that("a birthday during a hospital stay does not change eligibility on transfer", {
+  rows <- tibble::tibble(
+    enc_id = c("main", "ward"), main_enc_id = "main", enc_class_code = "IMP",
+    enc_type_code_Kontaktebene = c("einrichtungskontakt", "versorgungsstellenkontakt"),
+    enc_period_start = as.Date(c("2026-03-01", "2026-03-03")), enc_period_end = as.Date("2026-03-06"),
+    pat_birthdate = as.Date("2008-03-02"), processing_exclusion_reason = NA_character_
+  )
+  ages <- function(data) {
+    data |>
+      addMainEncPeriodStart() |>
+      calculateAge(age_at_admission = "main_enc_age_at_admission")
+  }
+  raw <- ages(rows)
+  rows$enc_age_at_admission <- c(17L, 18L)
+  rows$pat_birthdate <- as.Date(NA)
+  snapshot <- ages(rows)
+  expect_identical(snapshot$enc_age_at_admission, c(17L, 18L))
+  expect_identical(snapshot$age_at_hospitalization, c(17L, 17L))
+  expect_identical(raw$age_at_hospitalization, snapshot$age_at_hospitalization)
+  expect_true(all(grepl("patient_underage", snapshot$processing_exclusion_reason)))
+  expect_identical(raw$processing_exclusion_reason, snapshot$processing_exclusion_reason)
+})
+
+test_that("REDCap cases qualify from the local calendar day of their 18th birthday", {
+  cases <- tibble::tibble(
+    fall_aufn_dat = as.POSIXct("2026-03-01 00:00:00", tz = "Europe/Berlin") + c(-1, 0),
+    pat_gebdat = as.Date("2008-03-01"), processing_exclusion_reason = NA_character_
+  )
+  result <- calculateAge(cases, fall_aufn_dat, pat_gebdat, "fall_age_at_admission")
+  expect_identical(result$age_at_hospitalization, c(17L, 18L))
+  expect_identical(is.na(result$processing_exclusion_reason), c(FALSE, TRUE))
+})
+
 test_that("main encounter IDs follow calculated references and remove duplicate rows", {
   encounters <- tibble::tibble(
     enc_id = c("main-1", "ward-1", "main-2", "ward-2", "ward-2"),

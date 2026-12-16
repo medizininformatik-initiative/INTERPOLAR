@@ -33,6 +33,15 @@ test_that("enrichSnapshotEncounterChunk adds age", {
   expect_equal(tail(names(result), 1), "enc_age_at_admission")
 })
 
+test_that("snapshot ages use the local admission date for both contact and case", {
+  admission <- as.POSIXct("2026-03-01 00:00:00", tz = "Europe/Berlin") + c(-1, 0, 0)
+  birth <- as.Date(c("2008-03-01", "2008-03-01", "2008-02-29"))
+  encounter <- enrichSnapshotEncounterChunk(data.table::data.table(enc_period_start = admission), birth)
+  fall <- enrichSnapshotFallChunk(data.table::data.table(fall_aufn_dat = admission), birth)
+  expect_identical(encounter$enc_age_at_admission, c(17L, 18L, 18L))
+  expect_identical(fall$fall_age_at_admission, encounter$enc_age_at_admission)
+})
+
 test_that("enrichSnapshotMedicationAnalysisChunk calculates BMI", {
   medication_analysis <- data.table::data.table(
     meda_gewicht_aktuell = c(80, 75000, NA),

@@ -99,6 +99,31 @@ test_that("database preparation feeds case features without per-row resource rea
   expect_setequal(names(result$quality), c("check", "count"))
 })
 
+test_that("cohort age uses the hospital admission date even if the first ward stay starts later", {
+  midnight <- as.POSIXct("2026-03-01 00:00:00", tz = "Europe/Berlin")
+  first <- data.table::data.table(
+    patient_id = c("a", "b"), case_id = c("1", "2"), ward_name = "A",
+    encounter_id = c("ward1", "ward2"), enc_period_start = midnight + 3600,
+    enc_period_end = midnight + 86400, m364 = FALSE
+  )
+  hospital <- data.table::data.table(
+    enc_id = first$case_id, enc_patient_ref = paste0("Patient/", first$patient_id),
+    enc_period_start = midnight + c(-1, 0), enc_period_end = midnight + 86400,
+    enc_hospitalization_dischargedisposition_system = NA_character_,
+    enc_hospitalization_dischargedisposition_code = NA_character_
+  )
+  patients <- data.table::data.table(
+    pat_id = first$patient_id, pat_birthdate = as.Date("2008-03-01"), pat_gender = "male",
+    pat_deceaseddatetime = as.POSIXct(NA)
+  )
+  raw <- buildCohortCases(first, first, hospital, patients, "Europe/Berlin")
+  expect_equal(raw$age, c(17L, 18L))
+  hospital[, enc_age_at_admission := c(17L, 18L)]
+  patients[, pat_birthdate := as.Date(NA)]
+  snapshot <- buildCohortCases(first, first, hospital, patients, "Europe/Berlin")
+  expect_equal(snapshot$age, raw$age)
+})
+
 test_that("a coded hospital death overrides an inconclusive month without duplicating cases", {
   time <- as.POSIXct("2025-01-01", tz = "UTC")
   first <- data.table::data.table(

@@ -66,12 +66,9 @@ buildCohortCases <- function(first, contacts, encounters, patients, timezone) {
   )]
   cases[death_dispositions, on = .(patient_id, case_id), m373 := TRUE]
   cases[, pat_deceaseddatetime := NULL]
-  # Use exact admission ages from snapshots; raw databases use the same
-  # 365.25-day convention as the established reporting/snapshot calculations.
-  if (!has_snapshot_age) cases[, age := floor(as.numeric(difftime(as.Date(hospital_start, tz = timezone),
-    as.Date(birthdate),
-    units = "days"
-  )) / 365.25)]
+  if (!has_snapshot_age) cases[, age := etlutils::completedYears(
+    as.Date(birthdate, tz = timezone), as.Date(hospital_start, tz = timezone)
+  )]
   cases[age < 0, age := NA_real_]
   cases[!gender %in% c("male", "female", "other", "unknown"), gender := NA_character_]
   cases[, gender := data.table::fifelse(gender %in% c("other", "unknown"), "other", gender)]

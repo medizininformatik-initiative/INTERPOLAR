@@ -187,12 +187,18 @@ der pseudonymisierten Snapshot-Datenbank:
   Medications und Referenzketten ohne erreichbaren Code bleiben erhalten und
   werden als Prüfproblem erfasst.
 
-Das Alter wird in abgeschlossenen Jahren berechnet. Die Berechnung erfolgt nur,
+Das Alter zählt die vollendeten Lebensjahre am Aufnahmetag des Falls bzw. am
+Beginn des jeweiligen Encounters. Bei Geburt am 29. Februar erhöht sich das
+Alter in Jahren ohne Schalttag am 1. März. Die Berechnung erfolgt nur,
 wenn das Geburtsdatum am oder nach dem 01.01.1910 liegt und das jeweilige
 Aufnahme- beziehungsweise Encounter-Datum nicht vor dem Geburtsdatum liegt.
 Andernfalls bleibt das Altersfeld leer und der Grund wird als Prüfproblem
 protokolliert. Neu ergänzte Altersspalten stehen am Ende der Tabelle. Die
 vorhandene Spalte `fall_bmi` behält ihre Position.
+
+Ohne das vollständige Geburtsdatum lässt sich ein gespeichertes Alter im
+Snapshot nachträglich nicht zuverlässig korrigieren. Dafür muss der Snapshot
+aus den ursprünglichen Daten neu erstellt werden.
 
 ## Prüfberichte
 
