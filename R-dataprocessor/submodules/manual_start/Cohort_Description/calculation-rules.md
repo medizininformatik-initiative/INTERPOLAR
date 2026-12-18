@@ -45,6 +45,34 @@ Exclude Procedures with status `preparation`, `not-done` or
 `entered-in-error` from OPS counts and operation timing. Both resource types
 remain eligible when their status is missing or unknown.
 
+## Overlapping hospital stays
+
+Before FAS 1, check each source separately. Compare each hospital case with
+an overnight INTERPOLAR stay against the patient's other facility encounters
+(`einrichtungskontakt`, class `IMP` or `SS`), including completed stays outside
+INTERPOLAR. Apply the Encounter status exclusions above. Count distinct hospital
+case IDs once per patient. Transfers within one case do not trigger exclusion.
+
+Both stays must have a known start and end, with start strictly before end.
+They overlap if the later start is earlier than the earlier end. One such pair
+excludes all cases of that patient in this source, including unrelated stays.
+Missing or inconsistent times alone do not trigger exclusion. If discharge
+and admission coincide, the laboratory result at that instant belongs to the
+new stay only. Other laboratory window boundaries remain inclusive.
+
+Each source's `cohort_quality.csv` counts patients and cases before this check,
+excluded patients, directly overlapping cases, other cases lost with the same
+patient, and cases with an unassessable interval. The latter can also be lost
+through another case. The two FAS 1 counts show how many excluded cases would
+otherwise qualify and how many of those were lost only through another case.
+Each case counts once even if it qualifies for both TRS and RES.
+
+The local `overlapping_hospital_cases.csv` shows the case identifiers, UTC
+timestamps and reason. Rows with `ip_case = FALSE` explain which other stay
+overlapped the INTERPOLAR case and are outside the flowchart counts.
+`uncertain` flags unassessable intervals. `otherwise_fas1` identifies excluded
+cases that would otherwise qualify.
+
 ## Multiple hospital admissions
 
 N includes all cases in the selected group. For each case, count the

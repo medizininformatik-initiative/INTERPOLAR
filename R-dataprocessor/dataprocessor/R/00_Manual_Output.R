@@ -136,7 +136,8 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
 
 # Publish a local view and a checked archive of the submodule's CSV files.
 publishManualCsvOutput <- function(module_dirs, name, output_context, member_directory,
-                                   members, render_html = NULL, obsolete_files = character()) {
+                                   members, render_html = NULL, obsolete_files = character(),
+                                   descriptions = character()) {
   html_path <- NULL
   if (!is.null(render_html)) {
     local_dir <- file.path(module_dirs$local_dir, member_directory)
@@ -151,7 +152,7 @@ publishManualCsvOutput <- function(module_dirs, name, output_context, member_dir
 
   archiveManualOutputs(
     members, module_dirs, name, output_context, member_directory,
-    keep_files = TRUE
+    keep_files = TRUE, descriptions = descriptions
   )
   if (!is.null(html_path) && !file.rename(temporary_html, html_path)) {
     stop("Could not publish the local manual HTML: ", html_path, call. = FALSE)

@@ -51,6 +51,7 @@ checkCohortRenderer <- function(root, extracted, archive, script_copy, standalon
   comparison <- jsonlite::fromJSON(joint[startsWith(joint, '{"run":')], simplifyVector = FALSE)
   expect_setequal(names(comparison$deliveries), c("A", "B", "."))
   expect_identical(comparison$deliveries$A$path, relative[2])
+  expect_identical(comparison$deliveries$A$exclusions$regular$overlap_excluded_patients, "<5")
   expect_identical(comparison$views[[1]]$rows, comparison$views[[3]]$rows)
   nested <- readLines(file.path(target, outputs[2L]), encoding = "UTF-8")
   report <- jsonlite::fromJSON(nested[startsWith(nested, '{"run":')], simplifyVector = FALSE)
@@ -76,12 +77,21 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
     dir.create(directory, recursive = TRUE)
     dir.create(diagnostics, recursive = TRUE)
     writeLines(c("Characteristic,N", "Cases,<5"), file.path(directory, "example.csv"))
-    writeLines(c("check,count", "example,0"), file.path(directory, "cohort_quality.csv"))
+    writeLines(c(
+      "check,count", "example,0",
+      if (source == "regular") "overlap_excluded_patients,<5" else "overlap_excluded_patients,10"
+    ), file.path(directory, "cohort_quality.csv"))
     data.table::fwrite(data.table::data.table(
       file = "example.csv", source = source, ward = "A", phase = "BS", fas = "FAS 1",
       title = "</script>", period = "period", ward_description = "ward"
     ), file.path(directory, "cohort_manifest.csv"))
     writeLines(c("status", "completed"), file.path(diagnostics, "cohort_run_metrics.csv"))
+    writeLines("local-only", file.path(diagnostics, "unlinked_station_contacts.csv"))
+    writeLines("local-only", file.path(diagnostics, "private-notes.csv"))
+    writeLines("local-only", file.path(diagnostics, "overlapping_hospital_cases.csv"))
+    if (source == "broad_consent") {
+      writeLines("local-only", file.path(diagnostics, "unavailable_patients.csv"))
+    }
   }
   empty_tables <- file.path(module_dirs$global_dir, "tables", "empty")
   dir.create(empty_tables, recursive = TRUE)
@@ -103,7 +113,19 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   expect_true(file.exists(unrelated))
   extracted <- file.path(root, tools::file_path_sans_ext(basename(archive)))
   utils::unzip(archive, exdir = extracted)
+  readme <- readLines(file.path(extracted, "README.txt"), encoding = "UTF-8")
+  expect_identical(trimws(grep("outputLocal/", readme, value = TRUE)), paste0(
+    "outputLocal/dataprocessor/diagnostics/cohort_description/", sources, "/"
+  ))
+  expect_equal(sum(grepl("unlinked_station_contacts.csv", readme, fixed = TRUE)), 2L)
+  expect_equal(sum(grepl("overlapping_hospital_cases.csv", readme, fixed = TRUE)), 2L)
+  expect_equal(sum(grepl("unavailable_patients.csv", readme, fixed = TRUE)), 1L)
+  expect_false(any(grepl("private-notes|local-only|ambiguous_first_medas", readme)))
+  expect_false(any(grepl(root, readme, fixed = TRUE)))
   sums <- readLines(file.path(extracted, "SHA256SUMS"))
+  expect_identical(substr(sums[endsWith(sums, "  README.txt")], 1L, 64L), digest::digest(
+    file = file.path(extracted, "README.txt"), algo = "sha256"
+  ))
   expect_setequal(substring(sums, 67L), c(members, "count_rules.json", "README.txt", "run_summary.csv"))
   expect_identical(substr(sums[1L], 1L, 64L), digest::digest(
     file = file.path(extracted, substring(sums[1L], 67L)),
@@ -111,6 +133,8 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   ))
   data <- readLines(html, encoding = "UTF-8")
   data <- jsonlite::fromJSON(data[startsWith(data, '{"run":')], simplifyVector = FALSE)
+  expect_identical(data$exclusions$regular, list(overlap_excluded_patients = "<5"))
+  expect_identical(data$exclusions$broad_consent, list(overlap_excluded_patients = "10"))
   workbook <- sub("[.]html$", ".xlsx", html)
   expect_true(file.exists(workbook))
   expect_identical(names(data$tables), openxlsx::getSheetNames(workbook))

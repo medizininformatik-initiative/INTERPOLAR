@@ -178,8 +178,22 @@ encodeCohortRows <- function(data) {
   base64enc::base64encode(memCompress(charToRaw(enc2utf8(json)), type = "gzip"))
 }
 
+# Older exports have no overlap counts. Never interpret an absent count as zero.
+readCohortExclusions <- function(path) {
+  if (!file.exists(path) || !file.size(path)) return(NULL)
+  counts <- tryCatch(data.table::fread(path, colClasses = "character"), error = function(e) NULL)
+  if (!all(c("check", "count") %in% names(counts)) || anyDuplicated(counts$check)) return(NULL)
+  rows <- counts[check %in% c(
+    "patients_before_overlap_check", "cases_before_overlap_check", "overlap_excluded_patients",
+    "overlap_direct_cases", "overlap_additional_cases", "overlap_unassessable_cases",
+    "overlap_excluded_fas1_cases", "overlap_additional_fas1_cases"
+  ) & grepl("^(<5|0|[5-9]|[1-9][0-9]+)$", count)]
+  if (nrow(rows)) as.list(stats::setNames(rows$count, rows$check))
+}
+
 readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL, review_context = NULL) {
   views <- list()
+  exclusions <- list()
   members <- character()
   for (directory in source_dirs) {
     manifest_path <- file.path(directory, "cohort_manifest.csv")
@@ -192,7 +206,9 @@ readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL, r
       stop("Invalid cohort manifest: ", manifest_path, call. = FALSE)
     }
     tables <- file.path(directory, manifest$file)
-    members <- c(members, manifest_path, tables, file.path(directory, "cohort_quality.csv"))
+    quality_file <- file.path(directory, "cohort_quality.csv")
+    exclusions[[basename(directory)]] <- readCohortExclusions(quality_file)
+    members <- c(members, manifest_path, tables, quality_file)
     for (index in seq_len(nrow(manifest))) {
       table <- if (allow_missing && !file.exists(tables[index])) {
         data.table::data.table(Characteristic = character())
@@ -211,7 +227,7 @@ readCohortTables <- function(source_dirs, allow_missing = FALSE, rules = NULL, r
       )
     }
   }
-  list(views = views, members = members)
+  list(views = views, members = members, exclusions = exclusions)
 }
 
 checkCohortFiles <- function(directory) {
@@ -287,12 +303,13 @@ cohortSectionPaths <- function(workbook, template, sheet = "IP-weit (lokal expan
   sections
 }
 
-writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir), origin = NULL, deliveries = NULL, tables = NULL, context = NULL) {
+writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_dir = NULL, rules = loadCohortRules(asset_dir), origin = NULL, deliveries = NULL, tables = NULL, context = NULL, exclusions = NULL) {
   html <- cohortHTMLTemplate
   # Escape markup inside the JSON script element, including any closing script tag.
   report <- list(run = output_context, views = views, checks = as.list(checks), countRules = rules)
   report$origin <- origin
   report$deliveries <- deliveries
+  report$exclusions <- exclusions
   report$sections <- context$sections
   report$previousSections <- attr(context$sections, "previous")
   if (!is.null(context$review)) {
@@ -641,6 +658,9 @@ cohortHTMLTemplate <- c(
   "main:has(.results[hidden]) header button{display:none}",
   "#report-details{width:min(68rem,95vw);max-height:90dvh}",
   "#report-details summary{cursor:pointer;padding:6px 0;font-weight:600}",
+  "#exclusions div{overflow:auto} #exclusions table{table-layout:auto;min-width:0}",
+  "#exclusions th{min-width:8rem;text-align:right} #exclusions tbody th{top:auto}",
+  "#exclusions th:first-child{text-align:left;min-width:14rem;width:22rem}",
   ".results{padding:0;overflow:hidden}",
   ".results .table{border:0}",
   ".comment-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}",
@@ -707,6 +727,9 @@ cohortHTMLTemplate <- c(
   "    <form method='dialog'><button class='comment-icon-button' aria-label='Schließen'>×</button></form></div>",
   "  <details id='comparison' hidden><summary>Lieferungen und Standortvergleich</summary>",
   "    <ul></ul><label>Excel-Zeile <select></select></label><div class='site-grid'></div></details>",
+  "  <details id='exclusions' hidden><summary>Fallauswahl und Ausschlüsse</summary>",
+  "    <p>Alle Stationen der gewählten Datenquelle vor FAS 1. Bei einer Überschneidung entfallen alle Fälle der Person.</p>",
+  "    <div><table></table></div></details>",
   "  <details id='plausibility'><summary></summary><ul></ul>",
   "    <p>Vergleiche nur auswertbare Angaben. Prüfe fehlende Werte und Wertebereiche standortübergreifend.",
   "    ATC-Codeebenen und gleiche Stations- und Krankenhausdauer bitte fachlich beurteilen.</p></details>",
@@ -783,6 +806,34 @@ cohortHTMLTemplate <- c(
   r"---(
 const comparison = document.querySelector('#comparison');
 const deliveries = report.deliveries ?? {};
+function showExclusions(source) {
+  const panel = document.querySelector('#exclusions');
+  const sites = report.deliveries ? Object.entries(deliveries) : [['Standort', report]];
+  const columns = sites.map(([site, entry]) => [site, entry.exclusions?.[source]]);
+  panel.hidden = !columns.some(([,counts]) => counts);
+  if (panel.hidden) return;
+  const table = panel.querySelector('table');
+  table.replaceChildren();
+  const header = table.createTHead().insertRow();
+  for (const label of [source === 'regular' ? 'Regulär' : 'Broad Consent', ...columns.map(([site]) => site)]) {
+    header.appendChild(document.createElement('th')).textContent = label;
+  }
+  const body = table.createTBody();
+  for (const [key,label] of Object.entries({
+    patients_before_overlap_check:'Patienten vor Prüfung',
+    cases_before_overlap_check:'Fälle vor Prüfung',
+    overlap_excluded_patients:'Ausgeschlossene Patienten',
+    overlap_direct_cases:'Direkt überlappende Fälle',
+    overlap_additional_cases:'Zusätzlich ausgeschlossene Fälle',
+    overlap_unassessable_cases:'Zeitlich nicht beurteilbare Fälle',
+    overlap_excluded_fas1_cases:'Ausgeschlossene Fälle, die sonst in FAS 1 wären',
+    overlap_additional_fas1_cases:'Davon zusätzlich ausgeschlossene Fälle'
+  })) {
+    const row = body.insertRow();
+    row.appendChild(document.createElement('th')).textContent = label;
+    for (const [,counts] of columns) row.insertCell().textContent = counts?.[key] ?? '–';
+  }
+}
 if (report.deliveries) {
   comparison.hidden = false;
   fields.unshift(['site', 'Standort']);
@@ -1088,6 +1139,7 @@ function compareRows(view, rows, version) {
   "    matches = matches.filter(view => view.selection[field] === select.value);",
   "  });",
   "  const view = matches[0];",
+  "  showExclusions(view.selection.source);",
   "  document.querySelector('#selection').textContent = view.selection.title;",
   "  const fileIntegrity = document.querySelector(\"#file-integrity\");",
   "  const delivery = deliveries[view.selection.site];",
@@ -1298,7 +1350,9 @@ renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL,
   }
   report <- NULL
   publishReport(html_path, function(path) {
-    report <<- writeCohortHTML(cohort$views, sub("^Cohort_Description_", "", run_name), path, checks, rules = rules, origin = origin, tables = tables, context = context)
+    report <<- writeCohortHTML(cohort$views, sub("^Cohort_Description_", "", run_name), path, checks,
+      rules = rules, origin = origin, tables = tables, context = context, exclusions = cohort$exclusions
+    )
   })
   if (!is.null(tables)) writeSingleCohortWorkbook(tables, context, html_path)
   if (joint) report$delivery <- delivery
@@ -1335,7 +1389,7 @@ writeCohortComparison <- function(results, reports, destination, input, context)
     }
     deliveries[[site]] <- list(
       path = results$path[index], status = status, run = report$run,
-      rules = report$countRules, checks = report$checks
+      rules = report$countRules, checks = report$checks, exclusions = report$exclusions
     )
     for (view in report$views) {
       view$selection$site <- site

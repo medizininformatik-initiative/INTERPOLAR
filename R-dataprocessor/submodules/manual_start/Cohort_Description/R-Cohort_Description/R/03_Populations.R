@@ -73,14 +73,8 @@ buildCohortPeriods <- function(wards, source = "regular", timezone = etlutils::G
   }))
 }
 
-#' Assign complete case features to study periods and FAS populations
-#'
-#' @param cases One row per patient/case with ward_name, age, hospital_start/end,
-#'   ip_start/end, has_completed_ip_meda and has_qualifying_manual_mrp.
-#' @param periods Output of buildCohortPeriods().
-#' @param timezone Time zone used to compare the first IP start and end dates.
-#' @return One row per eligible case and phase with logical FAS membership flags.
-assignCohortPopulations <- function(cases, periods, timezone) {
+# The exclusion audit needs the same FAS 1 criteria without loading clinical resources.
+cohortFas1Cases <- function(cases, periods, timezone) {
   cases <- data.table::copy(data.table::as.data.table(cases))
   if (anyDuplicated(cases, by = c("patient_id", "case_id"))) {
     stop("Population assignment requires one row per patient/case.")
@@ -89,12 +83,27 @@ assignCohortPopulations <- function(cases, periods, timezone) {
     stop("Known IP stations are missing from the configured study periods.")
   }
   joined <- merge(cases, periods, by = "ward_name", allow.cartesian = TRUE, sort = FALSE)
-  joined <- joined[!is.na(age) & age >= 18 &
+  joined[!is.na(age) & age >= 18 &
     !is.na(ip_end) & as.Date(ip_end, tz = timezone) > as.Date(ip_start, tz = timezone) &
     hospital_start >= admission_start & hospital_start < admission_end &
     (is.na(period_start) | ip_start >= period_start) &
     (is.na(period_end) | ip_start < period_end) &
     (is.na(discharge_limit) | (!is.na(hospital_end) & hospital_end < discharge_limit))]
+}
+
+#' Assign complete case features to study periods and FAS populations
+#'
+#' @param cases One row per patient/case with ward_name, age, hospital_start/end,
+#'   ip_start/end, has_completed_ip_meda and has_qualifying_manual_mrp.
+#' @param periods Output of buildCohortPeriods().
+#' @param timezone Time zone used to compare the first IP start and end dates.
+#' @return One row per eligible case and phase with logical FAS membership flags.
+assignCohortPopulations <- function(cases, periods, timezone) {
+  joined <- cohortFas1Cases(cases, periods, timezone)
+  if (!nrow(joined)) {
+    joined[, `:=`(fas1 = FALSE, fas21 = FALSE, fas22 = FALSE, fas3 = FALSE, fas4 = FALSE, fas41 = FALSE, fas42 = FALSE)]
+    return(joined)
+  }
   joined[, `:=`(fas1 = TRUE, fas22 = has_completed_ip_meda %in% TRUE)]
   joined[, fas21 := fas22 | (!is.na(ip_end) & as.numeric(difftime(ip_end, ip_start, units = "hours")) >= 168)]
   joined[, fas3 := fas22 & has_qualifying_manual_mrp]

@@ -130,6 +130,11 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   }
   for (window in c("code_cutoff", "hospital_end")) {
     obs <- matchCohortEvents(cases, observations, window)
+    # Only a shared discharge/admission timestamp belongs to the next stay.
+    # The MedA/three-day cutoff and isolated discharge remain inclusive.
+    if ("lab_handover" %in% names(cases)) {
+      obs <- obs[!(cases$lab_handover[case_row] & start_datetime == cases$hospital_end[case_row])]
+    }
     obs <- obs[relevant == TRUE & !is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(

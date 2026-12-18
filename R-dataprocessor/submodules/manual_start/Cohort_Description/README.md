@@ -97,9 +97,15 @@ run. Review them there and download the separate CSV before closing the page.
 
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
 
-Local ID diagnostics are written to
-`outputLocal/dataprocessor/diagnostics/cohort_description/<source>/unlinked_station_contacts.csv`.
-The log records only the excluded row count and file path.
+Open **Details → Fallauswahl und Ausschlüsse** to see how many patients and cases
+were excluded because hospital stays overlapped. Counts cover all wards of the
+selected source. The same counts are in `cohort_quality.csv` in the ZIP.
+
+The ZIP's `README.txt` lists the local diagnostic files for each source under
+`outputLocal/dataprocessor/diagnostics/cohort_description/<source>/`.
+`overlapping_hospital_cases.csv` identifies the affected hospital stays and
+`unlinked_station_contacts.csv` lists unmatched ward contacts. Keep these files
+at the site. See the [exclusion rules](calculation-rules.md#overlapping-hospital-stays).
 
 `algorithmic_mrps_by_first_meda_timing.csv` counts FAS 1 cases and stored algorithmic MRPs by
 station, study and timing of the first completed MedA of the hospital case.

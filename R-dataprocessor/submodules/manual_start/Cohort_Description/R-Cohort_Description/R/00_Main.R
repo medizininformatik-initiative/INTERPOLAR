@@ -38,8 +38,8 @@ prepareCohortDescription <- function() {
 
 #' Create complete expanded cohort descriptions for the configured site
 #'
-#' Uses the standard manual-submodule configuration, shared resource loaders and
-#' output directory. All station/phase/FAS files contain aggregate results only.
+#' Excludes patients with overlapping inpatient hospital cases before FAS 1.
+#' The source quality summary contains masked counts. Case details stay local.
 #' @param source Named database source, regular or broad_consent.
 #' @return Invisibly, an aggregate manifest of generated CSV files.
 #' @export
@@ -75,7 +75,7 @@ createCohortDescription <- function(source = "regular") {
   aliases <- cohortWardAliases(wards$ward_name)
   wards <- wards[!ward_name %in% names(aliases)]
   # Validate dates before loading clinical data.
-  buildCohortPeriods(wards, source, timezone)
+  periods <- buildCohortPeriods(wards, source, timezone)
   prepared <- runCohortStep("Link known INTERPOLAR contacts", prepareCohortDescription())
   if (length(aliases)) {
     contacts <- prepared$known_ip_contacts
@@ -83,9 +83,10 @@ createCohortDescription <- function(source = "regular") {
   }
   diagnostic_dir <- metrics_dir
   prepared$known_ip_contacts <- retainLinkedCohortContacts(prepared$known_ip_contacts, diagnostic_dir)
-  prepared$meda_diagnostic_dir <- diagnostic_dir
+  prepared$diagnostic_dir <- diagnostic_dir
+  prepared$source <- source
+  prepared$periods <- periods
   if (source == "broad_consent") {
-    prepared$diagnostic_dir <- diagnostic_dir
     prepared$known_ip_contacts <- retainCohortContactsWithHospitalCase(
       prepared$known_ip_contacts, prepared$encounters, diagnostic_dir, timezone
     )

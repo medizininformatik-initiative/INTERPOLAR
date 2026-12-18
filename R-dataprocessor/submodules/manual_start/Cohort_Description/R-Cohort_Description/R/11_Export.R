@@ -89,7 +89,10 @@ calculateCohortCells <- function(cases, specification) {
     if (spec$gender_group > 0) selected <- selected & cases$gender %in% genders[spec$gender_group + 1L]
     values <- NULL
     mrp_total <- row %in% 369:372
-    if (row %in% c(6, 7)) {
+    if (!nrow(cases)) {
+      # An entirely excluded source has no clinical feature columns.
+      values <- logical()
+    } else if (row %in% c(6, 7)) {
       values <- rep(TRUE, nrow(cases))
       if (row == 7) selected <- !duplicated(cases$patient_id)
     } else if (row %in% c(9, 10, 12, 13)) {

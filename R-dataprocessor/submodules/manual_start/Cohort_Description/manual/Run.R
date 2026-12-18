@@ -18,17 +18,38 @@ run <- function(script_path, args) {
   runManualSources(script_path, args, sources, publish)
 }
 
+# Only fixed filenames and the published directory layout belong in the global README.
+cohortSourceDescription <- function(source, diagnostic_dir) {
+  files <- c(
+    "overlapping_hospital_cases.csv" = "Zeitliche Überschneidungen von Krankenhausfällen und Ausschlussgründe",
+    "unlinked_station_contacts.csv" = "Stationskontakte ohne zugehörigen Encounter",
+    "ambiguous_first_medas.csv" = "Mehrere mögliche erste Medikationsanalysen",
+    "unavailable_hospital_cases.csv" = "Fehlende oder uneindeutige Zuordnung zum Krankenhausfall",
+    "unavailable_patients.csv" = "Krankenhausfälle ohne Patientendatensatz"
+  )
+  available <- files[file.exists(file.path(diagnostic_dir, names(files)))]
+  paste(c(
+    "enthält die Übersicht der Qualitätsprüfungen in cohort_quality.csv.",
+    "  Weitere Hinweise für das DIZ stehen im lokalen Diagnoseordner desselben Laufs.",
+    paste0("  outputLocal/dataprocessor/diagnostics/cohort_description/", source, "/"),
+    if (length(available)) paste0("  - ", names(available), " – ", available),
+    "  Die Diagnosedateien können Patienten- und Fall-IDs enthalten. Bitte nur am Standort verwenden."
+  ), collapse = "\n")
+}
+
 # Publish the completed sources together, with manifest paths relative to each source.
 publish <- function(module_dirs, sources, output_context) {
   member_directory <- file.path("reports", "cohort_description")
   cohort_dir <- file.path(module_dirs$global_dir, member_directory)
   source_dirs <- file.path(cohort_dir, sources)
-  for (source in sources) {
-    metrics <- file.path(module_dirs$local_dir, "diagnostics", "cohort_description", source, "cohort_run_metrics.csv")
+  descriptions <- vapply(sources, function(source) {
+    diagnostic_dir <- file.path(module_dirs$local_dir, "diagnostics", "cohort_description", source)
+    metrics <- file.path(diagnostic_dir, "cohort_run_metrics.csv")
     if (!file.exists(metrics) || !identical(data.table::fread(metrics, select = "status")$status, "completed")) {
       stop("Cannot archive an incomplete cohort source: ", source, call. = FALSE)
     }
-  }
+    cohortSourceDescription(source, diagnostic_dir)
+  }, character(1))
 
   renderer <- new.env(parent = baseenv())
   assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
@@ -43,8 +64,11 @@ publish <- function(module_dirs, sources, output_context) {
   tables <- renderer$singleCohortTables(run, context, delivery)
   html <- publishManualCsvOutput(
     module_dirs, basename(project), output_context, member_directory, c(cohort$members, rule_path),
-    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path, rules = rules, tables = tables, context = context),
-    obsolete_files = file.path(cohort_dir, "Kohortenbeschreibung.txt")
+    render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path,
+      rules = rules, tables = tables, context = context, exclusions = cohort$exclusions
+    ),
+    obsolete_files = file.path(cohort_dir, "Kohortenbeschreibung.txt"),
+    descriptions = stats::setNames(descriptions, paste0(sources, "/"))
   )
   renderer$writeSingleCohortWorkbook(tables, context, html)
   invisible(html)

@@ -98,7 +98,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
       "Patient", c("pat_id", "pat_birthdate", "pat_gender", "pat_deceaseddatetime"),
       unique(first$patient_id)
     )
-    if (!is.null(prepared$diagnostic_dir)) {
+    if (identical(prepared$source, "broad_consent")) {
       missing_patient <- first[!patient_id %in% patients$pat_id]
       data.table::fwrite(
         missing_patient[, .(patient_id, case_id, encounter_id)],
@@ -110,6 +110,44 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     }
     cases <- buildCohortCases(first, contacts, prepared$encounters, patients, timezone)
   })
+  runCohortStep("Check overlapping hospital stays and count previous admissions", {
+    # One read per source for both the overlap check and the IMP-only history metric.
+    history <- getResourcesFromDB(
+      "Encounter", c("enc_id", "enc_patient_ref", "enc_period_start", "enc_period_end", "enc_class_code"),
+      unique(cases$patient_id),
+      status_exclusion = cohortExcludedEncounterStatuses(),
+      additional_conditions = c(
+        "enc_type_system = 'http://fhir.de/CodeSystem/Kontaktebene'",
+        "enc_type_code = 'einrichtungskontakt'", "enc_class_code IN ('IMP', 'SS')"
+      )
+    )
+    history[, patient_id := etlutils::fhirdataExtractIDs(enc_patient_ref, unique = FALSE)]
+    screening <- screenCohortOverlaps(
+      cases, history, prepared$periods, timezone, prepared$diagnostic_dir
+    )
+    cases <- screening$cases
+    history <- unique(history[enc_class_code == "IMP", .(patient_id, enc_id, start_datetime = enc_period_start)])
+    windows <- cases[, .(patient_id, ip_start, case_id, case_row = .I)]
+    previous <- history[windows,
+      on = .(patient_id, start_datetime <= ip_start),
+      nomatch = NULL, allow.cartesian = TRUE, .(case_row = i.case_row, current_case = i.case_id, enc_id)
+    ]
+    previous <- previous[enc_id != current_case, .(n = data.table::uniqueN(enc_id)), by = case_row]
+    cases[, m360 := 0L]
+    cases[previous$case_row, m360 := previous$n]
+  })
+  case_quality <- data.table::data.table(
+    check = c(
+      "known_ip_contacts", "cases_before_eligibility", "cases_missing_hospital_start",
+      "cases_missing_hospital_end", "cases_missing_age"
+    ),
+    count = c(
+      data.table::uniqueN(contacts, by = c("patient_id", "encounter_id")), nrow(cases),
+      sum(is.na(cases$hospital_start)), sum(is.na(cases$hospital_end)), sum(is.na(cases$age))
+    )
+  )
+  quality <- data.table::rbindlist(list(screening$quality, case_quality))
+  if (!nrow(cases)) return(list(cases = cases, quality = quality))
   runCohortStep("Load and evaluate medication analyses and manual MRPs", {
     record_ids <- unique(dataprocessor::loadExistingRecordIDsFromDB(unique(cases$patient_id)))
     data.table::setnames(record_ids, "pat_id", "patient_id")
@@ -123,6 +161,7 @@ loadCohortAnalysisData <- function(prepared, timezone) {
       "SELECT DISTINCT record_id, fall_id AS fall_meda_id, fall_fhir_enc_id AS case_id FROM v_fall_fe_last_version",
       lock_id = "Cohort Description: MedA case links"
     )
+    case_links <- case_links[record_id %in% record_ids$record_id]
     if (anyDuplicated(case_links, by = c("record_id", "fall_meda_id")))
       stop("Ambiguous MedA hospital-case links.")
     analyses <- merge(analyses, case_links, by = c("record_id", "fall_meda_id"), sort = FALSE)
@@ -137,32 +176,8 @@ loadCohortAnalysisData <- function(prepared, timezone) {
     cases <- calculateCohortMedAFeatures(
       cases, analyses, contacts, validations,
       loadCohortAlgorithmicReviews(record_ids),
-      diagnostic_dir = prepared$meda_diagnostic_dir
+      diagnostic_dir = prepared$diagnostic_dir
     )
-  })
-  runCohortStep("Load and count historical hospital cases", {
-    # Historical hospital admissions are fetched once for all patients, not once per case.
-    history <- getResourcesFromDB("Encounter", c("enc_id", "enc_patient_ref", "enc_period_start"),
-      unique(cases$patient_id),
-      status_exclusion = cohortExcludedEncounterStatuses(),
-      additional_conditions = c(
-        "enc_type_system = 'http://fhir.de/CodeSystem/Kontaktebene'",
-        "enc_type_code = 'einrichtungskontakt'", "enc_class_code = 'IMP'"
-      )
-    )
-    history[, `:=`(
-      patient_id = etlutils::fhirdataExtractIDs(enc_patient_ref, unique = FALSE),
-      start_datetime = enc_period_start
-    )]
-    history <- unique(history[, .(patient_id, enc_id, start_datetime)])
-    windows <- cases[, .(patient_id, ip_start, case_id, case_row = .I)]
-    previous <- history[windows,
-      on = .(patient_id, start_datetime <= ip_start),
-      nomatch = NULL, allow.cartesian = TRUE, .(case_row = i.case_row, current_case = i.case_id, enc_id)
-    ]
-    previous <- previous[enc_id != current_case, .(n = data.table::uniqueN(enc_id)), by = case_row]
-    cases[, m360 := 0L]
-    cases[previous$case_row, m360 := previous$n]
   })
   patient_ids <- unique(cases$patient_id)
   runCohortStep("Load diagnoses and validate ICD catalogue membership", {
@@ -194,15 +209,12 @@ loadCohortAnalysisData <- function(prepared, timezone) {
   cases <- runCohortStep("Compare first MedA with first operation start", {
     calculateCohortOperationTiming(cases, ops$procedures)
   })
-  quality <- data.table::data.table(
+  resource_quality <- data.table::data.table(
     check = c(
-      "known_ip_contacts", "cases_before_eligibility", "cases_missing_hospital_start",
-      "cases_missing_hospital_end", "cases_missing_age", "ops_catalogue_approximated",
-      "ops_catalogue_unresolved", "icd_catalogue_approximated", "icd_catalogue_unresolved", "observations_missing_event_start", "diagnoses_missing_event_start"
+      "ops_catalogue_approximated", "ops_catalogue_unresolved", "icd_catalogue_approximated",
+      "icd_catalogue_unresolved", "observations_missing_event_start", "diagnoses_missing_event_start"
     ),
     count = c(
-      data.table::uniqueN(contacts, by = c("patient_id", "encounter_id")), nrow(cases),
-      sum(is.na(cases$hospital_start)), sum(is.na(cases$hospital_end)), sum(is.na(cases$age)),
       sum(ops$procedures$ops_year_approximated), sum(is.na(ops$procedures$ops_catalogue_year)),
       sum(diagnoses$icd_year_approximated), sum(is.na(diagnoses$icd_catalogue_year)),
       sum(is.na(observations$start_datetime)), sum(is.na(diagnoses$start_datetime))
@@ -213,6 +225,6 @@ loadCohortAnalysisData <- function(prepared, timezone) {
       "Calculate clinical case features",
       calculateCohortCodeFeatures(cases, diagnoses, medications, observations, ops$procedures)
     ),
-    quality = quality
+    quality = data.table::rbindlist(list(quality, resource_quality))
   )
 }
