@@ -62,5 +62,5 @@ test_that("full-length diagnoses use annual leaves while other ICD metrics retai
   expect_false(is.na(result[patient_id == "p"]$m76))
   expect_true(is.na(result[patient_id == "q"]$m65))
   expect_true(result[patient_id == "q"]$m69)
-  expect_true(is.na(result[patient_id == "missing"]$m65))
+  expect_false(result[patient_id == "missing"]$m65)
 })

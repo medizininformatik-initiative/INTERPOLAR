@@ -16,7 +16,7 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   expect_true(p$has_qualifying_manual_mrp)
   expect_equal(cases[patient_id == "q"]$m76, 0)
   missing <- cases[patient_id == "missing"]
-  expect_true(is.na(missing$m65))
+  expect_false(missing$m65)
   expect_true(is.na(missing$m76))
   expect_false(missing$m291)
   expect_equal(missing$m339, 0)

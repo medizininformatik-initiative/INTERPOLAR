@@ -93,10 +93,15 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     result[valid] <- seq_len(nrow(cases))[valid] %in% events$case_row[which(selected)]
     result
   }
+  # Check before syntax filtering: a malformed code is recorded but cannot establish terminal status.
+  codeRecorded <- function(events, end_column) {
+    coverage(events, !is.na(events$code) & nzchar(trimws(events$code)), end_column)
+  }
   icd <- matchCohortEvents(cases, diagnoses, "hospital_end")
+  icd_recorded <- codeRecorded(icd, "hospital_end")
   icd <- icd[!is.na(code) & grepl("^[A-Z][0-9]{2}([.][0-9A-Z]{1,2})?[!+*]?$", code)]
   full <- count(icd, icd$icd_terminal %in% TRUE, !is.na(icd$icd_terminal))
-  put(65, full > 0)
+  put(65, data.table::fifelse(icd_recorded, full > 0, FALSE))
   put(67, zeroIfAbsent(full))
   truncated <- data.table::copy(icd)
   truncated[, code := substr(code, 1, 3)]
@@ -179,19 +184,25 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   }
   ops <- matchCohortEvents(cases, procedures, "code_cutoff")
   ops[, code := proc_code_code]
+  ops_recorded <- codeRecorded(ops, "code_cutoff")
   ops <- ops[!is.na(code) & grepl("^[135689]-[0-9a-z]{3}([.][0-9a-z]+)?$", code)]
+  # All chapters share the same denominator. Only the positive matches depend on the chapter.
+  terminalOps <- function(selected) {
+    hits <- count(ops, selected & ops$ops_terminal, !is.na(ops$ops_terminal))
+    data.table::fifelse(ops_recorded, hits > 0, FALSE)
+  }
   put(291, coverage(ops, rep(TRUE, nrow(ops)), "code_cutoff"))
-  put(293, count(ops, ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
+  put(293, terminalOps(TRUE))
   for (i in seq_along(c("1", "3", "5", "8", "9"))) {
     selected <- startsWith(ops$code, c("1", "3", "5", "8", "9")[i])
     put(297 + (i - 1) * 5, coverage(ops, selected, "code_cutoff"))
-    put(299 + (i - 1) * 5, count(ops, selected & ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
+    put(299 + (i - 1) * 5, terminalOps(selected))
   }
   for (row in c(322, 324)) {
     prefixes <- if (row == 322) c("8-853", "8-854", "8-855", "8-857", "8-85a")
     else c("8-015.y", "8-017", "8-125", "5-450.3", "5-431.2")
     selected <- Reduce(`|`, lapply(prefixes, function(prefix) startsWith(ops$code, prefix)))
-    put(row, count(ops, selected) > 0)
+    put(row, coverage(ops, selected, "code_cutoff"))
   }
   cases
 }

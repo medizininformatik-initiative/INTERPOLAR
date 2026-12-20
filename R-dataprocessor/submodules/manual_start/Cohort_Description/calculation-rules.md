@@ -73,6 +73,23 @@ overlapped the INTERPOLAR case and are outside the flowchart counts.
 `uncertain` flags unassessable intervals. `otherwise_fas1` identifies excluded
 cases that would otherwise qualify.
 
+## Terminal ICD and OPS codes, dialysis and enteral nutrition
+
+Assess ICD diagnoses during the hospital stay and OPS procedures from
+hospital admission through the first qualifying MedA or the three-day cutoff.
+For each question, a missing boundary or an end before the start counts as
+missing. With a known window, no code counts as no.
+
+For terminal status, count a case with recorded codes as missing if none
+can be assessed. A blank field is not a recorded code. A malformed code
+cannot establish terminal status. One assessable code suffices for N.
+All OPS chapters use the same N. For each chapter, count a case in n once
+if it has at least one terminal code in that chapter.
+
+For dialysis and enteral nutrition, include every case with a known window
+in N. A matching OPS prefix suffices for a yes even if the catalogue year
+is unknown. Count all other cases in N as no.
+
 ## eGFR presence
 
 Assess each time window separately. Count a case as missing only if either
