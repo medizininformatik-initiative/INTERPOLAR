@@ -38,14 +38,6 @@ Zum Auslassen einzelner Analysen die entsprechenden Zeilen mit `#` auskommentier
 
 4. **Ergebnisse abgeben.** Die ZIP-Dateien dieses Laufs aus `outputGlobal/dataprocessor/` in die Nextcloud hochladen. Die Dateien eines Laufs tragen denselben Zeitstempel. Mit der Standardauswahl und beiden Snapshots entstehen fünf ZIPs, davon zwei für die Datenqualitätsanalyse. Die Dateien unter `outputLocal/` bleiben am Standort.
 
-### Weitere Hinweise
-
-**Standortkonfiguration.** Der Batch verwendet die vorhandenen Einstellungen des Data Processors. In `R-dataprocessor/dataprocessor_config.toml` sind das Standortkürzel (`SITE_CODE`) und je Station in `PHASES_WARD_*` die Felder `ward_name`, `department`, `ward_type`, `phase_a_start`, `phase_b_start` und `phase_b_end` hinterlegt. Die Zugangsdaten stammen aus der bestehenden Datenbankkonfiguration. `INPUT_REPO_PATH` verweist auf das WP7-Eingaberepository.
-
-**Laufstatus.** Jedes ZIP enthält den Status der Analyse in `run_summary.csv`. Schlägt ein Submodul fehl, läuft der Batch mit den übrigen bis zum Ende und meldet den Fehler. Das fehlgeschlagene Submodul anschließend mit korrigierter Modulkonfiguration einzeln starten. Alternativ die erfolgreichen Analysen in `batch.toml` auskommentieren und den Batch erneut starten. Die Logs liegen unter `outputLocal/dataprocessor/`.
-
-Die [Übersicht der Submodule](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt die Anleitungen für einzelne Analysen.
-
 ### Plattenplatz und Laufzeit lokal messen
 
 Für einen Messlauf mit der lokalen PostgreSQL-Kopie den konfigurierten Batch aus dem INTERPOLAR-Hauptverzeichnis starten:
@@ -55,3 +47,13 @@ Für einen Messlauf mit der lokalen PostgreSQL-Kopie den konfigurierten Batch au
 ```
 
 Der Aufruf benötigt Python 3 auf dem Docker-Rechner, das vorbereitete R-Image und den laufenden Compose-Dienst `cds_hub`. Das Skript prüft die Messzugriffe und startet den Batch in einem internen Netz mit der Datenbank. Unter `outputLocal/dataprocessor/batch-messung/<Lauf>/` liegen die Messreihe und in `analyse/` sämtliche Batchausgaben. Nur `batch-messbericht.csv` ist zur manuellen Freigabe vorgesehen. Er enthält Laufzeiten, die gleichzeitig gemessene Platzbelegung an der temporären Spitze und die Zeitpunkte mit dem geringsten freien Platz. PostgreSQL-Werte gelten für die gesamte lokale Instanz. Für den Vergleich andere Jobs auf dem Rechner pausieren.
+
+Bei einem Messabbruch enthält `batch-messbericht.csv` die bisher gemessenen Werte. Die Spalte `batch_exit` kennzeichnet diesen Teilbericht mit `-1`.
+
+### Weitere Hinweise
+
+**Standortkonfiguration.** Der Batch verwendet die vorhandenen Einstellungen des Data Processors. In `R-dataprocessor/dataprocessor_config.toml` sind das Standortkürzel (`SITE_CODE`) und je Station in `PHASES_WARD_*` die Felder `ward_name`, `department`, `ward_type`, `phase_a_start`, `phase_b_start` und `phase_b_end` hinterlegt. Die Zugangsdaten stammen aus der bestehenden Datenbankkonfiguration. `INPUT_REPO_PATH` verweist auf das WP7-Eingaberepository.
+
+**Laufstatus.** Jedes ZIP enthält den Status der Analyse in `run_summary.csv`. Schlägt ein Submodul fehl, läuft der Batch mit den übrigen bis zum Ende und meldet den Fehler. Das fehlgeschlagene Submodul anschließend mit korrigierter Modulkonfiguration einzeln starten. Alternativ die erfolgreichen Analysen in `batch.toml` auskommentieren und den Batch erneut starten. Die Logs liegen unter `outputLocal/dataprocessor/`.
+
+Die [Übersicht der Submodule](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt die Anleitungen für einzelne Analysen.

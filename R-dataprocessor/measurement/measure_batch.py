@@ -36,7 +36,7 @@ SAMPLE_ERRORS = {
     42: "PostgreSQL-Statistiken nicht lesbar. Lokale psql-Anmeldung im cds_hub-Container prüfen und dem Messkonto Zugriff auf pg_stat_database, pg_database_size und pg_ls_waldir geben.",
     43: "PostgreSQL-Temporärdateien nicht lesbar. Der Standortbetrieb muss dem Docker-Messprozess Lese- und Verzeichniszugriff auf PGDATA/base und alle PostgreSQL-Tablespaces geben.",
     44: "Freier PostgreSQL-Platz nicht messbar. Tablespace- und WAL-Mounts auf dem Datenbankrechner prüfen und für stat und df zugänglich machen.",
-    45: "Batchdateien nicht lesbar. Dem R-Container Lese- und Verzeichniszugriff auf die lokalen Ausgabe- und Temp-Ordner geben.",
+    45: "Dateigrößen nach vier Versuchen nicht messbar. Bitte Docker-Dateifreigabe und Leserechte für die Ordner local, global und tmp unter analyse/ prüfen.",
 }
 
 
@@ -167,10 +167,22 @@ def measure(run, db, worker, pool):
             # PostgreSQL may publish the last backend's cumulative stats late.
             time.sleep(1)
             record(time.time(), sample(pool, db, worker, run))
-        finally:
+        except (CheckError, OSError, KeyboardInterrupt):
+            end = time.time()
             if proc.poll() is None:
                 proc.terminate()
                 proc.wait()
+            watcher.join(timeout=2)
+            # Every complete sample has already been flushed. On Windows close
+            # the writer before reopening the time series for the partial report.
+            stream.close()
+            try:
+                write_report(run, begin, end, list(starts), -1)
+                print("Teilbericht bis zum Abbruch:", run / "batch-messbericht.csv", flush=True)
+            except (OSError, ValueError, csv.Error, KeyError) as error:
+                print("Teilbericht konnte nicht gespeichert werden. Messreihe lokal prüfen.",
+                      type(error).__name__, file=sys.stderr)
+            raise
     write_report(run, begin, end, starts, proc.returncode)
     if proc.returncode:
         raise CheckError("Batch fehlgeschlagen. Lokale Logs unter analyse/ prüfen; der Bericht ist als unvollständig markiert.")
