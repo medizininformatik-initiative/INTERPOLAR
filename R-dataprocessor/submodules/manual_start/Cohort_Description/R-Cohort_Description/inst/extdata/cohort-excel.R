@@ -49,15 +49,24 @@ cohortTemplateUpdates <- function(workbook, totals, medians) {
     "Proportion (95% CI) [unweighted]", "Proportion (95% CI) [weighted]",
     "Median (95% CI) [weighted]", "Mean (95% CI) [weighted]"
   ))) stop("Abweichende Spalten in Blatt 3")
-  label <- paste(totals$source[1], totals$phase[1], totals$fas[1], sep = " · ")
-  if ("K_expected" %in% names(totals)) label <- paste(label, "·", max(totals$K), "von", max(totals$K_expected), "Standorten, je Merkmal siehe Gesamtkohorte")
+  selection <- if (nrow(totals)) totals else medians
+  label <- paste(selection$source[1], selection$phase[1], selection$fas[1], sep = " · ")
+  if (nrow(medians)) label <- paste(label, "·", medians$input_version[1], "· Median zur Prüfung")
+  if (nrow(totals) && "K_expected" %in% names(totals)) label <- paste(label, "·", max(totals$K), "von", max(totals$K_expected), "Standorten, je Merkmal siehe Gesamtkohorte")
   updates <- list(data.frame(cell = "E1", type = "text", value = label))
-  rows <- target[match(totals$compact_row, source)]
+  # A ward median needs no site-level total. Join the two outputs by expanded row.
+  values <- data.table::data.table()
+  if (nrow(totals)) values <- totals[, .(excel_row, compact_row, subgroup, missing, N, n, proportion)]
+  if (nrow(medians)) {
+    pooled <- unique(medians[, .(excel_row, compact_row, subgroup, estimate_ci)])
+    values <- if (!nrow(values)) pooled else merge(values, pooled, by = c("excel_row", "compact_row", "subgroup"), all = TRUE)
+  }
+  rows <- target[match(values$compact_row, source)]
   placeholders <- which(startsWith(trimws(compact[, 1]), "[…]"))
-  blocks <- (totals$compact_row + 1L) %in% placeholders
+  blocks <- (values$compact_row + 1L) %in% placeholders
   # Each placeholder represents an entire expanded subgroup block.
   # Only the unstratified result fits in its single row.
-  rows[blocks & nzchar(totals$subgroup)] <- NA_integer_
+  rows[blocks & nzchar(values$subgroup)] <- NA_integer_
   rows[blocks] <- rows[blocks] + 1L
   for (i in which(!is.na(rows))) {
     row <- rows[i]
@@ -66,31 +75,32 @@ cohortTemplateUpdates <- function(workbook, totals, medians) {
       updates[[length(updates) + 1L]] <<- data.frame(cell = paste0(LETTERS[column], row), type = type, value = as.character(value))
     }
     # Do not silently interpret an unavailable or suppressed aggregate as zero.
-    add(5, totals$missing[i])
-    add(6, totals$N[i])
-    add(7, totals$n[i])
-    if (is.finite(totals$proportion[i])) add(8, sprintf("%.6g %% (KI offen)", 100 * totals$proportion[i]), "text")
-    if ("excel_row" %in% names(medians)) {
-      result <- medians[excel_row == totals$excel_row[i]][1]
-      if (isTRUE(result$K > 1L)) {
-        add(10, sprintf("%.6g [%.6g; %.6g] · %s", result$location, result$lower, result$upper, result$status), "text")
-      }
+    if (nrow(totals)) {
+      add(5, values$missing[i])
+      add(6, values$N[i])
+      add(7, values$n[i])
+      if (is.finite(values$proportion[i])) add(8, sprintf("%.6g %% (KI offen)", 100 * values$proportion[i]), "text")
     }
+    if (nrow(medians)) add(10, values$estimate_ci[i], "text")
   }
   data.table::rbindlist(updates)
 }
 
 writeCohortTemplates <- function(tables, assets, target, prefix = "") {
   totals <- tables$Gesamtkohorte
-  if (!"source" %in% names(totals)) return(invisible(NULL))
-  groups <- unique(totals[, .(source, phase, fas)])
-  workbook <- selectCohortTemplate(assets)
+  medians <- tables$SAP_Medianen_MA
+  keys <- c("source", "phase", "fas", "input_version")
+  if ("source" %in% names(medians)) medians <- medians[!is.na(estimate_ci)]
+  total_groups <- if ("source" %in% names(totals)) unique(totals[, ..keys])
+  median_groups <- if ("source" %in% names(medians)) unique(medians[, ..keys])
+  groups <- unique(data.table::rbindlist(list(total_groups, median_groups)))
   for (i in seq_len(nrow(groups))) {
     key <- groups[i]
-    subset <- totals[key, on = names(key)]
-    medians <- tables$SAP_Medianen_MA
-    if ("source" %in% names(medians)) medians <- medians[key, on = names(key)]
-    updates <- cohortTemplateUpdates(workbook, subset, medians)
+    workbook <- if (key$input_version == "2.3.0") file.path(assets, cohortTemplates[["released"]]) else selectCohortTemplate(assets)
+    subset <- if (NROW(total_groups)) totals[key, on = keys, nomatch = NULL] else data.table::data.table()
+    pooled <- if (NROW(median_groups)) medians[key, on = keys, nomatch = NULL] else data.table::data.table()
+    updates <- cohortTemplateUpdates(workbook, subset, pooled)
+    if (key$input_version == "2.4.0") key[, input_version := NULL]
     name <- gsub("[^A-Za-z0-9.-]", "_", paste(unlist(key), collapse = "_"))
     fillCohortTemplate(workbook, updates, file.path(target, paste0(prefix, "Population_", name, ".xlsx")), assets)
   }

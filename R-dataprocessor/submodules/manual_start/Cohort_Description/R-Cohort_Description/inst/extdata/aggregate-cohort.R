@@ -1,9 +1,17 @@
 #!/usr/bin/env Rscript
 
-# A ward manifest without release metadata is a comparison-only delivery.
-# A site total requires level=site, release_status=approved, version fields
-# and the same archived counting rules as the released template. Never infer approval from a path.
-# Median variance is an optional additional aggregate per row, not a local CI.
+# The 2.3.0 exporter shipped V19. The digest covers count_rules.json from
+# v2.3.0's loadCohortRules(), parsed and re-encoded to ignore JSON whitespace.
+releasedCohortRules <- function(archived) {
+  if (!identical(archived$template, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")) return(FALSE)
+  rules <- as.character(jsonlite::toJSON(archived, auto_unbox = TRUE))
+  identical(
+    digest::digest(rules, algo = "sha256", serialize = FALSE),
+    "e0d9602b98e5bd53a60d763c0a097aac099fda7a8a9465e6dbd4d7919a8f86be"
+  )
+}
+
+# Ward reports supply medians. Only approved site totals supply other pooled statistics.
 readCohortDelivery <- function(run, template, rules) {
   pattern <- "^(count_rules[.]json|(regular|broad_consent)/[^/]+[.]csv)$"
   archive_hash <- if (dir.exists(run$archive)) NA_character_ else digest::digest(file = run$archive, algo = "sha256")
@@ -13,6 +21,7 @@ readCohortDelivery <- function(run, template, rules) {
     checksum <- file.exists(file.path(directory, "SHA256SUMS"))
     archived <- if ("count_rules.json" %in% members) jsonlite::read_json(file.path(directory, "count_rules.json"))
     compatible <- identical(archived, rules)
+    released <- releasedCohortRules(archived)
     pieces <- list()
     for (manifest in manifests) {
       root <- dirname(manifest)
@@ -24,6 +33,7 @@ readCohortDelivery <- function(run, template, rules) {
       ) {
         stop("Manifest unvollständig oder mehrdeutig")
       }
+      native <- !any(c("level", "release_status") %in% names(index))
       metadata <- c("level", "release_status", "cutoff", "data_version", "config_version", "analysis_version")
       for (key in setdiff(metadata, names(index))) index[, (key) := ""]
       for (i in seq_len(nrow(index))) {
@@ -37,23 +47,22 @@ readCohortDelivery <- function(run, template, rules) {
           "Median", "Q1", "Q3", "Mean", "SD", "Minimum", "Maximum"
         )
         if (!all(columns %in% names(table))) stop("Unvollständige Spalten: ", member)
-        extra <- c("bootstrap_variance", "bootstrap_valid", "method_status")
-        for (key in setdiff(extra, names(table))) table[, (key) := ""]
-        fields <- c(columns, extra)
-        table <- table[, ..fields]
+        table <- table[, ..columns]
         table[, excel_row := .I + 4L]
         labels <- trimws(table$Characteristic)
-        # Older deliveries can still be displayed by ward. Only matching
-        # counting rules qualify for aggregation, even if the rows align.
-        if (
-          !identical(labels, trimws(template$label[-(1:4)])) &&
-          (compatible || !identical(labels, trimws(template$previous_label[-(1:4)])))
-        ) {
+        current_layout <- identical(labels, trimws(template$label[-(1:4)]))
+        released_layout <- identical(labels, trimws(template$previous_label[-(1:4)]))
+        if (!current_layout && (compatible || !released_layout)) {
           stop("Merkmalsraster weicht von der Vorlage ab")
         }
+        legacy <- released && released_layout
         table <- table[template[metric > 0L], on = "excel_row", nomatch = NULL]
         table[, reported := Reduce(`|`, lapply(.SD, function(x) !is.na(x) & nzchar(x))), .SDcols = columns[-1L]]
         for (key in c(required, metadata)) data.table::set(table, j = key, value = entry[[key]])
+        if (native) table[, level := "ward"]
+        table[, input_version := if (legacy || (compatible && identical(rules$template, cohortTemplates[["released"]]))) {
+          "2.3.0"
+        } else if (compatible) "2.4.0" else ""]
         table[, site := run$group]
         table[, delivery_hash := archive_hash]
         table[, archive := run$path]
@@ -64,13 +73,15 @@ readCohortDelivery <- function(run, template, rules) {
         }, logical(1))), nrow(table))
         table[, status := data.table::fcase(
           !phase %in% c("BS", "CRS A", "CRS B", "CRS-A", "CRS-B", "RES", "TRS") | !fas %in% c("FAS 1", "FAS 2.1", "FAS 2.2", "FAS 3", "FAS 4", "FAS 4.1", "FAS 4.2"), "Außerhalb des Analyseumfangs",
-          !level %in% "site", "Stationswert – kein Standortgesamtwert",
-          !release_status %in% "approved", "Freigabe fehlt",
+          !level %in% c("ward", "site"), "Unbekannte Auswertungsebene",
+          !native & !release_status %in% "approved", "Freigabe fehlt",
           !definition_status %in% "agreed", "Definition nicht bestätigt",
-          !complete_metadata, "Versions- oder Zeitangabe fehlt",
+          level == "site" & !complete_metadata, "Versions- oder Zeitangabe fehlt",
           rep(!checksum, .N), "Prüfsumme fehlt",
-          rep(!compatible, .N), "Zählregeln fehlen oder weichen ab",
+          input_version == "" | (level == "site" & !compatible), "Zählregeln fehlen oder weichen ab",
           !reported, "Merkmal nicht geliefert",
+          level == "ward" & (is.na(ward) | !nzchar(trimws(ward))), "Station fehlt",
+          level == "ward", "Stationswert",
           (is.finite(cohortCount(n)) & is.finite(cohortCount(N)) & nzchar(get("Proportion (estimate)")) & cohortCount(n) > cohortCount(N)), "Zähler größer als Nenner",
           default = "verwendbar"
         )]
@@ -132,7 +143,7 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     )
   })
   comparison <- data.table::rbindlist(rows)
-  keys <- c("source", "phase", "fas", "excel_row", "metric", "compact_row", "subgroup", "Characteristic")
+  keys <- c("input_version", "source", "phase", "fas", "excel_row", "metric", "compact_row", "subgroup", "Characteristic")
   audit <- errors
   totals <- medians <- NULL
   if (nrow(comparison)) {
@@ -140,9 +151,12 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     comparison[, duplicated_site := FALSE]
     comparison[level == "site", duplicated_site := .N > 1L, by = c("site", keys)]
     comparison[duplicated_site == TRUE, status := "Mehrere Standortgesamtwerte"]
+    ward_key <- c("site", "level", "ward", keys)
+    duplicates <- duplicated(comparison, by = ward_key) | duplicated(comparison, by = ward_key, fromLast = TRUE)
+    comparison[level == "ward" & duplicates, status := "Mehrere Werte derselben Station"]
     audit[[length(audit) + 1L]] <- comparison[, .(
       site, archive, source, ward, phase, fas, excel_row, Characteristic, metric, subgroup, period,
-      cutoff, data_version, config_version, analysis_version, release_status, status
+      cutoff, data_version, config_version, analysis_version, input_version, release_status, status
     )]
     combinations <- unique(comparison[, .(source, phase, fas)])
     combinations <- combinations[rep(seq_len(.N), each = nrow(runs))]
@@ -163,8 +177,21 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
         paste(sub("\n.*", "", text[!is.na(text)]), collapse = " ")
       }, character(1))
       totals[, definition := definitions[as.character(compact_row)]]
-      numeric_rows <- eligible[expanded[["Median"]][excel_row] %in% "x"]
-      if (nrow(numeric_rows)) medians <- numeric_rows[, cohortMedianContributions(.SD), by = keys]
+    }
+    numeric_rows <- comparison[status == "Stationswert" & expanded[["Median"]][excel_row] %in% "x"]
+    if (nrow(numeric_rows)) {
+      medians <- cohortMedianContributions(numeric_rows, keys)
+      data.table::setorder(medians, input_version, source, phase, fas, excel_row, site, ward)
+      # Use the same section path as the viewer for rows labelled "Overall".
+      if (length(context$sections)) {
+        previous <- attr(context$sections, "previous")
+        medians[, Characteristic := {
+          row <- as.character(excel_row)
+          path <- if (input_version == "2.3.0") previous[[row]]
+          if (!length(path)) path <- context$sections[[row]]
+          if (length(path)) paste(path, collapse = " · ") else Characteristic[1L]
+        }, by = .(input_version, excel_row)]
+      }
     }
   }
   empty <- data.frame(Status = "Keine geeigneten freigegebenen Standortgesamtwerte")
@@ -172,7 +199,7 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     Lieferumfang_Pruefung = data.table::rbindlist(audit, fill = TRUE),
     Standortvergleich = if (nrow(comparison)) comparison else empty,
     Gesamtkohorte = if (NROW(totals)) totals else empty,
-    SAP_Medianen_MA = if (NROW(medians)) medians else empty
+    SAP_Medianen_MA = if (NROW(medians)) medians else data.frame(Status = "Keine geeigneten Stationsmediane")
   )
 }
 

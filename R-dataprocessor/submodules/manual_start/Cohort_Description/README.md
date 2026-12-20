@@ -168,7 +168,13 @@ their inputs and combined reports go into the source folder. Rerunning the
 command replaces reports with the same name.
 
 The required R packages are `data.table`, `jsonlite`, `base64enc`, `digest`,
-`openxlsx` and `etlutils`. The viewer reads archived counting rules from
+`openxlsx` and `etlutils`. For the cross-site median analysis, also run once in R
+
+```r
+install.packages(c("metamedian", "metafor"))
+```
+
+The viewer reads archived counting rules from
 `count_rules.json`. If an older export lacks these rules, the count tooltips
 indicate this.
 
@@ -194,13 +200,17 @@ The default folder command creates `Standortvergleich.html` even for one site.
 - **Standortvergleich** shows the supplied values by site and ward.
 - **Gesamtkohorte** shows pooled results for approved site totals with matching
   definitions. Ward values alone support comparison.
-- **Metaanalyse** shows site medians, contributions, weights and uncertainty.
+- **Metaanalyse** shows the proposed combined median and 95% confidence
+  interval, each ward's weight and reasons for missing estimates. It uses
+  at least two sites with usable ward results per measure. Results from
+  2.3.0 and 2.4.0 are analysed separately. See the [calculation rules](calculation-rules.md#cross-site-medians).
 
 Use the filters and search box to find a study, FAS or characteristic.
 
 For each eligible source, study and FAS, the script fills sheet 3 of a copy of
 the selected workbook using LibreOffice with Java UNO and JDK 11 or later. An `x`
-marks an unfilled cell. See **Gesamtkohorte** for the full subgroup results.
+marks an unfilled cell. Column J contains the combined medians. See
+**Metaanalyse** for the full subgroup results.
 
 ### Maintain the cohort template
 

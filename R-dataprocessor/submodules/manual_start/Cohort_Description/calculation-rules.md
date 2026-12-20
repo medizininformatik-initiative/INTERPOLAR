@@ -73,6 +73,29 @@ overlapped the INTERPOLAR case and are outside the flowchart counts.
 `uncertain` flags unassessable intervals. `otherwise_fas1` identifies excluded
 cases that would otherwise qualify.
 
+## Cross-site medians
+
+The proposed analysis for sheet 3, column J is under review in
+[#1599](https://github.com/medizininformatik-initiative/INTERPOLAR/issues/1599#issuecomment-7886632622).
+For each export version, source, study, FAS and expanded row, use the
+evaluable N, Q1, median and Q3 of each analysis ward. Use the first folder
+level to identify sites. Keep site totals separate from ward contributions.
+
+Estimate standard errors with `metamedian::qe` (S2, `pool_studies = FALSE`).
+Use the squared standard errors as sampling variances in `metafor::rma.mv`
+with random intercepts for site and ward within site, REML and a 95% Wald
+interval. When each site contributes a single ward, only the combined
+variance is identifiable. Fit one random intercept per site. The displayed
+weights are the row sums of the model weight matrix in percent.
+The result estimates a common median from ward summaries. It cannot
+recover the exact median of the individual hospital cases.
+
+Contributions require an exact N of at least five and ordered quartiles
+with Q1 below Q3. Flag ties between the median and one quartile.
+Keep unusable contributions visible with their reason. Report a combined
+estimate only when at least two sites contribute. Dates use the local
+export's Excel day scale, with timestamps displayed in the project time zone.
+
 ## Multiple hospital admissions
 
 N includes all cases in the selected group. For each case, count the

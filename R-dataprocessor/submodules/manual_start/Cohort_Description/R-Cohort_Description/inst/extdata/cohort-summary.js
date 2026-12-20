@@ -13,9 +13,9 @@ if (report.tables) {
     source:'Datenquelle', phase:'Studie', fas:'FAS', excel_row:'Excel-Zeile', subgroup:'Untergruppe',
     K_expected:'Erwartete Standorte', K:'Beitragende Standorte', sites:'Standorte', missing:'Fehlend',
     proportion:'Anteil', mean:'Mittelwert', sd:'Standardabweichung', definition:'Definition',
-    median_value:'Standortmedian', variance:'Schätzvarianz', bootstrap_valid:'Gültige Ziehungen',
-    reason:'Beitrag', weight:'Gewicht', location:'Medianlage', tau2:'τ²',
-    lower:'95 %-KI unten', upper:'95 %-KI oben', method_status:'Methodenstatus',
+    input_version:'Ausleitung', se:'Standardfehler', wards:'Beitragende Stationen', estimate_ci:'Median [95 %-KI]',
+    reason:'Hinweis zur Station', weight:'Gewicht (%)', location:'Gemeinsamer Median',
+    lower:'95 %-KI unten', upper:'95 %-KI oben',
     count_status:'Fallzahl', mean_status:'Mittelwertstatus', sd_status:'SD-Status',
     proportion_status:'Anteilsstatus', quantiles_and_ci:'Quantile und KI', period:'Zeitraum',
     windows:'Zeiträume', versions:'Analyseversionen', cutoff:'Stichtag', release_status:'Freigabe',
@@ -28,7 +28,7 @@ if (report.tables) {
     single:['Einzelstandorte'],
     Standortvergleich:['Standortvergleich','Standort- und Stationswerte je Merkmal. Der direkte Zeilenvergleich steht unter Einzelstandorte zur Verfügung.'],
     Gesamtkohorte:['Gesamtkohorte','Nur freigegebene Standortgesamtwerte. Ein Strich kennzeichnet nicht verfügbare oder nicht anwendbare Angaben.'],
-    SAP_Medianen_MA:['Metaanalyse','Standortmediane und Gewichte je Merkmal. Die gemeinsame Medianlage ist kein Median aller Einzelfälle.'],
+    SAP_Medianen_MA:['Metaanalyse','Zur Prüfung durch die Biometrie · Der gemeinsame Schätzwert berücksichtigt die Zuordnung der Stationen zu Standorten. Er wird ab zwei auswertbaren Standorten je Ausleitung berechnet.'],
     Lieferumfang_Pruefung:['Lieferübersicht','Lieferstatus und Ausschlussgründe je Standort und Merkmal.']
   };
   let active, data, columns, matches, offset;
@@ -96,11 +96,14 @@ if (report.tables) {
         count.textContent = data.Status[0] + ' · Gründe siehe Lieferübersicht';
         return;
       }
-      const first = ['Characteristic','excel_row','subgroup','site','ward','K_expected','K','N','n','missing',
-        'proportion','mean','sd','median_value','weight','location','lower','upper','tau2','status','reason','source','phase','fas'];
+      const first = key === 'SAP_Medianen_MA'
+        ? ['Characteristic','excel_row','subgroup','input_version','estimate_ci','site','ward','N','Q1','Median','Q3','weight','reason','se','K','wards','status']
+        : ['Characteristic','excel_row','subgroup','site','ward','K_expected','K','N','n','missing',
+          'proportion','mean','sd','status','source','phase','fas'];
       columns = [...new Set([...first.filter(field => field in data), ...Object.keys(data)])];
+      if (key === 'SAP_Medianen_MA') columns = columns.filter(field => !['location','lower','upper'].includes(field));
       selections.clear();
-      for (const field of ['source','phase','fas','site','ward','status']) {
+      for (const field of ['input_version','source','phase','fas','site','ward','status']) {
         if (!data[field]) continue;
         const select = document.createElement('select');
         select.add(new Option('Alle', ''));

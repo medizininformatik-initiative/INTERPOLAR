@@ -1,26 +1,3 @@
-# Restricted likelihood for an intercept-only random-effects model. Compare
-# the boundary explicitly: optimize() only searches the open interval.
-medianMetaAnalysis <- function(medians, variances) {
-  k <- length(medians)
-  stopifnot(k == length(variances), k > 0L, all(is.finite(medians)))
-  if (k == 1L) return(list(location = medians, weights = 1, tau2 = NA_real_, lower = NA_real_, upper = NA_real_))
-  stopifnot(all(is.finite(variances) & variances > 0))
-  objective <- function(tau2) {
-    weights <- 1 / (variances + tau2)
-    location <- stats::weighted.mean(medians, weights)
-    sum(log(variances + tau2)) + log(sum(weights)) + sum(weights * (medians - location)^2)
-  }
-  limit <- max(diff(range(medians))^2, max(variances))
-  # Scale the search to retain precision for small variances.
-  fit <- stats::optimize(function(x) objective(limit * x), c(0, 1), tol = 1e-12)
-  tau2 <- if (objective(0) <= fit$objective) 0 else limit * fit$minimum
-  weights <- 1 / (variances + tau2)
-  location <- stats::weighted.mean(medians, weights)
-  q <- sum(weights * (medians - location)^2) / (k - 1L)
-  margin <- stats::qt(.975, k - 1L) * sqrt(max(1, q) / sum(weights))
-  list(location = location, weights = weights, tau2 = tau2, lower = location - margin, upper = location + margin)
-}
-
 poolCohortMoments <- function(size, average, deviation) {
   total <- sum(size)
   active <- size > 0
@@ -72,33 +49,135 @@ combineCohortRow <- function(contributions, expected, label = contributions$Char
     mean_status = if (is.finite(moments$mean)) "auswertbar" else "nicht berechnet",
     sd_status = if (is.finite(moments$sd)) "auswertbar" else "nicht berechnet",
     count_status = if (isTRUE(label == "Number of patients")) "Patientenzahl standortübergreifend nicht bestimmbar" else if (!is.finite(total)) "N fehlt oder ist maskiert" else if (!total) "Keine Fälle" else "auswertbar",
-    quantiles_and_ci = "nicht berechnet – Verfahren nicht verfügbar"
+    quantiles_and_ci = "Stationsmediane siehe Metaanalyse"
   )
 }
 
-cohortMedianContributions <- function(contributions) {
-  x <- data.table::copy(contributions)
-  x[, median_value := cohortNumber(Median)]
-  x[, variance := cohortNumber(bootstrap_variance)]
-  x[, reason := data.table::fcase(
-    !is.finite(median_value), "Median fehlt",
-    !is.finite(cohortCount(N)) | cohortCount(N) == 0, "N fehlt, ist maskiert oder null",
-    !is.finite(variance) | variance <= 0, "Schätzvarianz fehlt oder ist nicht positiv",
-    !is.finite(cohortCount(bootstrap_valid)) | cohortCount(bootstrap_valid) < 2, "Gültige Ziehungen fehlen",
-    method_status != "approved" | is.na(method_status), "Verfahren nicht bestätigt",
-    default = "verwendbar"
-  )]
-  usable <- which(x$reason == "verwendbar")
-  k <- length(usable)
-  x[, weight := NA_real_]
-  fit <- list(location = NA_real_, tau2 = NA_real_, lower = NA_real_, upper = NA_real_)
-  if (k) {
-    fit <- medianMetaAnalysis(x$median_value[usable], x$variance[usable])
-    x[usable, weight := fit$weights]
+# Estimate each distinct set of quartiles once. The same summary can recur in
+# different FAS or strata. A failed fit only affects that summary.
+cohortMedianSE <- function(q1, median, q3, size) {
+  warning_text <- ""
+  estimate <- tryCatch(withCallingHandlers(
+    metamedian::qe(q1.g1 = q1, med.g1 = median, q3.g1 = q3, n.g1 = size, pool_studies = FALSE),
+    warning = function(w) {
+      warning_text <<- conditionMessage(w)
+      invokeRestart("muffleWarning")
+    }
+  ), error = function(e) NULL)
+  if (is.null(estimate) || !isTRUE(is.finite(estimate$sei) & estimate$sei > 0)) {
+    return(list(NA_real_, "Standardfehler nicht schätzbar"))
   }
-  x[, .(site, N, median_value, variance, bootstrap_valid, method_status, reason, weight,
-    K = k,
-    location = fit$location, tau2 = fit$tau2, lower = fit$lower, upper = fit$upper,
-    status = c("nicht schätzbar", "nur Standortwert", "explorativ", "REML, modifiziertes Knapp-Hartung-KI")[min(k + 1L, 4L)]
+  if (q1 == median || median == q3) warning_text <- "zwei gleiche Quartilswerte"
+  if (nzchar(warning_text)) warning_text <- paste("QE-Warnung:", warning_text)
+  list(unname(estimate$sei), warning_text)
+}
+
+# With one ward per site the two random intercepts have identical design
+# matrices. Only their combined variance can be estimated.
+medianMetaAnalysis <- function(site, ward, medians, se) {
+  nested <- anyDuplicated(site) > 0L
+  model <- if (nested) ~ 1 | site / ward else ~ 1 | site
+  fit <- metafor::rma.mv(
+    yi = medians, V = se^2, random = model, data = data.frame(site, ward),
+    method = "REML", test = "z", level = 95
+  )
+  # With correlated estimates the GLS weights are row sums, not the diagonal.
+  list(
+    location = as.numeric(fit$b), lower = fit$ci.lb, upper = fit$ci.ub,
+    weight = unname(stats::weights(fit, type = "rowsum")),
+    status = if (nested) "REML · Station im Standort" else "REML · eine Station je Standort"
+  )
+}
+
+cohortMedianFit <- function(site, ward, medians, se) {
+  usable <- which(is.finite(se))
+  fit <- if (data.table::uniqueN(site[usable]) >= 2L) {
+    tryCatch(
+      medianMetaAnalysis(site[usable], ward[usable], medians[usable], se[usable]),
+      error = function(e) list(status = paste("Modell nicht schätzbar:", conditionMessage(e)))
+    )
+  } else {
+    list(status = "Weniger als zwei auswertbare Standorte")
+  }
+  weights <- rep(NA_real_, length(site))
+  if (is.null(fit$weight)) return(list(weights, NA_real_, NA_real_, NA_real_, fit$status))
+  weights[usable] <- fit$weight
+  list(weights, fit$location, fit$lower, fit$upper, fit$status)
+}
+
+# Undo writeCohortCsv's timestamp formatting on the same Excel day scale
+# used by calculateCohortCells. Only the four date metrics use this encoding.
+cohortMedianValue <- function(values, dates) {
+  result <- cohortNumber(values)
+  if (any(dates)) {
+    time <- as.POSIXct(values[dates], format = "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
+    result[dates] <- as.numeric(time) / 86400 + 25569
+  }
+  result
+}
+
+cohortMedianInterval <- function(location, lower, upper, dates) {
+  display <- function(value) {
+    result <- sprintf("%.6g", value)
+    if (any(dates)) {
+      time <- as.POSIXct(round((value[dates] - 25569) * 86400), origin = "1970-01-01", tz = "UTC")
+      result[dates] <- format(time, "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
+    }
+    result
+  }
+  result <- sprintf("%s [%s; %s]", display(location), display(lower), display(upper))
+  result[!is.finite(location) | !is.finite(lower) | !is.finite(upper)] <- NA_character_
+  result
+}
+
+# Only declared median rows enter this table. Keep the original N and
+# quartiles visible even when the station cannot contribute to a fit.
+cohortMedianContributions <- function(contributions, keys) {
+  fields <- c(keys, "site", "ward", "N", "Q1", "Median", "Q3")
+  x <- contributions[, ..fields]
+  x[, group_id := .GRP, by = keys]
+  dates <- x$metric %in% c(9L, 10L, 12L, 13L)
+  x[, `:=`(
+    size = cohortCount(N), q1 = cohortMedianValue(Q1, dates),
+    median_value = cohortMedianValue(Median, dates), q3 = cohortMedianValue(Q3, dates)
   )]
+  x[, reason := data.table::fcase(
+    N %in% "<5", "N ist maskiert",
+    !is.finite(size), "N fehlt oder ist ungültig",
+    size == 0, "Keine auswertbaren Fälle",
+    size < 5, "N ist kleiner als 5",
+    !is.finite(q1) | !is.finite(median_value) | !is.finite(q3), "Quartile fehlen oder sind nicht numerisch",
+    q1 > median_value | median_value > q3, "Quartile in falscher Reihenfolge",
+    q1 == q3, "Keine Streuung zwischen Q1 und Q3",
+    default = ""
+  )]
+  x[, `:=`(
+    se = NA_real_, weight = NA_real_, location = NA_real_, lower = NA_real_, upper = NA_real_,
+    status = "Weniger als zwei auswertbare Standorte"
+  )]
+  x[, possible := data.table::uniqueN(site[reason == ""]) >= 2L, by = group_id]
+  if (any(x$possible)) {
+    if (
+      !requireNamespace("metamedian", quietly = TRUE) || !requireNamespace("metafor", quietly = TRUE) ||
+      !"pool_studies" %in% names(formals(metamedian::qe))
+    ) {
+      x[possible == TRUE, status := "R-Pakete metamedian und metafor erforderlich"]
+      message("Für die Mediananalyse bitte metamedian und metafor installieren.")
+    } else {
+      x[possible & reason == "", c("se", "reason") := cohortMedianSE(q1, median_value, q3, size),
+        by = .(q1, median_value, q3, size)
+      ]
+      x[possible == TRUE, c("weight", "location", "lower", "upper", "status") :=
+        cohortMedianFit(site, ward, median_value, se), by = group_id]
+    }
+  }
+  x[, `:=`(
+    K = data.table::uniqueN(site[is.finite(weight)]), wards = sum(is.finite(weight)),
+    flagged = any(is.finite(weight) & nzchar(reason))
+  ), by = group_id]
+  x[, estimate_ci := cohortMedianInterval(location, lower, upper, dates)]
+  x[flagged & !is.na(estimate_ci), estimate_ci := paste(estimate_ci, "· QE-Warnung")]
+  x[is.finite(weight) & reason == "", reason := "Einbezogen"]
+  x[, c("group_id", "size", "q1", "median_value", "q3", "possible", "flagged") := NULL]
+  x
 }

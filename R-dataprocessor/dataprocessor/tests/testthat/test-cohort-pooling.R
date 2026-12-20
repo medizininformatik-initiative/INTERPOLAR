@@ -31,28 +31,89 @@ test_that("cohort pooling preserves distinct denominators and within/between var
   expect_error(env$combineCohortRow(rbind(x, x), 2))
 })
 
-test_that("median meta-analysis uses REML and modified Knapp-Hartung limits", {
-  env <- cohortPoolEnvironment()
-  one <- env$medianMetaAnalysis(3, 2)
-  expect_equal(one$location, 3)
-  expect_true(is.na(one$lower))
-  pair <- env$medianMetaAnalysis(c(30, 50), c(4, 4))
-  expect_equal(pair$tau2, 196, tolerance = 1e-6)
-  expect_equal(pair$location, 40)
-  expect_equal(pair$upper, 40 + stats::qt(.975, 1) * 10, tolerance = 1e-6)
-  same <- env$medianMetaAnalysis(c(10, 10, 10), c(2, 3, 6))
-  expect_equal(same$tau2, 0)
-  expect_equal(same$lower, 10 - stats::qt(.975, 2))
-  expect_error(env$medianMetaAnalysis(c(5, 10), c(1, 0)))
-  input <- data.table::data.table(
-    site = c("A", "B", "C"), N = "10", Median = c("30", "50", "80"),
-    bootstrap_variance = c("4", "4", "0"), bootstrap_valid = "100", method_status = "approved"
+medianFixture <- function() {
+  data.table::data.table(
+    site = c("A", "A", "B", "C"), ward = c("1", "2", "1", "1"),
+    source = "regular", phase = "BS", fas = "FAS 1", input_version = "2.3.0",
+    excel_row = 15L, compact_row = 15L, metric = 15L, subgroup = "",
+    N = c("100", "120", "105", "90"), Q1 = c("1", "2", "2", "3"),
+    Median = as.character(4:7), Q3 = as.character(8:11)
   )
-  result <- env$cohortMedianContributions(input)
-  expect_equal(result$K, rep(2, 3))
-  expect_true(is.na(result$weight[3]))
-  expect_match(result$reason[3], "Schätzvarianz")
-  expect_equal(result$status, rep("explorativ", 3))
+}
+
+medianKeys <- c("source", "phase", "fas", "input_version", "excel_row", "compact_row", "metric", "subgroup")
+
+test_that("station quartiles reproduce the nested example in #1599 and fill J without site totals", {
+  testthat::skip_if_not_installed("metamedian")
+  testthat::skip_if_not_installed("metafor")
+  env <- cohortPoolEnvironment()
+  input <- medianFixture()
+  result <- env$cohortMedianContributions(input, medianKeys)
+  expect_equal(round(result$se, 5), c(0.65036, 0.57684, 0.72535, 0.78347))
+  expect_equal(round(result$weight, 2), c(17.62, 21.68, 31.09, 29.61))
+  expect_equal(sum(result$weight), 100)
+  expect_equal(result$location[1], stats::weighted.mean(as.numeric(input$Median), result$weight))
+  expect_equal(round(unlist(result[1, .(location, lower, upper)]), 3), c(location = 5.727, lower = 4.275, upper = 7.178))
+  expect_true(all(result$K == 3L & result$wards == 4L))
+  expect_equal(result$location, rep(result$location[1], 4))
+  for (template in env$cohortTemplates) {
+    updates <- env$cohortTemplateUpdates(file.path(env$assets, template), data.table::data.table(), result)
+    expect_setequal(updates$cell, c("E1", "J15"))
+    expect_match(updates[cell == "J15", value], "5.726")
+  }
+})
+
+test_that("only distinct sites using the same definitions contribute to a pooled estimate", {
+  env <- cohortPoolEnvironment()
+  x <- medianFixture()
+  x[3, input_version := "2.4.0"]
+  x[4, fas := "FAS 2.2"]
+  result <- env$cohortMedianContributions(x, medianKeys)
+  expect_true(all(is.na(result$location) & is.na(result$weight)))
+  expect_true(all(grepl("Weniger als zwei", result$status)))
+})
+
+test_that("unusable quartiles and masked N remain visible without model weights", {
+  testthat::skip_if_not_installed("metamedian")
+  testthat::skip_if_not_installed("metafor")
+  env <- cohortPoolEnvironment()
+  input <- medianFixture()
+  bad <- input[rep(1L, 4L)]
+  bad[, `:=`(site = letters[1:4], Q1 = c("0", "7", "", "2"), Q3 = c("0", "8", "7", "8"))]
+  bad[1, Median := "0"]
+  bad[4, N := "<5"]
+  result <- env$cohortMedianContributions(rbind(bad, input[3:4]), medianKeys)
+  expect_true(all(nzchar(result$reason[1:4]) & is.na(result$weight[1:4])))
+  expect_true(all(result$K == 2L & result$wards == 2L))
+  expect_true(all(is.finite(result$location)))
+  expect_match(result$status[1], "eine Station je Standort")
+  expect_equal(result$N[4], "<5")
+  expect_equal(sum(result$weight, na.rm = TRUE), 100)
+  input[1, Q1 := Median]
+  tied <- env$cohortMedianContributions(input, medianKeys)
+  expect_match(tied$reason[1], "Warnung")
+  expect_true(all(grepl("QE-Warnung", tied$estimate_ci)))
+})
+
+test_that("a failed fit affects only its own row and dates retain local time", {
+  testthat::skip_if_not_installed("metamedian")
+  testthat::skip_if_not_installed("metafor")
+  env <- cohortPoolEnvironment()
+  numbers <- medianFixture()
+  dates <- medianFixture()
+  dates[, `:=`(
+    metric = 9L, excel_row = 9L, compact_row = 9L, Q1 = "2026-03-01 10:00:00",
+    Median = "2026-03-10 10:00:00", Q3 = "2026-03-16 10:00:00"
+  )]
+  fit <- env$medianMetaAnalysis
+  env$medianMetaAnalysis <- function(site, ward, medians, se) {
+    if (medians[1] == 4) stop("synthetic model failure")
+    fit(site, ward, medians, se)
+  }
+  result <- env$cohortMedianContributions(rbind(numbers, dates), medianKeys)
+  expect_true(all(is.na(result[metric == 15, weight])))
+  expect_match(result$status[1], "synthetic model failure")
+  expect_true(all(startsWith(result[metric == 9, estimate_ci], "2026-03-10 10:00:00")))
 })
 
 test_that("Template mapping checks label shifts and excludes unsupported rows", {
@@ -83,6 +144,7 @@ test_that("central import keeps wards separate and records unusable deliveries",
   for (field in names(table)[-1]) table[[field]] <- ifelse(table[[field]] == "x", "NA", "")
   table$N[2] <- "15"
   table$N[3] <- "14"
+  table[15 - 4, c("N", "Q1", "Median", "Q3")] <- c("12", "2", "3", "7")
   for (file in c("ward.csv", "site.csv")) data.table::fwrite(table, file.path(folder, "regular", file))
   manifest <- data.frame(
     file = c("ward.csv", "site.csv"), source = "regular", ward = c("Station", "Gesamt"),
@@ -111,6 +173,9 @@ test_that("central import keeps wards separate and records unusable deliveries",
   }
   runs <- env$reportInputs(root, NULL, "^Cohort_Description_.*[.]zip$")
   tables <- env$cohortWorkbookData(runs, env$assets)
+  expect_identical(tables$SAP_Medianen_MA[excel_row == 15, ward], "Station")
+  expect_identical(tables$SAP_Medianen_MA[excel_row == 15, site], "A")
+  expect_true(all(is.na(tables$SAP_Medianen_MA$location)))
   expect_setequal(tables$Gesamtkohorte[excel_row == 6, fas], c("FAS 1", "FAS 4", "FAS 4.1", "FAS 4.2"))
   tables$Gesamtkohorte <- tables$Gesamtkohorte[fas == "FAS 1"]
   expect_equal(tables$Gesamtkohorte[excel_row == 6, N], 15)
