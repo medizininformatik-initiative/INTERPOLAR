@@ -79,6 +79,9 @@ group. Multiple groups also produce `DQA.html` and `DQA_statistics.html`.
 An extracted DQA result takes precedence by default. Use `--latest` for the
 newest ZIP in the entire tree or `--all` for all matching ZIPs.
 The reports use Count and Value summaries from the same run.
+The tree follows the Table Descriptions shipped with INTERPOLAR. Calculated
+references contribute to information density like other data fields.
+Select **Felder ohne Exportinformationen** to include fields without reported data.
 See [archive selection](../README.md#einzelberichte-aus-ergebnis-zips).
 
 ## Output Files

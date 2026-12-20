@@ -1,27 +1,11 @@
-dqaReference <- function(directory) {
-  con <- gzfile(file.path(directory, "dqa-reference.json.gz"), "rb")
-  on.exit(close(con))
-  ref <- jsonlite::fromJSON(con, simplifyVector = FALSE)
-  fields <- list()
-  visit <- function(node, resource) {
-    if (length(node$fields)) {
-      fields[[length(fields) + 1L]] <<- data.table::data.table(
-        resource = resource, element = unlist(node$fields), fhir_path = node$path
-      )
-    }
-    for (child in node$children) visit(child, resource)
-  }
-  for (resource in names(ref$schemas)) visit(ref$schemas[[resource]], resource)
-  ref$fields <- unique(data.table::rbindlist(fields))
-  ref
-}
-
 dqaProfiles <- function(counts, ref) {
   table <- merge(counts, ref$fields, by = c("resource", "element"), all.x = TRUE, sort = FALSE)
-  table[, mapping_status := ifelse(is.na(fhir_path), "nicht zugeordnet", "CDS-Pfad gegen R4 aufgelöst")]
-  labels <- data.table::rbindlist(ref$frontend$items, fill = TRUE)
-  table[labels, on = c("resource", "element"), COLUMN_DESCRIPTION := i.description]
-  table[, description_source := ifelse(!is.na(COLUMN_DESCRIPTION), "Tabellenbeschreibung", NA_character_)]
+  table[, mapping_status := ifelse(is.na(fhir_path), "nicht zugeordnet", "Table Description")]
+  table[, description_source := ifelse(is.na(COLUMN_DESCRIPTION) | !nzchar(trimws(COLUMN_DESCRIPTION)), NA_character_, "Export")]
+  table[ref$labels[!is.na(label)], on = c("resource", "element"), `:=`(
+    COLUMN_DESCRIPTION = ifelse(is.na(description_source), i.label, COLUMN_DESCRIPTION),
+    description_source = ifelse(is.na(description_source), "Tabellenbeschreibung", description_source)
+  )]
   table[, .(
     site, sheet, resource, element, fhir_path, COLUMN_DESCRIPTION, description_source, resource_count,
     resource_denominator, base_element, source_file, snapshot, mapping_status
@@ -148,9 +132,9 @@ buildDqaData <- function(runs, ref, deliveries = NULL) {
   report <- list(
     generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), source_root = "Relative Archivpfade",
     sites = as.list(runs$group), sources = sources, source_inventory = sources, count_scope_definitions = list(),
-    count_view_settings = list(), frontend_reference = ref$frontend[names(ref$frontend) != "items"],
+    count_view_settings = list(),
     profiles = list(), resources = list(), information_density = list(), elements = list(), bins = list(),
-    values = list(), pooled = list(), declared_profiles = list(), schemas = list()
+    values = list(), pooled = list(), schemas = list()
   )
   count_content <- value_content <- NULL
   rows <- list()
@@ -179,17 +163,9 @@ buildDqaData <- function(runs, ref, deliveries = NULL) {
   report$contents <- data.table::rbindlist(list(count_content, value_content), fill = TRUE)
   if (!nrow(report$contents)) report$contents <- list()
   resources <- unique(c(counts$resource, values$resource))
-  report$schemas <- ref$schemas[intersect(names(ref$schemas), resources)]
-  for (name in setdiff(resources, names(report$schemas))) {
+  for (name in resources) {
     fields <- unique(c(if (nrow(counts)) counts[resource == name, element], if (nrow(values)) values[resource == name, element]))
-    children <- lapply(fields, function(field) list(
-      id = paste(name, field, sep = "."), key = field,
-      path = paste(name, field, sep = "."), children = list(), fields = list(field)
-    ))
-    report$schemas[[name]] <- list(
-      id = name, key = name, path = name, children = children,
-      fields = list(), domain = if (endsWith(name, "_fe")) "Frontend" else "FHIR"
-    )
+    report$schemas[[name]] <- dqaResourceTree(ref, name, fields)
   }
   statistical_values <- if (length(report$values) && NROW(rows) > 0L) {
     report$values[rows, on = c("site", "domain", "resource", "element"), nomatch = NULL, .(site, domain, resource, element, value, count, information_class)]

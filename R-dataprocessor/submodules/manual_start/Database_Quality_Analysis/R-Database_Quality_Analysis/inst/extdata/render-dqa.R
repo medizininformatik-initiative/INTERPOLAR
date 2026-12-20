@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 
 loadDqaRenderer <- function(directory, env = parent.frame()) {
-  for (file in c("../../../../report-inputs.R", "dqa-input.R", "dqa-review.R", "dqa-data.R")) {
+  for (file in c("../../../../report-inputs.R", "dqa-input.R", "dqa-review.R", "dqa-reference.R", "dqa-data.R")) {
     sys.source(file.path(directory, file), env)
   }
   env$dqaAssets <- directory

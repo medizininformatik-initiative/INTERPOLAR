@@ -1,4 +1,4 @@
-HTML, styles, JavaScript and R4/Frontend mappings adapted from
+HTML, styles, JavaScript and plausibility ranges adapted from
 medizininformatik-initiative/INTERPOLAR-Analyses, revision 9ccba45,
 Database_Quality_Analysis. Source paths and sample report data removed.
 The compressed Plotly.js 3.7.0 bundle is included for offline use.

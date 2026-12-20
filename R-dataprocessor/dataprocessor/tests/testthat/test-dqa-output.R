@@ -177,3 +177,41 @@ test_that("a header-only Value delivery remains empty and an absent count column
   expect_equal(data$descriptive$sources[kind == "values", status], "Leer")
   expect_length(data$statistics$rows, 0)
 })
+
+test_that("DQA builds the tree and counts calculated references from the same Table Description", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), env)
+  env$loadDqaRenderer(assets, env)
+  ref <- env$dqaReference(assets)
+  fields <- c("obs_id", "obs_encounter_ref", "obs_encounter_calculated_ref", "obs_identifier_start", "old_column")
+  counts <- data.table::data.table(
+    site = "A", sheet = "FHIR", resource = "observation", element = fields,
+    resource_count = c(100, 95, 82, 45, 50), resource_denominator = 100, base_element = "obs_id",
+    source_file = "test.xlsx", snapshot = "test", COLUMN_DESCRIPTION = NA_character_
+  )
+  profiles <- env$dqaProfiles(counts, ref)
+  expect_identical(profiles$fhir_path[3], "Observation.encounter.calculated_ref")
+  density <- env$dqaDensity(profiles)
+  expect_equal(density$eligible_fields, 2)
+  expect_equal(density$mean_filled_fields, 1.77)
+  profiles[3, resource_count := NA_real_]
+  expect_equal(env$dqaDensity(profiles)$unassessed_fields, 1)
+
+  tree <- env$dqaResourceTree(ref, "observation", fields)
+  child <- function(node, key) node$children[[match(key, vapply(node$children, `[[`, character(1), "key"))]]
+  expect_identical(child(child(tree, "encounter"), "calculated_ref")$fields, list(fields[3]))
+  expect_identical(child(tree, "old_column")$fields, list("old_column"))
+  expect_identical(child(tree, "status")$fields, list("obs_status"))
+  expect_identical(ref$fields[element == "cons_category_code", fhir_path], "Consent.category.coding.code")
+  expect_equal(ref$ranges$fall_gewicht_aktuell[[1]], 0.1)
+
+  counts[, `:=`(
+    resource = "fall_fe", sheet = "Frontend", element = c("fall_bmi", "fall_age_at_admission", fields[3:5]),
+    COLUMN_DESCRIPTION = c("BMI im Export", rep(NA_character_, 4))
+  )]
+  labels <- env$dqaProfiles(counts, ref)
+  expect_identical(labels$COLUMN_DESCRIPTION[1], "BMI im Export")
+  expect_match(labels$COLUMN_DESCRIPTION[2], "Alter")
+  expect_identical(labels$description_source[1:2], c("Export", "Tabellenbeschreibung"))
+})

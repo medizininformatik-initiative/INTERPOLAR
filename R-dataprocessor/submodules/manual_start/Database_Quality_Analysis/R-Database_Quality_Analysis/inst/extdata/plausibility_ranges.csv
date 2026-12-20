@@ -1,0 +1,9 @@
+element,lower,upper,note
+enc_age_at_admission,0,120,Aufnahmealter: Arbeitsbereich 0 bis 120 Jahre; Einheit und Mapping bestätigen
+fall_age_at_admission,0,120,Aufnahmealter: Arbeitsbereich 0 bis 120 Jahre; Einheit und Mapping bestätigen
+fall_bmi,1,100,BMI: Arbeitsbereich 1 bis 100; Berechnung und Eingaben prüfen
+meda_bmi,1,100,BMI: Arbeitsbereich 1 bis 100; Berechnung und Eingaben prüfen
+fall_groesse,30,250,"Größe: Arbeitsbereich 30 bis 250, falls cm; insbesondere cm/m-Mischung prüfen"
+meda_groesse,30,250,"Größe: Arbeitsbereich 30 bis 250, falls cm; insbesondere cm/m-Mischung prüfen"
+fall_gewicht_aktuell,0.1,500,"Gewicht: Arbeitsbereich 0,1 bis 500, falls kg; Null/Einheit prüfen"
+meda_gewicht_aktuell,0.1,500,"Gewicht: Arbeitsbereich 0,1 bis 500, falls kg; Null/Einheit prüfen"
