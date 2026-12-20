@@ -153,7 +153,7 @@ test_that("an IP stay must cross midnight in the configured time zone", {
   expect_equal(nrow(assignCohortPopulations(cases, buildCohortPeriods(fixture$wards), "UTC")), 3L)
 })
 
-test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes", {
+test_that("general LOINC includes unmapped codes and counts zero for absent criteria", {
   cases <- cohortFixture()$cases
   empty <- data.table::data.table(patient_id = character(), start_datetime = as.POSIXct(character()), code = character())
   ops <- data.table::copy(empty)
@@ -165,9 +165,12 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   )
   diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
   result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
-  expect_identical(result$m162, rep(FALSE, 3))
+  expect_identical(result$m162, c(TRUE, FALSE, FALSE))
   expect_identical(result$m210, rep(FALSE, 3))
-  numeric_codes <- c(67L, 71L, 85L, 87L, outer(c(186L, 198L, 234L, 246L), c(0L, 2L, 4L, 7L, 9L), "+"))
+  for (base in c(186L, 198L)) {
+    for (field in paste0("m", base + c(0L, 2L, 4L, 9L))) expect_equal(result[[field]], c(1, 0, 0), label = field)
+  }
+  numeric_codes <- c(67L, 71L, 85L, 87L, 193L, 205L, outer(c(234L, 246L), c(0L, 2L, 4L, 7L, 9L), "+"))
   for (field in paste0("m", numeric_codes)) expect_equal(result[[field]], rep(0, 3), label = field)
 
   cases[2, code_cutoff := as.POSIXct(NA)]

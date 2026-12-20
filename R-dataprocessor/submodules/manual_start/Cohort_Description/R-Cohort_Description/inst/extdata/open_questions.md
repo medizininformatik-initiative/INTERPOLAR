@@ -28,8 +28,6 @@ einzelnen Messwerte benötigt?
 
 Die Präsenzzeilen für LOINC und ATC verwenden die aktuellen Nenner.
 Die überarbeiteten Zählregeln aus der Arbeitsvorlage v14 sind noch nicht umgesetzt.
-Das gilt auch für die Trennung des allgemeinen LOINC-Blocks vom Block für
-INTERPOLAR-relevante LOINC-Codes. Beide Blöcke verwenden derzeit denselben Filter.
 
 ## Auswertungsumfang
 
@@ -40,6 +38,11 @@ RES übernimmt die Zeit- und Fallgrenzen von CRS B.
 
 # Verbindliche Berechnungsregeln
 
+- **Labor-LOINC:** Der allgemeine Block berücksichtigt alle Laborcodes im
+  LOINC-Format. Der INTERPOLAR-Block berücksichtigt davon nur die Codes im
+  quantitativen WP7-Mapping. Beide Blöcke prüfen die UCUM-Einheit und die
+  mit dem Befund gelieferten Referenzgrenzen nach denselben Regeln.
+  Ohne verwendbare Grenze bleibt offen, ob ein Wert normal oder auffällig ist.
 - **eGFR vorhanden:** Bei bestimmbarem Zeitraum zählt jeder Fall in N. Mindestens
   ein numerischer eGFR-Wert mit gültiger UCUM-Einheit zählt als Ja. Kein Befund
   oder ausschließlich unbrauchbare Befunde zählen als Nein. Nur ein fehlender

@@ -133,14 +133,8 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     put(91 + (i - 1) * 5, coverage(atc, selected, "code_cutoff"))
     put(93 + (i - 1) * 5, count(atc, selected & atc$full) > 0)
   }
-  for (window in c("code_cutoff", "hospital_end")) {
-    obs <- matchCohortEvents(cases, observations, window)
-    # Only a shared discharge/admission timestamp belongs to the next stay.
-    # The MedA/three-day cutoff and isolated discharge remain inclusive.
-    if ("lab_handover" %in% names(cases)) {
-      obs <- obs[!(cases$lab_handover[case_row] & start_datetime == cases$hospital_end[case_row])]
-    }
-    obs <- obs[relevant == TRUE & !is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
+  # Apply the same unit, value and reference checks within each LOINC scope.
+  putLoinc <- function(obs, base, window) {
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(
       rep(TRUE, nrow(obs)), obs$unit_ok, obs$numeric_ok,
@@ -156,13 +150,22 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
         n[which(!hit)] <- 0
         n[is.na(hit)] <- NA_real_
       }
-      # Both template blocks use the agreed INTERPOLAR-relevant scope.
-      for (base in c(162L, 210L)) {
-        put(base + offset + rows[i], n > 0)
-        put(base + 24 + offset + rows[i], zeroIfAbsent(n))
-      }
+      put(base + offset + rows[i], n > 0)
+      put(base + 24 + offset + rows[i], zeroIfAbsent(n))
     }
-    renal <- obs[egfr == TRUE]
+  }
+  for (window in c("code_cutoff", "hospital_end")) {
+    obs <- matchCohortEvents(cases, observations, window)
+    # Only a shared discharge/admission timestamp belongs to the next stay.
+    # The MedA/three-day cutoff and isolated discharge remain inclusive.
+    if ("lab_handover" %in% names(cases)) {
+      obs <- obs[!(cases$lab_handover[case_row] & start_datetime == cases$hospital_end[case_row])]
+    }
+    obs <- obs[!is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
+    wp7 <- obs[relevant == TRUE]
+    putLoinc(obs, 162L, window)
+    putLoinc(wp7, 210L, window)
+    renal <- wp7[egfr == TRUE]
     valid <- renal$numeric_ok
     # Both eGFR blocks use all cases with a known window for presence.
     present <- coverage(renal, valid, window)

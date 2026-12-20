@@ -37,6 +37,44 @@ test_that("laboratory conversion and overlapping normality use documented observ
   expect_equal(result$value_reference, rep(90.091, 4), tolerance = 1e-5)
 })
 
+test_that("laboratory blocks use the same units and local limits on different sets of codes", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  cases <- data.table::data.table(
+    patient_id = c("mixed", "no_range", "bad_unit", "bad_code"), age = 50,
+    hospital_start = time, code_cutoff = time + 50, hospital_end = time + 100
+  )
+  x <- data.table::data.table(
+    obs_patient_ref = paste0("Patient/", cases$patient_id[c(1, 1, 1, 2, 3, 4)]),
+    obs_code_code = c("1234-5", "12345-6", "12345-6", "12345-6", "12345-6", "invalid"),
+    start_datetime = time + c(0, 50, 100, 0, 0, 0),
+    obs_valuequantity_value = c(8, 8, 12, 12, 12, 12),
+    obs_valuequantity_code = c("mg/dL", NA, "mg/dL", "mg/dL", "invalid", "mg/dL"),
+    obs_valuequantity_unit = c(rep("mg/dL", 4), "invalid", "mg/dL"),
+    obs_referencerange_low_value = NA_real_, obs_referencerange_low_code = NA_character_,
+    obs_referencerange_high_value = c(100, 100, 100, NA, 100, 100), obs_referencerange_high_code = "mg/L"
+  )
+  mapping <- data.table::data.table(
+    LOINC = "1234-5", LOINC_PRIMARY = "1234-5", UNIT = "mg/dL", CONVERSION_FACTOR = 1, CONVERSION_UNIT = "mg/dL"
+  )
+  obs <- prepareCohortLaboratory(x, mapping)
+  empty <- obs[0, .(patient_id, start_datetime, code, icd_terminal = logical(), proc_code_code = character(), ops_terminal = logical())]
+  result <- calculateCohortCodeFeatures(cases, empty, empty, obs, empty)
+  for (offset in c(0, 12)) {
+    metric <- function(row) result[[paste0("m", row + offset)]]
+    expect_identical(metric(162), c(TRUE, TRUE, TRUE, FALSE))
+    expect_identical(metric(164), c(TRUE, TRUE, FALSE, NA))
+    expect_identical(metric(166), c(TRUE, TRUE, FALSE, NA))
+    expect_identical(metric(169), c(offset == 12, NA, NA, NA))
+    expect_identical(metric(171), c(TRUE, NA, NA, NA))
+    expect_identical(metric(210), c(TRUE, FALSE, FALSE, FALSE))
+    expect_identical(metric(217), c(FALSE, NA, NA, NA))
+    expect_equal(metric(186), c(2, 1, 1, 0))
+    expect_equal(metric(193), c(as.integer(offset == 12), 0, 0, 0))
+    expect_equal(metric(195), c(2, 0, 0, 0))
+    expect_equal(metric(234), c(1, 0, 0, 0))
+  }
+})
+
 test_that("eGFR presence includes negative cases only for evaluable windows", {
   time <- as.POSIXct("2025-01-01", tz = "UTC")
   cases <- data.table::data.table(

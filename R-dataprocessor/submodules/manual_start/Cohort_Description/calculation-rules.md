@@ -141,8 +141,17 @@ were later suspended or stopped.
 The shared laboratory loader excludes observations with status
 `cancelled` or `entered-in-error`. Use the remaining observations
 for LOINC presence, including observations with missing or unknown status.
-Counts that require units, numeric values or reference ranges still require
-those data to be usable.
+In both time windows, the general LOINC block includes all laboratory records
+with system `http://loinc.org` and a code matching `^[0-9]+-[0-9]$`. The
+INTERPOLAR block restricts these records to the quantitative WP7 mapping.
+Count each distinct source code once per case and criterion.
+
+Both blocks use the same UCUM check. For normal or abnormal results, require
+a finite numeric value and at least one usable reference limit from the
+laboratory record. Convert limits to the measurement unit. A missing limit
+unit inherits the measurement unit. If neither limit is usable or the lower
+limit exceeds the upper one, the result cannot establish normality. The code
+still counts for any other criterion it meets.
 
 Exclude diagnoses with verification status `refuted` or `entered-in-error`
 from the diagnosis load. Use all remaining interpretable ICD-10-GM diagnoses
