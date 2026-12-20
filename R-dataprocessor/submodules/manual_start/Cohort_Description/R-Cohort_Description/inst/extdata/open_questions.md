@@ -23,10 +23,8 @@ Kohortenkriterien erfüllen. RES verwendet die Zeit- und Fallgrenzen von CRS B.
 
 ## Offene fachliche Entscheidungen
 
-Bei der eGFR-Präsenz zählen Fälle ohne auswertbaren Wert derzeit als Missing
-Information. Zur Freigabe steht eine geänderte Regel: Fälle ohne dokumentierten
-eGFR-Befund zählen als auswertbares Nein, Fälle mit dokumentiertem, aber nicht
-auswertbarem Befund bleiben Missing Information.
+Wird zusätzlich zu den Fallzahlen je eGFR-Wertebereich eine Verteilung der
+einzelnen Messwerte benötigt?
 
 Die Präsenzzeilen für LOINC, ICD, ATC und OPS verwenden die aktuellen Nenner.
 Die überarbeiteten Zählregeln aus der Arbeitsvorlage v14 sind noch nicht umgesetzt.
@@ -42,6 +40,10 @@ RES übernimmt die Zeit- und Fallgrenzen von CRS B.
 
 # Verbindliche Berechnungsregeln
 
+- **eGFR vorhanden:** Bei bestimmbarem Zeitraum zählt jeder Fall in N. Mindestens
+  ein numerischer eGFR-Wert mit gültiger UCUM-Einheit zählt als Ja. Kein Befund
+  oder ausschließlich unbrauchbare Befunde zählen als Nein. Nur ein fehlender
+  oder ungültiger Zeitraum zählt als Missing.
 - **ICD-Diagnosegrundlage:** Nur die Full-length-Zeilen 65/67 prüfen die
   Endständigkeit im Jahreskatalog. Dreizeichen-Zählung und Charlson verwenden
   alle interpretierbaren ICD-Diagnosen. Missing Information muss deshalb

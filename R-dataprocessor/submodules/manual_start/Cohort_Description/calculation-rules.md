@@ -73,6 +73,18 @@ overlapped the INTERPOLAR case and are outside the flowchart counts.
 `uncertain` flags unassessable intervals. `otherwise_fas1` identifies excluded
 cases that would otherwise qualify.
 
+## eGFR presence
+
+Assess each time window separately. Count a case as missing only if either
+boundary is unavailable or the end precedes the start. All other cases count
+in N. A case counts once in n if at least one mapped eGFR result in the
+window has a finite numeric value and a valid UCUM unit. No eGFR record or
+only unusable results count as no.
+
+The normal and abnormal rows require an assessable reference range. The fixed
+threshold rows require a value convertible to the reference unit. Each case
+counts once per applicable range, even if several measurements fall in it.
+
 ## Cross-site medians
 
 The proposed analysis for sheet 3, column J is under review in

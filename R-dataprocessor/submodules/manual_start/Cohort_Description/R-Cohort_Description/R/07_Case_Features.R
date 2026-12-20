@@ -159,12 +159,14 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     }
     renal <- obs[egfr == TRUE]
     valid <- renal$numeric_ok
+    # Both eGFR blocks use all cases with a known window for presence.
+    present <- coverage(renal, valid, window)
     base <- if (window == "hospital_end") 264L else 257L
-    put(base, count(renal, valid) > 0)
+    put(base, present)
     put(base + 3, count(renal, valid & renal$abnormal, valid & !is.na(renal$abnormal)) > 0)
     put(base + 5, count(renal, valid & renal$normal, valid & !is.na(renal$normal)) > 0)
     base <- if (window == "hospital_end") 280L else 271L
-    put(base, count(renal, valid) > 0)
+    put(base, present)
     valid <- valid & is.finite(renal$value_reference)
     for (i in 1:3) {
       selected <- list(
