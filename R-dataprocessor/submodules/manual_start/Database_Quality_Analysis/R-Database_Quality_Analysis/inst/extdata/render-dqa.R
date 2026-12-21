@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 
 loadDqaRenderer <- function(directory, env = parent.frame()) {
-  for (file in c("../../../../report-inputs.R", "dqa-input.R", "dqa-review.R", "dqa-reference.R", "dqa-data.R")) {
+  for (file in c("../../../../report-inputs.R", "dqa-input.R", "dqa-review.R", "dqa-pooling.R", "dqa-reference.R", "dqa-data.R")) {
     sys.source(file.path(directory, file), env)
   }
   env$dqaAssets <- directory
@@ -20,10 +20,12 @@ writeDqaPages <- function(data, path) {
   library_path <- file.path(dqaAssets, "plotly.min.js.gz")
   con <- gzfile(library_path, "rb")
   library_text <- tryCatch(base64enc::base64encode(readBin(con, "raw", 20000000L)), finally = close(con))
+  intervals <- paste(readLines(file.path(dqaAssets, "dqa-intervals.js"), encoding = "UTF-8"), collapse = "\n")
   for (view in names(data)) {
     output <- if (view == "descriptive") path else paste0(tools::file_path_sans_ext(path), "_statistics.html")
     publishReport(output, function(temporary) {
       template <- paste(readLines(file.path(dqaAssets, paste0(view, ".html")), encoding = "UTF-8", warn = FALSE), collapse = "\n")
+      template <- sub("__INTERVALS__", intervals, template, fixed = TRUE)
       page <- sub("__DATA__", dqaPayload(data[[view]]), template, fixed = TRUE)
       writeLines(sub("__LIBRARY__", library_text, page, fixed = TRUE), temporary, useBytes = TRUE)
     })

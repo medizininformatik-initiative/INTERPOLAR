@@ -50,6 +50,7 @@ const detailKey=r=>JSON.stringify([r.domain,r.resource,r.element]);
 options('distribution-field',uniq(D.rows.map(detailKey)));
 for(let option of $('distribution-field').options)option.textContent=JSON.parse(option.value).join(' · ');
 let preferred=D.rows.find(r=>r.element==='enc_age_at_admission');if(preferred)$('distribution-field').value=detailKey(preferred);
+__INTERVALS__
 function actualDistribution(){
  let rows=D.rows.filter(r=>detailKey(r)===$('distribution-field').value&&($('site').value==='Alle'||r.site===$('site').value)),field=rows[0],element=$('distribution-actual-plot'),traces=[],layout={font:{family:'Arial',size:12},paper_bgcolor:'#fff',plot_bgcolor:'#fff',height:Math.max(280,rows.length*38+110),margin:{l:100,r:25,t:20,b:75}};
  if(field?.value_type==='numeric'&&field.domain==='FHIR'&&!/postal|postcode|_code$|_status$/i.test(field.element)){
@@ -58,11 +59,17 @@ function actualDistribution(){
   layout.xaxis={title:'Quellwerte: Q1–Q3, Median; Antennen Min/Max'};
   if(valid.length&&$('distribution-window').value==='iqr'){let low=Math.min(...valid.map(r=>number(r.q1))),high=Math.max(...valid.map(r=>number(r.q3))),pad=Math.max((high-low)*.3,Math.abs(low)*.01,1e-6);layout.xaxis.range=[low-pad,high+pad];}
  }else{
-  let values=D.values.filter(v=>rows.some(r=>r.site===v.site&&r.domain===v.domain&&r.resource===v.resource&&r.element===v.element)),rank=new Map();for(let r of values)rank.set(r.value,(rank.get(r.value)||0)+r.count);let cats=[...rank].sort((a,b)=>b[1]-a[1]).slice(0,20).map(r=>r[0]),labels=cats.map((r,i)=>String(i));
-  traces=uniq(values.map(r=>r.site)).map((site,i)=>({type:'bar',orientation:'h',name:site,y:labels,x:cats.map(value=>values.find(r=>r.site===site&&r.value===value)?.count??null),customdata:cats,hovertemplate:'%{customdata}<br>Wert-Counts: %{x:,.0f}<extra>%{fullData.name}</extra>'}));layout.barmode='stack';layout.yaxis={tickvals:labels,ticktext:cats.map(v=>esc(v)),automargin:true};layout.legend={orientation:'h'};layout.height=Math.max(300,cats.length*27+120);
+  const valid=rows.filter(r=>r.distribution_status==='gelesen'&&!r.duplicate_value_groups);
+  const values=D.values.filter(v=>valid.some(r=>r.site===v.site&&r.domain===v.domain&&r.resource===v.resource&&r.element===v.element));
+  const result=categoryPlot(values,valid,true,20,['#187c79','#b34b43','#607da2','#ac7733','#8b6190','#6d7b3e']);
+  traces=result.traces;
+  layout.barmode='stack';
+  layout.yaxis={tickvals:result.top.map((r,i)=>String(i)),ticktext:result.top.map(r=>esc(r.value)),automargin:true,autorange:'reversed'};
+  layout.legend={orientation:'h'};
+  layout.height=Math.max(300,result.top.length*27+120);
  }
  element.style.height=layout.height+'px';enqueueQualityPlot(element,e=>{if(!traces.length){Plotly.purge(e);e.innerHTML='<p class="empty">Keine darstellbare, nicht geschützte Verteilung exportiert.</p>';return;}e.querySelectorAll(':scope>.empty').forEach(n=>n.remove());return Plotly.react(e,traces,layout,{responsive:true,displaylogo:false});});
- $('distribution-notes').innerHTML=rows.map(r=>'<details><summary>'+esc(r.site+' · '+r.distribution_shape)+'</summary><p>'+esc(r.reference_note)+'</p><p>'+esc(r.distribution_note)+'</p><p>'+esc(r.information_note)+'</p><p>'+esc(r.categorical_dominance)+'</p><small>'+esc(r.source_file+' / '+r.member)+'</small></details>').join('');
+ $('distribution-notes').innerHTML=(traces.some(t=>t.type==='bar')?'<p>'+esc(intervalNote)+'</p>':'')+rows.map(r=>'<details><summary>'+esc(r.site+' · '+r.distribution_shape)+'</summary><p>'+esc(r.reference_note)+'</p><p>'+esc(r.distribution_note)+'</p><p>'+esc(r.information_note+' Anteil '+shareLabel(r.noninformative_share,r.noninformative_upper))+'</p><p>'+esc(r.categorical_dominance+' · Größter sichtbarer Anteil '+shareLabel(r.dominant_share,r.dominant_upper))+'</p><small>'+esc(r.source_file+' / '+r.member)+'</small></details>').join('');
 }
 $('distribution-field').onchange=actualDistribution;$('distribution-window').onchange=actualDistribution;$('site').addEventListener('change',actualDistribution);actualDistribution();
 document.documentElement.dataset.reportReady='true';})().catch(error=>{let p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Bericht konnte nicht initialisiert werden: '+error.message;document.querySelector('main').prepend(p);console.error(error);});</script></body></html>

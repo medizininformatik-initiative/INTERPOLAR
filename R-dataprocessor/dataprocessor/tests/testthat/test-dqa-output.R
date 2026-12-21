@@ -234,3 +234,97 @@ test_that("a single DQA ZIP with an empty description column receives frontend l
   expect_no_warning(data <- env$buildDqaData(run, env$dqaReference(assets)))
   expect_identical(data$descriptive$profiles$COLUMN_DESCRIPTION, c("BMI", "Größe"))
 })
+
+test_that("DQA retains published counts and bounds missing categories within Other", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), env)
+  env$loadDqaRenderer(assets, env)
+  distributions <- function(counts) {
+    fixture <- data.table::data.table(
+      site = LETTERS[seq_along(counts)], domain = "FHIR", resource = "patient", element = "pat_gender",
+      value_type = "text", distinct_values = "2", empty = "0", min = "", max = "", avg = "",
+      median = "", q1 = "", q3 = "", se = "", sd = "", value_counts = counts
+    )
+    env$dqaDistributions(fixture, list(ranges = list()))
+  }
+  pool <- function(counts) {
+    result <- distributions(counts)
+    env$poolDqaValues(result$elements, result$values)[value == "male"]
+  }
+  masked <- "male: 100; Other (count < 5): <5"
+  expect_equal(pool(masked)$published_count, 100)
+  row <- pool(c(masked, "male: 10", "", "broken", "male: 0"))
+  expect_equal(row$published_count, 110)
+  expect_equal(row$contributing_sites, 2)
+  expect_equal(row$share_lower, 110 / 114)
+  expect_equal(row$share_upper, 110 / 111)
+  a <- "male: 100; female: 100"
+  row <- pool(c(a, "female: 100; Other (count < 5): <5"))
+  expect_equal(row$count_upper, 104)
+  expect_equal(row$share_lower, 100 / 304)
+  expect_equal(row$share_upper, 104 / 304)
+  expect_equal(row$site_share_median, .25)
+  expect_equal(row$site_share_median_upper, (.5 + 4 / 104) / 2)
+  expect_equal(row$site_share_q1_upper, .25 * .5 + .75 * 4 / 104)
+  expect_equal(row$site_share_q3, .375)
+  expect_equal(row$site_share_min, 0)
+  expect_equal(row$site_share_max_upper, .5)
+  expect_equal(row$exact_sites, 1)
+  row <- pool(c(a, "female: 100; Other (count < 5): 12"))
+  expect_equal(row$share_upper, 104 / 312)
+  expect_equal(row$share_lower, 100 / 312)
+  row <- pool(c(rep(a, 2), rep("female: 10", 8)))
+  expect_equal(row$site_share_median_upper, 0)
+  expect_equal(row$exact_sites, 10)
+  review <- distributions(c(masked, "unknown: 40; Other (count < 5): <5", "male: 10; Other (count < 5): <5", "a: <5; b: <5"))
+  expect_equal(review$rows$total_lower, c(101, 41, 11, 2))
+  expect_equal(review$rows$total_upper, c(104, 44, 14, 8))
+  expect_equal(review$rows$noninformative_share[2], 40 / 44)
+  expect_equal(review$rows$noninformative_upper[2], 40 / 41)
+  expect_match(review$rows$categorical_dominance[1], "Dominante Kategorie")
+  expect_match(review$rows$categorical_dominance[2], "unklar")
+  expect_match(review$rows$categorical_dominance[3], "Kein Dominanzhinweis")
+  expect_false(any(review$values$value %in% c("a", "b")))
+})
+
+test_that("DQA compares calendar days in Berlin for UTC snapshots and zoned maxima", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), env)
+  env$loadDqaRenderer(assets, env)
+  fixture <- data.table::data.table(
+    site = LETTERS[1:7], domain = "FHIR", resource = "observation", element = "obs_issued",
+    value_type = "datetime", data_type = c("date", "timestamptz", "timestamp with time zone", "timestamp without time zone", "text", "text", "time"),
+    snapshot = "2026-07-14T23:00:00Z", distinct_values = "1", empty = "0", min = "",
+    max = c(
+      "2026-07-15", "2026-07-15 12:00:00", "2026-07-15 22:30:00", "2026-07-15 22:30:00",
+      "2026-07-16T00:30:00+05:00", "2026-07-15T22:30:00Z", "23:00:00"
+    ),
+    avg = "", median = "", q1 = "", q3 = "", se = "", sd = "", value_counts = ""
+  )
+  result <- env$dqaDistributions(fixture, list(ranges = list()))
+  expect_equal(result$rows$reference, c("unauffällig", "unauffällig", "Prüfhinweis", "unauffällig", "unauffällig", "Prüfhinweis", "nicht prüfbar"))
+  expect_equal(env$dqaBerlinDay("2026-12-31T23:30:00Z"), "2027-01-01")
+})
+
+test_that("both DQA pages distinguish masked counts, zeros and unknown shares", {
+  skip_if_not(nzchar(Sys.which("node")))
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  script <- tempfile(fileext = ".js")
+  on.exit(unlink(script))
+  writeLines(c(
+    readLines(file.path(assets, "dqa-intervals.js")),
+    "const assert=require('node:assert/strict'), fmt=String;",
+    "const counts=(...values)=>countLabel(categoryRows(values.map((count,i)=>({site:String(i),value:'Other',count})),false)[0]);",
+    "assert.equal(counts(0),'0');",
+    "assert.equal(counts(null),'<5');",
+    "assert.equal(counts(null,null),'2–8');",
+    "assert.equal(counts(10,null),'11–14');",
+    "assert.equal(shareLabel(null,null),'n. b.');",
+    "assert.equal(shareLabel(0,0),'0,0 %');",
+    "assert.equal(shareLabel(.54993,.55001),'≈ 55,0 %');",
+    "assert.equal(shareLabel(.5,.55),'50,0–55,0 %');"
+  ), script)
+  expect_equal(system2("node", shQuote(script)), 0L)
+})
