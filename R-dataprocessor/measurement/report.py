@@ -3,10 +3,12 @@ import bisect
 import csv
 import io
 import re
+import sys
 import zipfile
+import zlib
 from datetime import datetime, timezone, timedelta
 
-JOBS = {"cohort-description", "statistical-reports", "mrp-check", "database-quality-analysis",
+JOBS = {"cohort-description", "statistical-reports", "mrp-check", "wp8-export", "database-quality-analysis",
         "database-quality-analysis-regular", "database-quality-analysis-broad-consent"}
 RESOURCES = r"(condition|observation|patient|encounter|consent|diagnosticreport|procedure|medication|medicationrequest|medicationadministration|medicationstatement|servicerequest|location)"
 VALUE_BLOCK = re.compile(r"Value summary " + RESOURCES + r": batch ([1-9][0-9]{0,2})/[0-9]+; (text|suppressed text|numeric|datetime|boolean)")
@@ -62,7 +64,7 @@ def dqa_intervals(local, job, start, end):
                     yield job, step, left, right, float(duration)
 
 
-def intervals(run, starts, end, interrupted):
+def intervals(run, starts, end, status):
     jobs = [(job, left, right) for (job, left), right in zip(starts, [s for _, s in starts[1:]] + [end])]
     for job, left, right in jobs:
         yield job, "total", left, right, right - left
@@ -70,28 +72,43 @@ def intervals(run, starts, end, interrupted):
             try:
                 yield from dqa_intervals(run / "analyse/local/dataprocessor", job, left, right)
             except OSError:
-                if not interrupted:
+                if status != -1:
                     raise
     # During interruption ZIPs may still be open or only partially copied.
-    if interrupted:
+    if status == -1:
         return
     # The batch already publishes validated prepare/analysis/render timings.
     for archive in (run / "analyse/global/dataprocessor").glob("*.zip"):
-        with zipfile.ZipFile(archive) as z:
-            for name in z.namelist():
-                if name.split("/")[-1] != "run_summary.csv":
-                    continue
-                with z.open(name) as raw:
-                    for row in csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig")):
-                        step = row.get("phase")
-                        if row.get("record_type") != "step" or step not in {"prepare", "analysis", "render"}:
-                            continue
-                        left = datetime.fromisoformat(row["started_at"]).timestamp()
-                        right = datetime.fromisoformat(row["finished_at"]).timestamp()
-                        for job, a, b in jobs:
-                            if a <= (left + right) / 2 <= b:
-                                yield job, step, left, right, right - left
-                                break
+        # A killed worker can leave an unpublished copy in the output directory.
+        if archive.name.startswith(".batch-"):
+            continue
+        try:
+            # Only use timings from a completely readable summary.
+            timings = list(archive_intervals(archive, jobs))
+        except (zipfile.BadZipFile, zlib.error, EOFError, OSError, ValueError, csv.Error):
+            if status == 0:
+                raise
+            print("WARNUNG: ZIP oder Laufübersicht nicht lesbar. Die Phasenzeiten dieses Archivs fehlen.", file=sys.stderr)
+            continue
+        yield from timings
+
+
+def archive_intervals(archive, jobs):
+    with zipfile.ZipFile(archive) as z:
+        for name in z.namelist():
+            if name.split("/")[-1] != "run_summary.csv":
+                continue
+            with z.open(name) as raw:
+                for row in csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig")):
+                    step = row.get("phase")
+                    if row.get("record_type") != "step" or step not in {"prepare", "analysis", "render"}:
+                        continue
+                    left = datetime.fromisoformat(row.get("started_at") or "").timestamp()
+                    right = datetime.fromisoformat(row.get("finished_at") or "").timestamp()
+                    for job, a, b in jobs:
+                        if a <= (left + right) / 2 <= b:
+                            yield job, step, left, right, right - left
+                            break
 
 
 def write_report(run, begin, end, starts, status):
@@ -124,7 +141,7 @@ def write_report(run, begin, end, starts, status):
         return data
 
     result = []
-    spans = [("batch", "total", begin, end, end - begin), *intervals(run, starts, end, status == -1)]
+    spans = [("batch", "total", begin, end, end - begin), *intervals(run, starts, end, status)]
     for job, step, left, right, duration in spans:
         i = bisect.bisect_left(times, left)
         j = bisect.bisect_right(times, right)
