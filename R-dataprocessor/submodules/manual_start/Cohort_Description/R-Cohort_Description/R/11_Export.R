@@ -149,6 +149,9 @@ writeCohortCsv <- function(template, date_rows, cells, destination, timezone) {
   field <- unname(cohortResultFields[columns])
   counts <- field %in% c("missing_information", "N", "n")
   values[counts] <- maskCohortCounts(cells$value[counts])
+  # The estimate and either confidence bound can disclose a masked case count.
+  masked_rows <- rows[field %in% c("N", "n") & values %in% "<5"]
+  values[rows %in% masked_rows & field %in% c("proportion", "ci_low", "ci_high")] <- NA_character_
   dates <- rows %in% date_rows & field %in% c("median", "q1", "q3", "mean", "min", "max") & is.finite(cells$value)
   values[dates] <- format(
     as.POSIXct((cells$value[dates] - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),

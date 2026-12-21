@@ -40,6 +40,7 @@ prepareCohortDescription <- function() {
 #'
 #' Excludes patients with overlapping inpatient hospital cases before FAS 1.
 #' The source quality summary contains masked counts. Case details stay local.
+#' When n or N is masked, the CSV reports NA for the proportion and both 95% confidence limits.
 #' @param source Named database source, regular or broad_consent.
 #' @return Invisibly, an aggregate manifest of generated CSV files.
 #' @export

@@ -354,3 +354,29 @@ test_that("V21 publishes extrema only from five evaluable cases", {
   expect_equal(extremes(cases), c(20, 24))
   expect_equal(extremes(cases[-1L]), c(NA_real_, NA_real_))
 })
+
+test_that("published proportions and both confidence bounds protect masked case counts", {
+  template <- list(labels = c(rep("", 4), paste0("Row ", 5:10)), headers = c("Characteristic", names(cohortResultFields)))
+  cells <- data.table::data.table(
+    address = paste0(rep(LETTERS[2:7], 6), rep(5:10, each = 6)),
+    value = c(
+      0, 100, 3, .03, .01, .08,
+      0, 4, 0, 0, 0, .49,
+      0, 4, 1, .25, .05, .70,
+      0, 100, 5, .05, .02, .11,
+      0, 5, 0, 0, 0, .43,
+      2, 100, 10, .1, .05, .17
+    )
+  )
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  writeCohortCsv(template, integer(), cells, path, "UTC")
+  published <- data.table::fread(path, colClasses = "character", na.strings = NULL)
+  expect_identical(published$N, c("100", "<5", "<5", "100", "5", "100"))
+  expect_identical(published$n, c("<5", "0", "<5", "5", "0", "10"))
+  expect_identical(published[["Missing Information"]][6], "<5")
+  expect_identical(published[["Proportion (estimate)"]], c(rep("NA", 3), "0.05", "0", "0.1"))
+  expect_identical(published[["Proportion (lower bound 95% CI)"]], c(rep("NA", 3), "0.02", "0", "0.05"))
+  expect_identical(published[["Proportion (upper bound 95% CI)"]], c(rep("NA", 3), "0.11", "0.43", "0.17"))
+  expect_equal(cells[address == "E5", value], .03)
+})

@@ -191,7 +191,8 @@ The generator checks each exported table separately. Hover over a highlighted
 cell or focus it with the keyboard to see the reason and the compared values.
 Open **Details** → **Plausibilität** and select a finding to jump to the cell.
 Checks use the available counts, proportions, summary statistics and ward data.
-Masked counts such as `<5` remain unknown.
+Masked counts such as `<5` remain unknown. When `n` or `N` is masked, the local
+CSV reports `NA` for the proportion and both 95% confidence limits.
 
 The default folder command creates `Standortvergleich.html` even for one site.
 
