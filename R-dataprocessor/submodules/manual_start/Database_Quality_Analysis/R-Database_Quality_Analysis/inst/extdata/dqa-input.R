@@ -14,7 +14,7 @@ readDqaCounts <- function(path) {
     table[trimws(TABLE_NAME) == "", TABLE_NAME := NA_character_]
     etlutils::fillNAWithLastRowValue(table, "TABLE_NAME")
     table <- table[!is.na(COLUMN_NAME) & nzchar(trimws(COLUMN_NAME)), .(
-      resource = TABLE_NAME, element = COLUMN_NAME, COLUMN_DESCRIPTION,
+      resource = TABLE_NAME, element = COLUMN_NAME, COLUMN_DESCRIPTION = as.character(COLUMN_DESCRIPTION),
       anchor = grepl("(^|;[ ]*)count per resource_id(;|$)", USED_AS_GROUPING_FOR),
       raw = as.character(`count per resource_id`)
     )]

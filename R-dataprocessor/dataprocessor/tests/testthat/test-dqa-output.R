@@ -215,3 +215,22 @@ test_that("DQA builds the tree and counts calculated references from the same Ta
   expect_match(labels$COLUMN_DESCRIPTION[2], "Alter")
   expect_identical(labels$description_source[1:2], c("Export", "Tabellenbeschreibung"))
 })
+
+test_that("a single DQA ZIP with an empty description column receives frontend labels without warnings", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), env)
+  env$loadDqaRenderer(assets, env)
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  counts <- data.frame(TABLE_NAME = "fall_fe", COLUMN_NAME = c("fall_bmi", "fall_groesse"), COLUMN_DESCRIPTION = NA_real_)
+  workbook <- file.path(root, "Count_Summary_regular.xlsx")
+  openxlsx::write.xlsx(list(Frontend = counts), workbook)
+  archive <- file.path(root, "DQA_test.zip")
+  zip::zipr(archive, workbook)
+
+  run <- env$reportInputs(archive, NULL, "^DQA_.*[.]zip$")
+  expect_no_warning(data <- env$buildDqaData(run, env$dqaReference(assets)))
+  expect_identical(data$descriptive$profiles$COLUMN_DESCRIPTION, c("BMI", "Größe"))
+})
