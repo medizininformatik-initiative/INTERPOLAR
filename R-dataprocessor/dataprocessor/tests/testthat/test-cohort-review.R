@@ -33,6 +33,7 @@ test_that("biometry review overlays V20 and V21 without changing archived values
   html <- readLines(list.files(target, full.names = TRUE), encoding = "UTF-8")
   expect_true(any(grepl('id="load-comments"', html, fixed = TRUE)))
   expect_true(any(grepl('id="download-comments"', html, fixed = TRUE)))
+  expect_true(any(grepl("^report[.]commentId = '[a-f0-9]{64}';$", html)))
   expect_true(any(grepl("async function reviewCommentCells(", html, fixed = TRUE)))
   report <- jsonlite::fromJSON(html[startsWith(html, '{"run":')], simplifyVector = FALSE)
   decode <- function(data) jsonlite::fromJSON(memDecompress(base64enc::base64decode(data$rows), type = "gzip", asChar = TRUE))
@@ -65,6 +66,25 @@ test_that("biometry review overlays V20 and V21 without changing archived values
   expect_error(env$checkCohortReviewInput(table[, -3], context, "columns.csv"), "columns.csv")
 })
 
+test_that("a comment export identifies its source independently of the HTML filename", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata")
+  env <- new.env(parent = globalenv())
+  sys.source(file.path(assets, "render-cohort-html.R"), env)
+  identifier <- function(site = "A", run = "first", value = "42") {
+    path <- tempfile(fileext = ".html")
+    on.exit(unlink(path))
+    view <- list(selection = list(site = site), rows = env$encodeCohortRows(matrix(value)))
+    env$writeCohortHTML(list(view), run, path, rules = NULL)
+    grep("^report[.]commentId =", readLines(path, encoding = "UTF-8"), value = TRUE)
+  }
+  original <- identifier()
+  expect_length(original, 1)
+  expect_identical(identifier(), original)
+  expect_false(identical(identifier(site = "B"), original))
+  expect_false(identical(identifier(run = "second"), original))
+  expect_false(identical(identifier(value = "43"), original))
+})
+
 test_that("the embedded comment CSV preserves cell selections and rejects incompatible records", {
   node <- Sys.which("node")
   skip_if(!nzchar(node), "Node.js is needed to exercise the embedded JavaScript")
@@ -77,7 +97,7 @@ test_that("the embedded comment CSV preserves cell selections and rejects incomp
     r"---(
 import assert from 'node:assert/strict';
 const fields = [['site', 'Standort'], ['ward', 'Station']];
-const report = {run: 'Standortvergleich'};
+const report = {run: 'Standortvergleich', commentId: 'original'};
 const deliveries = {A: {run: 'run-A'}, B: {run: 'run-B'}};
 const views = ['A', 'B'].map(site => ({selection: {site, ward: 'Test'}, headers: ['Characteristic', 'N']}));
 const decodeRows = async () => [['Group', ''], ['Cases', '42']];
@@ -91,17 +111,39 @@ const targets = [
   standardCommentCell(views[0], 'N'),
   standardCommentCell(views[0], 'Characteristic', 5, ['Group', ''])
 ];
-const entries = targets.map((target, i) => ({target, text: messages[i]}));
+const entries = targets.map((target, i) => ({target, text: messages[i], reviewer: 'AA', kind: 'Kommentar'}));
+entries.push({target: targets[3], reviewer: 'AA', kind: 'Geprüft', text: ''});
 const csv = commentCsv(entries);
 assert.ok(csv.includes("\"'=1+2"));
 const restored = await readComments('\uFEFF' + csv);
 assert.deepEqual([...restored.values()], entries);
 assert.equal(commentCsv(restored), csv);
+assert.deepEqual(await resolveEntries(entries.map(compactEntry)), entries);
+assert.ok(!JSON.stringify(entries.map(compactEntry)).includes('42'));
 assert.equal((await readComments(commentCsv([]))).size, 0);
+await assert.rejects(readComments(commentCsv([]).replace('original', 'other')));
+await assert.rejects(readComments(commentCsv([]).replace('"";""', '"unexpected";""')));
+await assert.rejects(readComments(csv.replace('original', 'other')));
+await assert.rejects(readComments(commentCsv([{...entries[0], kind: 'Geprüft', text: ''}])));
 await assert.rejects(readComments(csv.slice(0, -4)));
 await assert.rejects(readComments(csv.replace('run-B', 'another-run')));
 await assert.rejects(readComments(csv.replace('"42"', '"43"')));
 await assert.rejects(readComments(commentCsv([...entries, entries[0]])));
+const legacy = [legacyHeader, [...commentFields(targets[0]), messages[0]]]
+  .map(row => row.map(csvField).join(';')).join('\r\n');
+await assert.rejects(readComments(legacy));
+assert.deepEqual([...(await readComments(legacy, () => 'AA')).values()], [entries[0]]);
+const other = indexEntries([{...entries[0], reviewer: 'BB', text: 'Other reviewer'}]);
+const combined = await mergeComments(restored, other);
+assert.equal(combined.size, entries.length + 1);
+assert.equal((await mergeComments(combined, other)).size, combined.size);
+const changed = indexEntries([{...entries[0], text: 'Revised'}]);
+assert.equal(await mergeComments(combined, changed, () => 'cancel'), null);
+assert.deepEqual(await mergeComments(combined, changed, () => 'keep'), combined);
+const revised = await mergeComments(combined, changed, () => 'replace');
+assert.equal([...revised.values()][0].text, 'Revised');
+assert.equal([...combined.values()][0].text, messages[0]);
+assert.deepEqual(await readComments(commentCsv(revised)), revised);
 )---"
   ), script, useBytes = TRUE)
   expect_identical(system2(node, shQuote(script)), 0L)

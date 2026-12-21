@@ -254,6 +254,7 @@ async function renderReview(view, version) {
     }
   }
   body.append(fragment);
+  updateProgress();
   status.textContent = body.rows.length ? '' : 'Keine passenden Änderungen in dieser Ansicht.';
   if (values) showFindings(view, body);
 }
@@ -281,7 +282,8 @@ function* reviewRows(scope, notes, filter = '') {
     }
     const path = [report.review[scope].sections[i + 1]].flat().filter(Boolean);
     const label = notes ? row[columns[1]] || row[columns[2]] : [...new Set(path)].join(' · ') || row[0];
-    yield { scope, notes, i, row, header, columns, changes, links, label };
+    const section = !header && (notes || (row[0] && path.length <= 1));
+    yield { scope, notes, i, row, header, columns, changes, links, label, section };
   }
 }
 
@@ -299,6 +301,7 @@ function reviewCell(entry, col) {
   if (notes) id = 'REGEL-' + address;
   return {
     type: header ? 'Spaltenkopf' : notes ? 'Hinweis' : col ? 'Datenzelle' : 'Merkmal',
+    section: entry.section && col === entry.columns[notes ? 1 : 0],
     row: header ? '' : i + 1,
     column: title,
     review: {
@@ -335,7 +338,7 @@ function reviewCommentFields(target, selection) {
 async function reviewCommentCells(rows) {
   const cells = new Map();
   for (const [scope, sheet] of Object.entries(report.review)) {
-    const wanted = new Set(rows.filter(row => row[1] === sheet.sheet).map(row => row[2]));
+    const wanted = new Set(rows.filter(row => row.sheet === sheet.sheet).map(row => row.address));
     if (!wanted.size) continue;
     reviewData[scope] ??= await decodeRows(sheet);
     for (const notes of [false, true]) {
@@ -350,6 +353,3 @@ async function reviewCommentCells(rows) {
   }
   return cells;
 }
-render().catch((error) => {
-  document.querySelector('#status').textContent = error.message;
-});

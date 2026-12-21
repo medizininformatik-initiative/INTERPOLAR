@@ -91,11 +91,10 @@ statistic. Per-case counts include every case in the selected group. No
 qualifying records means zero. Minimum and maximum require at least five
 evaluable cases. The matching Excel workbook is in the same folder.
 
+Enter your initials in **Kürzel**. Click a circle to mark a section as checked.
 Click or right-click a cell, choose **Kommentar hinzufügen** and confirm with
-**Kommentar übernehmen**. Before closing the page, choose **Kommentare prüfen**
-→ **Kommentare herunterladen** to save all comments as a CSV. To resume, open
-the same HTML file and choose **Kommentare prüfen** → **Kommentare laden**.
-Select your latest CSV. Loading replaces the current comments after confirmation.
+**Kommentar übernehmen**. [Save your work](#save-and-resume-a-review) before
+closing the tab.
 
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
 
@@ -214,6 +213,27 @@ the selected workbook using LibreOffice with Java UNO and JDK 11 or later. An `x
 marks an unfilled cell. Column J contains the combined medians. See
 **Metaanalyse** for the full subgroup results.
 
+### Save and resume a review
+
+Use a distinct **Kürzel** for each reviewer. The counter shows your checked
+sections in the visible selection. Click a check mark to undo it.
+
+1. Choose **Kommentare prüfen** → **Kommentare herunterladen**. The timestamped
+   CSV contains all comments and check marks. Confirm **CSV gespeichert** only
+   after checking that the download succeeded.
+2. To resume, open the same HTML, enter your initials and choose **Kommentare
+   prüfen** → **Kommentare laden**. Select the latest unchanged CSV. Confirm
+   to replace any work already in the tab.
+3. To combine reviews, choose **Zusammenführen** and select one or more CSVs.
+   Comments from different reviewers stay separate. If the same reviewer wrote
+   two versions for one cell, choose which to keep. Download the combined CSV.
+
+The tab uses temporary browser storage to restore work after a reload, including
+an unfinished comment. If storage is unavailable, the page displays a warning.
+Always save the CSV before closing the tab. A CSV from a different report is
+rejected. For older CSVs without a report identifier, verify the source yourself
+before entering the original reviewer's initials.
+
 ### Maintain the cohort template
 
 Keep cohort workbooks in `R-Cohort_Description/inst/extdata`. The regular
@@ -255,15 +275,13 @@ switching between sites.
    definitions, orange (C) calculation rules and green (NEW) new measures.
    Purple (A) refers to the first occurrence of the same change.
    Select **Änderungen ohne Wiederholungen** to skip repeated changes.
-3. Click or right-click a cell, choose **Kommentar hinzufügen** and save
-   your comment with **Kommentar übernehmen**.
-4. Choose **Kommentare prüfen** → **Kommentare herunterladen** to save all
-   comments across sites and sheets in one CSV. Check that the download finished
-   before closing the tab. The browser warns about unsaved changes.
-5. To resume, open the same HTML file, choose **Kommentare prüfen** →
-   **Kommentare laden** and select the latest unchanged CSV. Confirm if you
-   want to replace comments already in the tab. Download the full CSV again
-   after making changes.
+3. Enter your **Kürzel**. In **Alle Zeilen**, click the circle beside a section
+   or rule to mark it as checked. Local results are tracked per site, station,
+   data source, study and FAS. Rules and the planned cross-site sheet are shared.
+4. Click or right-click a cell, choose **Kommentar hinzufügen** and confirm
+   with **Kommentar übernehmen**. Use **Kommentare prüfen** to
+   [save, resume or combine reviews](#save-and-resume-a-review) across all sites
+   and sheets.
 
 The review CSV includes the worksheet, cell address, definitions, selection and
 comments. It omits result values. Check the free text before sharing the CSV.

@@ -314,7 +314,7 @@ writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_di
   report$previousSections <- attr(context$sections, "previous")
   if (!is.null(context$review)) {
     report$review <- context$review
-    html[html == "render();"] <- paste(readLines(file.path(context$assets, "cohort-review.js"), encoding = "UTF-8"), collapse = "\n")
+    html[html == "// cohort-review"] <- paste(readLines(file.path(context$assets, "cohort-review.js"), encoding = "UTF-8"), collapse = "\n")
   }
   if (!is.null(tables)) {
     html[html == "// cohort-summary"] <- paste(readLines(file.path(context$assets, "cohort-summary.js"), encoding = "UTF-8"), collapse = "\n")
@@ -324,6 +324,9 @@ writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_di
     })
   }
   data <- jsonlite::toJSON(report, auto_unbox = TRUE, null = "null")
+  # Include runs, site selections, delivered values and definitions, independent of the HTML filename.
+  comment_id <- digest::digest(enc2utf8(data), algo = "sha256", serialize = FALSE)
+  html[html == "// comment-source"] <- sprintf("report.commentId = '%s';", comment_id)
   data <- gsub("<", "\\\\u003c", data)
   html[html == "__COHORT_DATA__"] <- data
   writeLines(enc2utf8(html), path, useBytes = TRUE)
@@ -346,9 +349,11 @@ function csvField(value) {
 }
 
 const selectionHeaders = fields.map(([, title]) => title);
-const commentHeader = report.review
+const legacyHeader = report.review
   ? reviewCommentHeader(selectionHeaders)
   : ['Lauf', ...selectionHeaders, 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar'];
+
+const commentHeader = [...legacyHeader.slice(0, -1), 'Ausleitung', 'Kürzel', 'Eintrag', 'Kommentar'];
 
 function commentFields(target) {
   const selection = fields.map(([field]) => target.selection[field] ?? '');
@@ -357,9 +362,17 @@ function commentFields(target) {
     target.type, target.row, target.column, target.value];
 }
 
+function recordKey(target, reviewer, kind) {
+  return JSON.stringify([commentKey(target), reviewer, kind]);
+}
+
 function commentCsv(entries) {
   const rows = [commentHeader];
-  for (const {target, text} of entries.values()) rows.push([...commentFields(target), text]);
+  for (const {target, reviewer, kind, text} of entries.values()) {
+    rows.push([...commentFields(target), report.commentId, reviewer, kind, text]);
+  }
+  // An empty snapshot after deleting the last comment still belongs to one report.
+  if (rows.length === 1) rows.push([...Array(legacyHeader.length - 1).fill(''), report.commentId, '', 'Leer', '']);
   return rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
 }
 
@@ -376,15 +389,13 @@ function parseCommentCsv(csv) {
     const value = match[1].replaceAll('""', '"');
     row.push(value.startsWith("'") && csvGuard.test(value) ? value.slice(1) : value);
     if (match[2] !== ';') {
-      if (row.length !== commentHeader.length) throw new Error('Die Spalten passen nicht zu dieser Ansicht.');
+      if (rows.length && row.length !== rows[0].length) throw new Error('Eine Zeile der CSV ist unvollständig.');
       rows.push(row);
       row = [];
     }
   }
-  if (row.length || !rows.length || rows[0].some((title, i) => title !== commentHeader[i])) {
-    throw new Error('Bitte die unveränderte Kommentar-CSV dieser Ansicht auswählen.');
-  }
-  return rows.slice(1);
+  if (row.length || rows.length < 2) throw new Error('Die Kommentar-CSV ist unvollständig.');
+  return rows;
 }
 
 function standardCommentCell(view, column, row = '', values) {
@@ -395,53 +406,120 @@ function standardCommentCell(view, column, row = '', values) {
   }
   const col = view.headers.indexOf(column);
   const heading = !col && values[0] && values.slice(1).every(value => !value);
-  return {selection, type: heading ? 'Abschnitt' : 'Datenzelle', row, column,
+  return {selection, type: heading ? 'Abschnitt' : 'Datenzelle', row, column, section: Boolean(heading),
     value: heading ? values[0] : formatCell(values[col], column)};
 }
 
-async function readComments(csv) {
-  const rows = parseCommentCsv(csv);
-  const loaded = new Map();
-  const cells = report.review ? await reviewCommentCells(rows) : null;
-  const start = commentHeader.indexOf(selectionHeaders[0]);
+// Store only coordinates, initials and user input in the tab. Rebuild cell
+// metadata from the current HTML for both tab recovery and CSV imports.
+function compactEntry({target, reviewer, kind, text}) {
+  const selection = fields.map(([field]) => target.selection[field] ?? '');
+  const cell = target.review ? {sheet: target.review.sheet, address: target.review.address}
+    : {row: target.row, column: target.column};
+  return {...cell, selection, reviewer, kind, text};
+}
+
+async function resolveEntries(records) {
+  const cells = report.review ? await reviewCommentCells(records) : null;
   const bySelection = new Map(views.map(view =>
-    [JSON.stringify(fields.map(([field]) => view.selection[field])), view]));
+    [JSON.stringify(fields.map(([field]) => view.selection[field] ?? '')), view]));
   let previous, values;
-  for (const [index, row] of rows.entries()) {
-    const selection = row.slice(start, start + fields.length);
+  const entries = [];
+  for (const [index, record] of records.entries()) {
+    const {selection, reviewer, kind, text, metadata} = record;
     const view = bySelection.get(JSON.stringify(selection));
-    const text = row.at(-1);
     let target;
     if (cells) {
-      const cell = cells.get(row[1] + '!' + row[2]);
+      const cell = cells.get(record.sheet + '!' + record.address);
       if (cell) {
         const local = cell.review.scope === 'local' && !cell.review.notes;
-        if (!local || view) target = {...cell, selection: local ? view.selection : {}};
+        if (local ? view : !selection.some(Boolean)) target = {...cell, selection: local ? view.selection : {}};
       }
     } else if (view) {
       if (view !== previous) values = await decodeRows(view);
       previous = view;
-      const excelRow = row.at(-4) === '' ? '' : Number(row.at(-4));
-      const column = row.at(-3);
-      const data = values[excelRow - 5];
-      if (view.headers.includes(column) && (excelRow === '' || data?.some(Boolean))) {
-        target = standardCommentCell(view, column, excelRow, data);
+      const {row, column} = record;
+      const data = values[row - 5];
+      if (view.headers.includes(column) && (row === '' || data?.some(Boolean))) {
+        target = standardCommentCell(view, column, row, data);
       }
     }
-    if (!target || !text.trim() || commentFields(target).some((value, i) => String(value) !== row[i])) {
-      throw new Error('Kommentar ' + (index + 1) + ' ist leer oder passt nicht zu dieser HTML-Datei.');
+    if (!target || (metadata && commentFields(target).some((value, i) => String(value) !== metadata[i]))) {
+      throw new Error('Eintrag ' + (index + 1) + ' passt nicht zu dieser HTML-Datei.');
     }
-    const key = commentKey(target);
-    if (loaded.has(key)) throw new Error('Die CSV enthält mehrere Kommentare für dieselbe Zelle und Auswahl.');
-    loaded.set(key, {target, text});
+    entries.push({target, reviewer, kind, text});
+  }
+  return entries;
+}
+
+function indexEntries(entries) {
+  const loaded = new Map();
+  for (const entry of entries) {
+    const {target, reviewer, kind, text} = entry;
+    if (
+      !reviewer.trim() || reviewer !== reviewer.trim() || reviewer.length > 24 ||
+      !(kind === 'Kommentar' && text.trim() || kind === 'Geprüft' && target.section && !text)
+    ) {
+      throw new Error('Kürzel, Kommentar oder Prüfmarkierung ist ungültig.');
+    }
+    const key = recordKey(target, reviewer, kind);
+    if (loaded.has(key)) throw new Error('Doppelter Eintrag für dieselbe Zelle und dasselbe Kürzel.');
+    loaded.set(key, entry);
   }
   return loaded;
+}
+
+async function readComments(csv, confirmLegacy) {
+  const [header, ...rows] = parseCommentCsv(csv);
+  const matches = expected => header.length === expected.length && header.every((name, i) => name === expected[i]);
+  const legacy = matches(legacyHeader);
+  if (!legacy && !matches(commentHeader)) throw new Error('Die Spalten passen nicht zu dieser Ansicht.');
+  const legacyReviewer = legacy && confirmLegacy?.();
+  if (legacy && !legacyReviewer) throw new Error('Die Ausleitung ist für diese CSV nicht bestätigt.');
+  if (!legacy && rows.some(row => row.at(-4) !== report.commentId)) {
+    throw new Error('Die CSV gehört zu einer anderen Ausleitung. Bitte die zugehörige HTML-Datei öffnen.');
+  }
+  if (!legacy && rows.length === 1 && rows[0].at(-2) === 'Leer') {
+    const empty = rows[0].every((value, i) => !value || i === header.length - 4 || i === header.length - 2);
+    if (!empty) throw new Error('Der leere Prüfstand enthält unerwartete Angaben.');
+    return new Map();
+  }
+  const start = header.indexOf(selectionHeaders[0]);
+  const records = rows.map(row => {
+    const metadata = row.slice(0, legacyHeader.length - 1);
+    const selection = row.slice(start, start + fields.length);
+    const cell = report.review ? {sheet: row[1], address: row[2]}
+      : {row: metadata.at(-3) === '' ? '' : Number(metadata.at(-3)), column: metadata.at(-2)};
+    return {...cell, metadata, selection, reviewer: legacy ? legacyReviewer : row.at(-3),
+      kind: legacy ? 'Kommentar' : row.at(-2), text: row.at(-1)};
+  });
+  return indexEntries(await resolveEntries(records));
+}
+
+async function mergeComments(current, incoming, choose) {
+  const merged = new Map(current);
+  for (const [key, next] of incoming) {
+    const existing = merged.get(key);
+    if (existing && existing.text !== next.text) {
+      const decision = await choose(existing, next);
+      if (decision === 'keep') continue;
+      if (decision !== 'replace') return null;
+    }
+    merged.set(key, next);
+  }
+  return merged;
 }
 )---"
 
 cohortCommentsScript <- r"---(
 let comments = new Map();
 let savedComments = new Map();
+let pendingDownload;
+const reviewerInput = document.querySelector('#reviewer');
+const confirmDownload = document.querySelector('#confirm-download');
+const tabNotice = document.querySelector('#tab-notice');
+const tabKey = 'cohort-review:' + report.commentId;
+const byCell = new Map();
 const commentTargets = new WeakMap();
 const commentMenu = document.querySelector('#comment-menu');
 const commentEditor = document.querySelector('#comment-editor');
@@ -454,16 +532,83 @@ let menuCell;
 let editedTarget;
 let editedCell;
 
+function reviewer() {
+  return reviewerInput.value.trim();
+}
+
+function requireReviewer() {
+  reviewerInput.setCustomValidity(reviewer() ? '' : 'Bitte zuerst dein Kürzel eintragen.');
+  return reviewerInput.reportValidity();
+}
+
+function indexCells() {
+  byCell.clear();
+  for (const entry of comments.values()) {
+    const key = commentKey(entry.target);
+    if (!byCell.has(key)) byCell.set(key, []);
+    byCell.get(key).push(entry);
+  }
+}
+
+function refreshComments() {
+  indexCells();
+  for (const cell of viewport.querySelectorAll('th, td')) {
+    const target = commentTargets.get(cell);
+    if (target && (target.section || cell.classList.contains('has-comment') || byCell.has(commentKey(target)))) {
+      markComment(cell, target);
+    }
+  }
+  updateProgress();
+  updateCommentWarning();
+}
+
+function updateProgress() {
+  const buttons = viewport.querySelectorAll('.section-check');
+  const checked = viewport.querySelectorAll('.section-check[aria-pressed=true]');
+  document.querySelector('#section-progress').textContent = buttons.length && reviewer()
+    ? checked.length + '/' + buttons.length + ' geprüft' : '';
+}
+
+function toggleSection(target) {
+  if (!requireReviewer() || !commentEditor.hidden) return;
+  const key = recordKey(target, reviewer(), 'Geprüft');
+  if (comments.has(key)) comments.delete(key);
+  else comments.set(key, {target, reviewer: reviewer(), kind: 'Geprüft', text: ''});
+  refreshComments();
+}
+
 function markComment(cell, target) {
-  const hasComment = comments.has(commentKey(target));
-  cell.classList.toggle('has-comment', hasComment);
+  const entries = byCell.get(commentKey(target)) ?? [];
+  const notes = entries.filter(entry => entry.kind === 'Kommentar');
+  cell.classList.toggle('has-comment', notes.length > 0);
   cell.querySelector('.comment-marker')?.remove();
-  if (hasComment) {
+  if (notes.length) {
     const marker = document.createElement('span');
     marker.className = 'comment-marker';
-    marker.textContent = '◆';
-    marker.setAttribute('aria-label', 'Kommentiert');
+    marker.textContent = notes.length === 1 ? '◆' : '◆' + notes.length;
+    marker.setAttribute('aria-label', 'Kommentiert von ' + notes.map(e => e.reviewer).join(', '));
     cell.append(marker);
+  }
+  if (target.section) {
+    let button = cell.querySelector('.section-check');
+    if (!button) {
+      button = document.createElement('button');
+      button.className = 'section-check';
+      button.type = 'button';
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        toggleSection(target);
+      });
+      cell.prepend(button);
+    }
+    const checked = entries.filter(entry => entry.kind === 'Geprüft').map(entry => entry.reviewer);
+    const active = checked.includes(reviewer());
+    button.textContent = active ? '✓' : '○';
+    button.setAttribute('aria-pressed', active);
+    const label = target.review?.notes ? 'Hinweis' : 'Abschnitt';
+    button.title = (active ? 'Prüfmarkierung entfernen' : label + ' als geprüft markieren') +
+      (checked.length ? ' · Geprüft von ' + checked.join(', ') : '');
+    button.setAttribute('aria-label', button.title + ' · ' + commentCellLocation(target));
   }
 }
 
@@ -480,7 +625,7 @@ function closeCommentMenu() {
 }
 
 function openCommentMenu(event, cell) {
-  if (!commentTargets.has(cell)) return;
+  if (!commentTargets.has(cell) || event.target.closest('.section-check')) return;
   event.preventDefault();
   if (!commentEditor.hidden) {
     commentInput.focus({preventScroll: true});
@@ -489,7 +634,7 @@ function openCommentMenu(event, cell) {
   hideTooltip();
   menuCell = cell;
   const target = commentTargets.get(cell);
-  commentMenu.textContent = comments.has(commentKey(target)) ? 'Kommentar bearbeiten …' : 'Kommentar hinzufügen …';
+  commentMenu.textContent = comments.has(recordKey(target, reviewer(), 'Kommentar')) ? 'Kommentar bearbeiten …' : 'Kommentar hinzufügen …';
   const position = cell.getBoundingClientRect();
   const x = event.clientX || position.left;
   const y = event.clientY || position.bottom;
@@ -518,8 +663,14 @@ function commentCellValue(target) {
 }
 
 function editComment(cell) {
+  if (!requireReviewer()) return;
   editedTarget = commentTargets.get(cell);
-  const existing = comments.get(commentKey(editedTarget));
+  reviewerInput.disabled = true;
+  const existing = comments.get(recordKey(editedTarget, reviewer(), 'Kommentar'));
+  document.querySelector('#comment-editor-title').textContent = 'Zellkommentar · ' + reviewer();
+  const others = (byCell.get(commentKey(editedTarget)) ?? []).filter(e =>
+    e.kind === 'Kommentar' && e.reviewer !== reviewer());
+  document.querySelector('#other-comments').textContent = others.map(e => e.reviewer + ' · ' + e.text).join('\n');
   document.querySelector('#comment-selection').textContent = commentSelection(editedTarget.selection);
   document.querySelector('#comment-location').textContent = commentCellLocation(editedTarget);
   document.querySelector('#comment-value').textContent = commentCellValue(editedTarget);
@@ -559,6 +710,7 @@ function positionCommentEditor() {
 
 function closeCommentEditor() {
   commentEditor.hidden = true;
+  reviewerInput.disabled = false;
   (editedCell.isConnected ? editedCell : openOverview).focus({preventScroll: true});
   editedCell = undefined;
   editedTarget = undefined;
@@ -571,22 +723,71 @@ function warnBeforeLeaving(event) {
 }
 
 function updateCommentWarning() {
-  const draft = editedTarget && commentInput.value !== (comments.get(commentKey(editedTarget))?.text ?? '');
-  const changed = comments.size !== savedComments.size ||
+  const draft = editedTarget && commentInput.value !==
+    (comments.get(recordKey(editedTarget, reviewer(), 'Kommentar'))?.text ?? '');
+  const changed = !savedComments || comments.size !== savedComments.size ||
     [...comments].some(([key, entry]) => savedComments.get(key)?.text !== entry.text);
   if (draft || changed) window.addEventListener('beforeunload', warnBeforeLeaving);
   else window.removeEventListener('beforeunload', warnBeforeLeaving);
-  openOverview.textContent = 'Kommentare prüfen (' + comments.size + ')' + (changed ? ' · ungesichert' : '');
+  const count = [...comments.values()].filter(entry => entry.kind === 'Kommentar').length;
+  openOverview.textContent = 'Kommentare prüfen (' + count + ')' + (changed || draft ? ' · ungesichert' : '');
   document.querySelector('#download-comments').disabled = !comments.size && !changed;
+  confirmDownload.hidden = !pendingDownload;
+  try {
+    const selection = Object.fromEntries(fields.map(([field], i) => [field, controls[i].value]));
+    const state = {
+      reviewer: reviewer(), changed, entries: Array.from(comments.values(), compactEntry),
+      selection, left: viewport.scrollLeft, top: viewport.scrollTop
+    };
+    if (report.review) state.review = {scope: reviewScope, notes: reviewNotes, filter: changeFilter.value};
+    if (draft) state.draft = compactEntry({target: editedTarget, reviewer: reviewer(), kind: 'Kommentar', text: commentInput.value});
+    sessionStorage.setItem(tabKey, JSON.stringify(state));
+  } catch {
+    tabNotice.textContent = 'Der Tab kann den Stand nicht zwischenspeichern. Vor dem Neuladen die CSV sichern.';
+  }
+}
+
+async function openReport() {
+  let state, draft;
+  try {
+    state = JSON.parse(sessionStorage.getItem(tabKey));
+    if (state) {
+      const entries = await resolveEntries(state.draft ? [...state.entries, state.draft] : state.entries);
+      if (state.draft) draft = entries.pop();
+      comments = indexEntries(entries);
+      reviewerInput.value = state.reviewer;
+      savedComments = state.changed ? null : new Map(comments);
+      indexCells();
+      if (state.review && report.review && ['local', 'global'].includes(state.review.scope)) {
+        reviewScope = state.review.scope;
+        reviewNotes = state.review.notes;
+        changeFilter.value = state.review.filter;
+      }
+    }
+  } catch {
+    state = draft = null;
+    tabNotice.textContent = 'Zwischenspeicher nicht verfügbar. Bitte lade die letzte CSV und sichere Änderungen vor dem Neuladen.';
+  }
+  await render(0, state?.selection);
+  if (state) {
+    viewport.scrollTo(state.left, state.top);
+    if (draft) {
+      await goToComment(draft.target);
+      commentInput.value = draft.text;
+    }
+    updateCommentWarning();
+  }
+  // Capture navigation since the last edit, including filters and scrolling.
+  window.addEventListener('pagehide', updateCommentWarning);
 }
 
 function storeComment(text) {
   const target = editedTarget;
-  const key = commentKey(target);
+  const key = recordKey(target, reviewer(), 'Kommentar');
   if (text === null) comments.delete(key);
-  else comments.set(key, {target, text});
-  markComment(editedCell, target);
+  else comments.set(key, {target, text, reviewer: reviewer(), kind: 'Kommentar'});
   closeCommentEditor();
+  refreshComments();
 }
 
 function downloadComments() {
@@ -594,44 +795,73 @@ function downloadComments() {
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
-  const filename = decodeURIComponent(window.location.pathname.split('/').pop());
-  link.download = filename.replace(/\.html?$/i, '') + '_comments.csv';
+  const filename = decodeURIComponent(window.location.pathname.split('/').pop()).replace(/\.html?$/i, '');
+  const now = new Date();
+  const stamp = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString()
+    .slice(0, 19).replace('T', '_').replaceAll(':', '-');
+  link.download = filename + '_comments_' + stamp + '.csv';
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  savedComments = new Map(comments);
-  updateCommentWarning();
-  commentStatus.textContent = 'Download gestartet. Prüfe vor dem Schließen, ob die CSV gespeichert wurde.';
+  // A browser download can still be cancelled or blocked after the click.
+  pendingDownload = new Map(comments);
+  confirmDownload.hidden = false;
+  commentStatus.textContent = 'Prüfe, ob ' + link.download + ' gespeichert wurde. Bestätige erst danach.';
 }
 
-async function loadComments(file) {
-  const button = document.querySelector('#load-comments');
-  button.disabled = true;
+function resolveConflict(existing, incoming) {
+  const dialog = document.querySelector('#comment-conflict');
+  dialog.querySelector('p').textContent = existing.reviewer + ' · ' + commentLocation(existing.target);
+  dialog.querySelector('#existing-text').textContent = existing.text;
+  dialog.querySelector('#incoming-text').textContent = incoming.text;
+  dialog.returnValue = 'cancel';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), {once: true});
+    dialog.showModal();
+  });
+}
+
+async function loadComments(files, merge) {
+  const actions = commentOverview.querySelectorAll('.comment-actions button');
+  actions.forEach(button => button.disabled = true);
   commentStatus.textContent = 'Kommentare werden geprüft …';
   try {
-    const loaded = await readComments(await file.text());
-    if (!commentOverview.open) return;
-    if ((comments.size || savedComments.size) && !window.confirm('Alle aktuellen Kommentare durch den Stand aus der CSV ersetzen?')) {
-      commentStatus.textContent = 'Die aktuellen Kommentare bleiben erhalten.';
+    let loaded = merge ? new Map(comments) : null;
+    let legacy = false;
+    for (const file of files) {
+      const csv = await file.text();
+      if (!commentOverview.open) return;
+      const imported = await readComments(csv, () => {
+        legacy = true;
+        return window.prompt(file.name + ' enthält keine Ausleitungskennung. Nur fortfahren, wenn du die Herkunft geprüft hast. Bitte das Kürzel der prüfenden Person eingeben.')?.trim();
+      });
+      if (!commentOverview.open) return;
+      loaded = merge ? await mergeComments(loaded, imported, resolveConflict) : imported;
+      if (!loaded) throw new Error('Zusammenführen abgebrochen.');
+    }
+    if (
+      !merge && (comments.size || !savedComments || savedComments.size) &&
+      !window.confirm('Alle aktuellen Kommentare und Prüfmarkierungen durch den Stand aus der CSV ersetzen?')
+    ) {
+      commentStatus.textContent = 'Der aktuelle Stand bleibt erhalten.';
       return;
     }
     comments = loaded;
-    savedComments = new Map(comments);
-    for (const cell of viewport.querySelectorAll('th, td')) {
-      const target = commentTargets.get(cell);
-      if (target && (cell.classList.contains('has-comment') || comments.has(commentKey(target)))) markComment(cell, target);
-    }
+    pendingDownload = undefined;
+    if (!merge) savedComments = legacy ? null : new Map(comments);
+    refreshComments();
     showCommentOverview();
-    commentStatus.textContent = 'Kommentarstand geladen. Du kannst die Prüfung fortsetzen.';
+    commentStatus.textContent = merge ? 'Prüfstände zusammengeführt.' : 'Prüfstand geladen.';
   } catch (error) {
-    commentStatus.textContent = 'Keine Kommentare geladen. ' + error.message;
+    commentStatus.textContent = 'Stand unverändert. ' + error.message;
   } finally {
-    button.disabled = false;
+    actions.forEach(button => button.disabled = false);
+    updateCommentWarning();
   }
 }
 
-async function goToComment(target) {
+async function goToComment(target, edit = true) {
   commentOverview.close();
   if (report.review) await revealReviewComment(target);
   else if (!fields.every(([field], index) => controls[index].value === target.selection[field])) {
@@ -644,7 +874,8 @@ async function goToComment(target) {
   });
   if (cell) {
     cell.scrollIntoView({block: 'center', inline: 'nearest'});
-    editComment(cell);
+    if (edit) editComment(cell);
+    else cell.focus({preventScroll: true});
   }
 }
 
@@ -654,30 +885,45 @@ function showCommentOverview() {
     return;
   }
   const list = document.querySelector('#comment-list');
+  const sections = document.querySelector('#checked-list');
   list.replaceChildren();
-  document.querySelector('#comment-summary').textContent = comments.size
-    ? report.run + ' · ' + comments.size + (comments.size === 1 ? ' Kommentar' : ' Kommentare')
-    : 'Für diesen Lauf wurden noch keine Kommentare erfasst.';
-  commentStatus.textContent = '';
-  updateCommentWarning();
-  for (const {target, text} of comments.values()) {
-    const item = document.createElement('li');
-    const location = document.createElement('strong');
-    const value = document.createElement('p');
-    const message = document.createElement('p');
-    const edit = document.createElement('button');
-    location.textContent = commentLocation(target);
-    value.textContent = commentCellValue(target);
-    message.textContent = text;
-    edit.type = 'button';
-    edit.className = 'comment-icon-button';
-    edit.textContent = '✎';
-    edit.setAttribute('aria-label', 'Kommentar bearbeiten: ' + location.textContent);
-    edit.title = 'Kommentar bearbeiten';
-    edit.addEventListener('click', () => goToComment(target));
-    item.append(location, edit, value, message);
-    list.append(item);
+  sections.replaceChildren();
+  let checked = 0;
+  let differences = 0;
+  for (const entries of byCell.values()) {
+    const notes = entries.filter(entry => entry.kind === 'Kommentar');
+    const differing = new Set(notes.map(e => e.text)).size > 1;
+    if (differing) differences++;
+    for (const {target, reviewer: author, kind, text} of entries) {
+      const section = kind === 'Geprüft';
+      if (section) checked++;
+      const item = document.createElement('li');
+      const location = document.createElement('strong');
+      const value = document.createElement('p');
+      const message = document.createElement('p');
+      const edit = document.createElement('button');
+      location.textContent = author + ' · ' + commentLocation(target);
+      value.textContent = commentCellValue(target);
+      message.textContent = text;
+      if (differing && !section) item.className = 'different-comments';
+      edit.type = 'button';
+      edit.className = 'comment-icon-button';
+      const editable = !section && reviewer() === author;
+      edit.textContent = editable ? '✎' : '↗';
+      edit.title = editable ? 'Kommentar bearbeiten' : 'Zur Zelle';
+      edit.setAttribute('aria-label', edit.title + ' · ' + location.textContent);
+      edit.addEventListener('click', () => goToComment(target, editable));
+      item.append(location, edit, value, message);
+      (section ? sections : list).append(item);
+    }
   }
+  sections.parentElement.hidden = !checked;
+  sections.previousElementSibling.textContent = 'Prüfmarkierungen (' + checked + ')';
+  document.querySelector('#comment-summary').textContent =
+    'Kommentare (' + (comments.size - checked) + ') · Prüfmarkierungen (' + checked + ')' +
+    (differences ? ' · Unterschiedliche Kommentare zu ' + differences + ' Zelle(n) sind farbig markiert.' : '');
+  commentStatus.textContent = pendingDownload ? 'Bitte prüfe und bestätige den letzten Download.' : '';
+  updateCommentWarning();
   if (!commentOverview.open) commentOverview.showModal();
 }
 
@@ -686,6 +932,7 @@ viewport.addEventListener('click', event => {
   if (!window.getSelection()?.toString()) openCommentMenu(event, event.target.closest('th, td'));
 });
 viewport.addEventListener('keydown', event => {
+  if (event.target.closest('.section-check')) return;
   if (['Enter', ' ', 'ContextMenu'].includes(event.key) || (event.shiftKey && event.key === 'F10')) {
     openCommentMenu(event, event.target.closest('th, td'));
   }
@@ -735,11 +982,26 @@ commentEditor.addEventListener('keydown', event => {
 openOverview.addEventListener('click', showCommentOverview);
 document.querySelector('#close-comment-overview').addEventListener('click', () => commentOverview.close());
 document.querySelector('#download-comments').addEventListener('click', downloadComments);
-document.querySelector('#load-comments').addEventListener('click', () => commentFile.click());
+confirmDownload.addEventListener('click', () => {
+  savedComments = pendingDownload;
+  pendingDownload = undefined;
+  updateCommentWarning();
+  commentStatus.textContent = 'Download bestätigt.';
+});
+reviewerInput.addEventListener('input', () => reviewerInput.setCustomValidity(''));
+reviewerInput.addEventListener('change', refreshComments);
+document.querySelector('#load-comments').addEventListener('click', () => {
+  commentFile.multiple = false;
+  commentFile.click();
+});
+document.querySelector('#merge-comments').addEventListener('click', () => {
+  commentFile.multiple = true;
+  commentFile.click();
+});
 commentFile.addEventListener('change', () => {
-  const file = commentFile.files[0];
+  const files = Array.from(commentFile.files);
   commentFile.value = '';
-  if (file) loadComments(file);
+  if (files.length) loadComments(files, commentFile.multiple);
 });
 )---"
 
@@ -794,7 +1056,7 @@ cohortHTMLTemplate <- c(
   "}",
   "header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
   "header h1{margin-right:auto}",
-  "main:has(.results[hidden]) header button{display:none}",
+  "main:has(.results[hidden]) header :is(button,label,#section-progress){display:none}",
   "#report-details{width:min(68rem,95vw);max-height:90dvh}",
   "#report-details summary{cursor:pointer;padding:6px 0;font-weight:600}",
   "#exclusions div{overflow:auto} #exclusions table{table-layout:auto;min-width:0}",
@@ -807,6 +1069,15 @@ cohortHTMLTemplate <- c(
   "#comment-menu{position:fixed;z-index:6;background:white;border:1px solid #6b969e;border-radius:6px;box-shadow:0 3px 12px #163f4840}",
   "[aria-haspopup]:focus-visible{outline:2px solid #28616d;outline-offset:-2px}",
   ".comment-marker{color:#006173;font-size:.8em;margin-inline-start:.35em}",
+  "#reviewer{font:inherit;width:8ch;padding:5px;border:1px solid #639398;border-radius:4px}",
+  "#section-progress{font-size:.875rem;color:#20555d}",
+  ".section-check{float:right;cursor:pointer;border:1px solid #639398;border-radius:4px;",
+  "  width:1.75rem;height:1.75rem;margin-left:4px;background:white;color:#163f48;font:inherit}",
+  ".section-check[aria-pressed=true],#confirm-download{background:#20555d;color:white}",
+  "#tab-notice:empty,#other-comments:empty,#comment-status:empty{display:none}",
+  "#tab-notice,.different-comments{background:#fff2dc;color:#762800;padding:6px}",
+  "#other-comments,#comment-conflict pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto}",
+  "#comment-conflict{width:min(36rem,96vw)}",
   ".comment-dialog{color:#142d34;background:white;border:1px solid #a9c5ca;border-radius:10px;padding:20px;overflow:auto;overflow-wrap:anywhere}",
   ".comment-dialog::backdrop{background:#142d3440}",
   "#comment-editor{position:fixed;z-index:6;width:min(27rem,calc(100% - 16px));max-height:calc(100% - 16px);",
@@ -817,10 +1088,10 @@ cohortHTMLTemplate <- c(
   ".comment-dialog .comment-icon-button{display:grid;place-items:center;min-width:36px;min-height:36px;",
   "  font-size:1.35rem;line-height:1;padding:0;border:1px solid transparent;border-radius:6px;background:transparent}",
   ".comment-dialog .comment-icon-button:hover{background:#e6eff1;border-color:#a9c5ca}",
-  "#comment-list{list-style:none;padding:0;margin:0}",
-  "#comment-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;",
+  "#comment-overview ul{list-style:none;padding:0;margin:0}",
+  "#comment-overview li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;",
   "  column-gap:12px;border-top:1px solid #d5e0e2;padding:12px 0}",
-  "#comment-list p{grid-column:1 / -1;white-space:pre-wrap;margin:0}",
+  "#comment-overview li p{grid-column:1 / -1;white-space:pre-wrap;margin:0}",
   "#plausibility{max-height:28vh;overflow:auto}",
   ".site-grid{display:flex;gap:12px;overflow:auto;padding:8px 0}",
   ".site-grid article{min-width:275px;flex:1;background:#f3f7fa;padding:12px;border-radius:6px}",
@@ -843,9 +1114,12 @@ cohortHTMLTemplate <- c(
   "@media(max-width:720px),(max-height:680px){main{height:auto;min-height:100dvh}#cohort-summary .table{flex:none;height:65dvh}}",
   "</style>",
   "<main><header><h1>Kohortenbeschreibung</h1>",
+  "  <label for='reviewer'>Kürzel <input id='reviewer' maxlength='24' required autocomplete='off'></label>",
+  "  <span id='section-progress' title='Eigene Prüfmarkierungen in der sichtbaren Auswahl'></span>",
   "  <button type='button' class='comment-button' id='open-details' aria-haspopup='dialog'>Details</button>",
   "  <button type='button' class='comment-button' id='open-comment-overview'>Kommentare prüfen (0)</button>",
   "</header>",
+  "<p id='tab-notice' role='status'></p>",
   "<nav id='cohort-tabs' aria-label='Kohortenansichten'></nav>",
   "<section class='filters' aria-label='Auswahl'></section>",
   "<section class='results'>",
@@ -875,7 +1149,8 @@ cohortHTMLTemplate <- c(
   "  <details id=\"integrity-details\" hidden><summary></summary><ul></ul></details>",
   "  <p id=\"file-integrity\" hidden></p>",
   "  <p id='run'></p><p id='period'></p><p id='ward'></p>",
-  "  <p>Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
+  "  <p>Gib dein Kürzel ein. Mit dem Kreis markierst du einen Abschnitt als geprüft.",
+  "  Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
   "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare als CSV herunterladen",
   "  und die Prüfung später mit <strong>Kommentare laden</strong> fortsetzen.",
   "  Lade die geprüfte CSV anschließend in die Nextcloud hoch.</p>",
@@ -885,6 +1160,7 @@ cohortHTMLTemplate <- c(
   "  <h2 id=\"comment-editor-title\">Zellkommentar</h2>",
   "  <p><span id=\"comment-selection\"></span><br><span id=\"comment-location\"></span></p>",
   "  <p id=\"comment-value\"></p>",
+  "  <p id='other-comments'></p>",
   "  <form>",
   "    <textarea id=\"comment-text\" aria-label=\"Kommentar\" required></textarea>",
   "    <div class=\"comment-actions\">",
@@ -896,20 +1172,32 @@ cohortHTMLTemplate <- c(
   "</div>",
   "<dialog id=\"comment-overview\" class=\"comment-dialog\" aria-labelledby=\"comment-overview-title\">",
   "  <div class=\"comment-overview-heading\">",
-  "    <h2 id=\"comment-overview-title\">Kommentare des gesamten Laufs</h2>",
+  "    <h2 id=\"comment-overview-title\">Kommentare und Prüfstand</h2>",
   "    <button type=\"button\" id=\"close-comment-overview\" class=\"comment-icon-button\"",
   "      aria-label=\"Übersicht schließen\" title=\"Übersicht schließen\" autofocus>×</button>",
   "  </div>",
   "  <p id=\"comment-summary\"></p>",
   "  <p>Prüfe die Kommentare und Zellwerte vor dem CSV-Download.</p>",
-  "  <p>Lade vor dem Schließen alle Kommentare herunter. Öffne zum Fortsetzen dieselbe HTML-Datei und lade die letzte CSV.</p>",
+  "  <p>Sichere den Stand vor dem Schließen als CSV. Zum Fortsetzen lade die letzte CSV in dieselbe HTML-Datei.</p>",
   "  <div class=\"comment-actions\">",
   "    <button type=\"button\" id=\"download-comments\">Kommentare herunterladen</button>",
+  "    <button type='button' id='confirm-download' hidden>CSV gespeichert</button>",
   "    <button type=\"button\" id=\"load-comments\">Kommentare laden</button>",
+  "    <button type='button' id='merge-comments'>Zusammenführen</button>",
   "    <input type=\"file\" id=\"comment-file\" accept=\".csv,text/csv\" hidden>",
   "  </div>",
   "  <p id=\"comment-status\" role=\"status\"></p>",
+  "  <details hidden><summary></summary><ul id='checked-list'></ul></details>",
   "  <ul id=\"comment-list\"></ul>",
+  "</dialog>",
+  "<dialog id='comment-conflict' class='comment-dialog' aria-labelledby='conflict-title'>",
+  "  <h2 id='conflict-title'>Zwei Kommentare mit demselben Kürzel</h2><p></p>",
+  "  <strong>Bisheriger Kommentar</strong><pre id='existing-text'></pre>",
+  "  <strong>Aus der CSV</strong><pre id='incoming-text'></pre>",
+  "  <form method='dialog' class='comment-actions'>",
+  "    <button value='keep'>Bisherigen behalten</button><button value='replace'>Aus CSV übernehmen</button>",
+  "    <button value='cancel' autofocus>Abbrechen</button>",
+  "  </form>",
   "</dialog>",
   "<div id=\"tooltip\" role=\"tooltip\" hidden></div>",
   "<script type=\"application/json\" id=\"cohort-data\">",
@@ -917,6 +1205,7 @@ cohortHTMLTemplate <- c(
   "</script>",
   "<script>",
   "const report = JSON.parse(document.querySelector('#cohort-data').textContent);",
+  "// comment-source",
   "const integrityDetails = document.querySelector(\"#integrity-details\");",
   "const verified = \"Prüfsumme stimmt überein\";",
   "const issues = Object.entries(report.checks).filter(([, state]) => state !== verified);",
@@ -1395,6 +1684,7 @@ function compareRows(view, rows, version) {
   "    });",
   "  }",
   "  showFindings(view, body);",
+  "  updateProgress();",
   "  compareRows(view, rows, version);",
   "}",
   r"---(
@@ -1427,8 +1717,9 @@ function showFindings(view, body) {
 )---",
   cohortCommentCsvScript,
   cohortCommentsScript,
-  "render();",
+  "// cohort-review",
   "// cohort-summary",
+  "openReport().catch(error => { document.querySelector('#status').textContent = error.message; });",
   "</script>",
   "</html>"
 )
