@@ -37,6 +37,17 @@ cohortSourceDescription <- function(source, diagnostic_dir) {
   ), collapse = "\n")
 }
 
+# Local tables are rendered before the archive adds README and run_summary.
+# Verify the same cohort files as the ZIP reader without leaving a partial manifest.
+localCohortTables <- function(renderer, run, context, members) {
+  checksum <- file.path(run$archive, "SHA256SUMS")
+  if (file.exists(checksum)) stop("Reserved archive member: SHA256SUMS", call. = FALSE)
+  on.exit(unlink(checksum))
+  writeManualChecksums(members, substring(members, nchar(run$archive) + 2L), checksum)
+  delivery <- renderer$cohortDelivery(run$archive, run, context)
+  renderer$singleCohortTables(run, context, delivery)
+}
+
 # Publish the completed sources together, with manifest paths relative to each source.
 publish <- function(module_dirs, sources, output_context) {
   member_directory <- file.path("reports", "cohort_description")
@@ -60,10 +71,10 @@ publish <- function(module_dirs, sources, output_context) {
   jsonlite::write_json(rules, rule_path, auto_unbox = TRUE)
   context <- renderer$loadCohortAggregation(assets, renderer)
   run <- data.frame(archive = cohort_dir, path = output_context, group = ".")
-  delivery <- renderer$cohortDelivery(cohort_dir, run, context)
-  tables <- renderer$singleCohortTables(run, context, delivery)
+  members <- c(cohort$members, rule_path)
+  tables <- localCohortTables(renderer, run, context, members)
   html <- publishManualCsvOutput(
-    module_dirs, basename(project), output_context, member_directory, c(cohort$members, rule_path),
+    module_dirs, basename(project), output_context, member_directory, members,
     render_html = function(path) renderer$writeCohortHTML(cohort$views, output_context, path,
       rules = rules, tables = tables, context = context, exclusions = cohort$exclusions
     ),

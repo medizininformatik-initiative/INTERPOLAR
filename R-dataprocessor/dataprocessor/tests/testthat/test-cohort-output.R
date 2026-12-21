@@ -380,3 +380,46 @@ test_that("V21 counts all cases even when binary code checks have smaller denomi
   table$N[6] <- "10"
   expect_match(env$cohortFindings(table, rules)[[1]]$rule, "Zählmerkmalen")
 })
+
+test_that("local cohort checks and station medians match the published archive", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  assets <- file.path(project, "R-Cohort_Description", "inst", "extdata")
+  renderer <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-cohort-html.R"), renderer)
+  context <- renderer$loadCohortAggregation(assets, renderer)
+  root <- tempfile("cohort-checks-")
+  on.exit(unlink(root, recursive = TRUE))
+  dirs <- list(global_dir = file.path(root, "global"), local_dir = file.path(root, "local"))
+  directory <- file.path(dirs$global_dir, "reports", "cohort_description", "regular")
+  diagnostics <- file.path(dirs$local_dir, "diagnostics", "cohort_description", "regular")
+  dir.create(directory, recursive = TRUE)
+  dir.create(diagnostics, recursive = TRUE)
+  writeLines(c("status", "completed"), file.path(diagnostics, "cohort_run_metrics.csv"))
+  writeLines(c("check,count", "patients_before_overlap_check,12"), file.path(directory, "cohort_quality.csv"))
+  data.table::fwrite(data.frame(
+    file = "ward.csv", source = "regular", ward = "A", phase = "BS", fas = "FAS 1",
+    title = "Test", period = "2026", ward_description = "Ward A", definition_status = "agreed"
+  ), file.path(directory, "cohort_manifest.csv"))
+  table <- context$expanded[-(1:4), 1:14]
+  for (field in names(table)[-1]) table[[field]] <- ""
+  table[15 - 4, c("N", "Q1", "Median", "Q3")] <- c("12", "2", "3", "7")
+  data.table::fwrite(table, file.path(directory, "ward.csv"))
+
+  html <- loadManualSubmodule(project)$publish(dirs, "regular", "test")
+  archive <- file.path(dirs$global_dir, "Cohort_Description_test.zip")
+  extracted <- file.path(root, "delivery")
+  utils::unzip(archive, exdir = extracted)
+  run <- data.frame(archive = archive, path = "test", group = ".")
+  delivery <- renderer$cohortDelivery(extracted, run, context)
+  expected <- renderer$singleCohortTables(run, context, delivery)
+  expect_identical(expected$SAP_Medianen_MA$Median, "3")
+  report <- readLines(html, encoding = "UTF-8")
+  tables <- jsonlite::fromJSON(report[startsWith(report, '{"run":')], simplifyVector = FALSE)$tables
+  workbook <- sub("[.]html$", ".xlsx", html)
+  for (sheet in c("Lieferumfang_Pruefung", "SAP_Medianen_MA")) {
+    field <- if (sheet == "Lieferumfang_Pruefung") "status" else "Median"
+    embedded <- memDecompress(base64enc::base64decode(tables[[sheet]]$rows), type = "gzip", asChar = TRUE)
+    expect_equal(jsonlite::fromJSON(embedded)[[field]], expected[[sheet]][[field]])
+    expect_equal(as.character(openxlsx::read.xlsx(workbook, sheet)[[field]]), expected[[sheet]][[field]])
+  }
+})
