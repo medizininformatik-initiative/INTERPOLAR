@@ -8,6 +8,7 @@ if (report.tables) {
   const search = panel.querySelector('input');
   const back = panel.querySelector('.back');
   const next = panel.querySelector('.next');
+  const excluded = Object.keys(report.deliveries ?? {}).filter(site => report.deliveries[site].zipExclusion);
   const labels = {
     Characteristic:'Merkmal', site:'Standort', ward:'Station', status:'Status', archive:'Lieferung',
     source:'Datenquelle', phase:'Studie', fas:'FAS', excel_row:'Excel-Zeile', subgroup:'Untergruppe',
@@ -85,7 +86,8 @@ if (report.tables) {
     }
     grid.replaceChildren();
     filters.replaceChildren();
-    panel.querySelector('p').textContent = views[key][1];
+    const warning = excluded.length ? '⚠ Wegen identischer ZIP ausgeschlossen – ' + excluded.join(', ') + '. ' : '';
+    panel.querySelector('p').textContent = warning + views[key][1];
     panel.querySelector('.paging').hidden = true;
     count.textContent = 'Wird geladen …';
     try {

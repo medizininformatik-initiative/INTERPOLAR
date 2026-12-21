@@ -194,6 +194,11 @@ Masked counts such as `<5` remain unknown.
 
 The default folder command creates `Standortvergleich.html` even for one site.
 
+If the same ZIP is selected for several sites, the report names all affected
+sites and excludes those deliveries from the combined results and median
+analysis. The original tables remain visible. Check the listed paths, correct
+the site folders and run the command again.
+
 - **Einzelstandorte** shows the original tables. Under **Details** → **Lieferungen und
   Standortvergleich**, choose an Excel row and a ward for each site.
   Downloaded comments include the site and run.

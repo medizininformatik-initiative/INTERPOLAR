@@ -128,16 +128,14 @@ test_that("Template mapping checks label shifts and excludes unsupported rows", 
   }
 })
 
-test_that("central import keeps wards separate and records unusable deliveries", {
-  env <- cohortPoolEnvironment()
-  root <- tempfile()
-  dir.create(root)
-  on.exit(unlink(root, recursive = TRUE))
+writeCohortPoolArchives <- function(env, root, sites) {
   workbook <- env$selectCohortTemplate(env$assets)
   rules <- c(list(template = basename(workbook)), env$readCohortViewerRules(workbook))
   expanded <- env$readCohortSheet(workbook, "IP-weit (lokal expandiert)", c("Characteristic", "Metric ID"))
-  folder <- file.path(root, "staging")
+  folder <- tempfile("staging-")
+  on.exit(unlink(folder, recursive = TRUE))
   dir.create(file.path(folder, "regular"), recursive = TRUE)
+  data.table::fwrite(data.frame(check = "patients_before_overlap_check", count = 15L), file.path(folder, "regular", "cohort_quality.csv"))
   jsonlite::write_json(rules, file.path(folder, "count_rules.json"), auto_unbox = TRUE)
   table <- expanded[-(1:4), 1:14]
   table[is.na(table)] <- ""
@@ -156,14 +154,16 @@ test_that("central import keeps wards separate and records unusable deliveries",
   extra$file <- paste0(extra$fas, ".csv")
   for (file in extra$file) data.table::fwrite(table, file.path(folder, "regular", file))
   manifest <- rbind(manifest, extra)
-  for (site in c("A", "B", "C")) {
+  for (site in sites) {
     dir.create(file.path(root, site))
     archive <- file.path(root, site, "Cohort_Description_2026-12-10_10-16-00.zip")
     if (site == "C") {
       writeLines("damaged", archive)
       next
     }
-    if (site == "B") manifest$release_status <- "pending"
+    manifest$title <- site
+    manifest$ward_description <- manifest$ward
+    manifest$release_status <- if (site == "B") "pending" else "approved"
     data.table::fwrite(manifest, file.path(folder, "regular", "cohort_manifest.csv"))
     files <- c(list.files(file.path(folder, "regular")), "count_rules.json")
     files <- ifelse(files == "count_rules.json", files, file.path("regular", files))
@@ -171,6 +171,14 @@ test_that("central import keeps wards separate and records unusable deliveries",
     writeLines(paste(sums, files, sep = "  "), file.path(folder, "SHA256SUMS"))
     zip::zip(archive, files = c(files, "SHA256SUMS"), root = folder, mode = "mirror")
   }
+}
+
+test_that("central import keeps wards separate and records unusable deliveries", {
+  env <- cohortPoolEnvironment()
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  writeCohortPoolArchives(env, root, c("A", "B", "C"))
   runs <- env$reportInputs(root, NULL, "^Cohort_Description_.*[.]zip$")
   tables <- env$cohortWorkbookData(runs, env$assets)
   expect_identical(tables$SAP_Medianen_MA[excel_row == 15, ward], "Station")
@@ -185,4 +193,61 @@ test_that("central import keeps wards separate and records unusable deliveries",
   expect_equal(tables$Gesamtkohorte[excel_row == 6, K_expected], 3)
   expect_setequal(tables$Lieferumfang_Pruefung$site, c("A", "B", "C"))
   expect_true(any(tables$Lieferumfang_Pruefung$status == "Freigabe fehlt"))
+})
+
+test_that("copies of a ZIP remain visible but contribute neither totals nor ward medians", {
+  env <- cohortPoolEnvironment()
+  sys.source(file.path(env$assets, "render-cohort-html.R"), env)
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  writeCohortPoolArchives(env, root, c("A", "D"))
+  dir.create(file.path(root, "B"))
+  copy <- file.path(root, "B", "Cohort_Description_copy.zip")
+  expect_true(file.copy(list.files(file.path(root, "A"), full.names = TRUE), copy))
+  runs <- env$reportInputs(root, NULL, "^Cohort_Description_.*[.]zip$")
+  context <- env$cohortAggregationContext(env$assets)
+
+  # Direct ZIP import, with no other site to contribute.
+  copies <- env$cohortWorkbookData(runs[1:2, ], env$assets, context)
+  expect_true("Status" %in% names(copies$Gesamtkohorte))
+  expect_true("Status" %in% names(copies$SAP_Medianen_MA))
+  for (table in list(copies$Standortvergleich, copies$Lieferumfang_Pruefung)) {
+    expect_true(all(grepl("Ausgeschlossen – identische ZIP wie B", table[site == "A", status])))
+    expect_true(all(grepl("Ausgeschlossen – identische ZIP wie A", table[site == "B", status])))
+    expect_setequal(table$archive, runs$path[1:2])
+  }
+  expect_identical(copies$Standortvergleich[excel_row == 6 & level == "site" & fas == "FAS 1", N], c("15", "15"))
+
+  # The HTML renderer supplies the already extracted deliveries. D reports the
+  # same values in a different ZIP and is the only independent contributor.
+  reports <- lapply(seq_len(nrow(runs)), function(i) {
+    run <- runs[i, ]
+    env$renderCohortArchive(run$archive, run$output, NULL, context, run, TRUE)
+  })
+  tables <- NULL
+  env$writeCohortWorkbook <- function(tables_to_write, ...) tables <<- tables_to_write
+  env$writeCohortComparison(runs, reports, root, root, context)
+  expect_equal(
+    tables$Gesamtkohorte[excel_row == 6 & fas == "FAS 1", .(K_expected, K, N)],
+    data.table::data.table(K_expected = 3L, K = 1L, N = 15)
+  )
+  expect_identical(unique(tables$SAP_Medianen_MA$site), "D")
+  expect_true(all(is.na(tables$SAP_Medianen_MA$location)))
+  html <- readLines(file.path(root, "Standortvergleich.html"), encoding = "UTF-8")
+  report <- jsonlite::fromJSON(html[startsWith(html, '{"run":')], simplifyVector = FALSE)
+  expect_match(report$deliveries$A$zipExclusion, "identische ZIP wie B")
+  expect_match(report$deliveries$B$zipExclusion, "identische ZIP wie A")
+  expect_null(report$deliveries$D$zipExclusion)
+  expect_setequal(vapply(report$views, function(view) view$selection$site, character(1)), runs$group)
+})
+
+test_that("ZIP exclusions name every other copy and ignore unavailable hashes", {
+  env <- cohortPoolEnvironment()
+  rows <- lapply(c("same", "same", "same", "", "", NA_character_, NA_character_), function(hash) {
+    data.table::data.table(delivery_hash = rep(hash, 2L))
+  })
+  exclusions <- env$cohortZipExclusions(rows, LETTERS[seq_along(rows)])
+  expect_setequal(names(exclusions), c("A", "B", "C"))
+  expect_match(exclusions[["B"]], "identische ZIP wie A, C")
 })

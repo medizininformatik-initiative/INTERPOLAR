@@ -122,6 +122,22 @@ cohortAggregationContext <- function(assets) {
   list(template = template, rules = rules, expanded = expanded, assets = assets)
 }
 
+# Each delivery repeats one archive hash on all its rows. Extracted directories
+# and unreadable deliveries have no hash and cannot establish a duplicate.
+cohortZipExclusions <- function(rows, sites) {
+  hashes <- vapply(rows, function(x) trimws(as.character(x$delivery_hash)[1L]), character(1))
+  known <- !is.na(hashes) & nzchar(hashes)
+  groups <- split(sites[known], hashes[known])
+  exclusions <- character()
+  for (group in groups[lengths(groups) > 1L]) {
+    for (site in group) {
+      others <- paste(setdiff(group, site), collapse = ", ")
+      exclusions[site] <- paste("⚠ Ausgeschlossen – identische ZIP wie", others)
+    }
+  }
+  exclusions
+}
+
 cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(assets), deliveries = NULL) {
   expanded <- context$expanded
   if (anyDuplicated(runs$group)) stop("Mehr als ein Lauf je Standort")
@@ -142,6 +158,7 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
       }
     )
   })
+  exclusions <- cohortZipExclusions(rows, runs$group)
   comparison <- data.table::rbindlist(rows)
   keys <- c("input_version", "source", "phase", "fas", "excel_row", "metric", "compact_row", "subgroup", "Characteristic")
   audit <- errors
@@ -154,6 +171,13 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     ward_key <- c("site", "level", "ward", keys)
     duplicates <- duplicated(comparison, by = ward_key) | duplicated(comparison, by = ward_key, fromLast = TRUE)
     comparison[level == "ward" & duplicates, status := "Mehrere Werte derselben Station"]
+    # Neither folder can be assumed to own the ZIP. Keep the original values
+    # visible and exclude both site totals and wards before either calculation.
+    if (length(exclusions)) {
+      comparison[site %in% names(exclusions), status := data.table::fifelse(
+        status %in% c("verwendbar", "Stationswert"), exclusions[site], paste(exclusions[site], status, sep = " · ")
+      )]
+    }
     audit[[length(audit) + 1L]] <- comparison[, .(
       site, archive, source, ward, phase, fas, excel_row, Characteristic, metric, subgroup, period,
       cutoff, data_version, config_version, analysis_version, input_version, release_status, status
@@ -195,12 +219,14 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     }
   }
   empty <- data.frame(Status = "Keine geeigneten freigegebenen Standortgesamtwerte")
-  list(
+  tables <- list(
     Lieferumfang_Pruefung = data.table::rbindlist(audit, fill = TRUE),
     Standortvergleich = if (nrow(comparison)) comparison else empty,
     Gesamtkohorte = if (NROW(totals)) totals else empty,
     SAP_Medianen_MA = if (NROW(medians)) medians else data.frame(Status = "Keine geeigneten Stationsmediane")
   )
+  if (length(exclusions)) attr(tables, "zip_exclusions") <- exclusions
+  tables
 }
 
 includeMissingSites <- function(tables, runs, input, target) {

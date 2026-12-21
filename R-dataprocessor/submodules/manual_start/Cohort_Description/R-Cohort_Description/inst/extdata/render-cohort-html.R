@@ -1273,7 +1273,7 @@ if (report.deliveries) {
   const inventory = comparison.querySelector('ul');
   for (const [site, entry] of Object.entries(deliveries)) {
     const item = document.createElement('li');
-    item.textContent = [site, entry.path, entry.status].join(' · ');
+    item.textContent = [site, entry.path, entry.status, entry.zipExclusion].filter(Boolean).join(' · ');
     inventory.append(item);
   }
 }
@@ -1837,6 +1837,8 @@ writeCohortComparison <- function(results, reports, destination, input, context)
   if (!is.null(context) && is.null(context$review)) {
     tables <- cohortWorkbookData(results, context$assets, context, lapply(reports, "[[", "delivery"))
     tables <- includeMissingSites(tables, results, input, destination)
+    exclusions <- attr(tables, "zip_exclusions")
+    for (site in names(exclusions)) deliveries[[site]]$zipExclusion <- exclusions[[site]]
   }
   filename <- if (is.null(context$review)) "Standortvergleich.html" else "Biometrie_Review.html"
   publishReport(file.path(destination, filename), function(path) {
