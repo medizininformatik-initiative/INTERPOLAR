@@ -193,7 +193,7 @@ cohortWorkbookData <- function(runs, assets, context = cohortAggregationContext(
     eligible <- comparison[status == "verwendbar"]
     if (nrow(eligible)) {
       expected <- nrow(runs)
-      totals <- eligible[, combineCohortRow(.SD, expected, Characteristic[1L]), by = keys]
+      totals <- eligible[, combineCohortRow(.SD, expected, Characteristic[1L], metric[1L]), by = keys]
       # The template stores separate rules for missing values, N and n or the value per case.
       # Use the same first lines as the viewer, without repeating the technical notes.
       definitions <- vapply(context$rules$texts, function(fields) {
@@ -250,6 +250,12 @@ writeCohortWorkbook <- function(tables, assets, path, prefix = "") {
   if (!dir.exists(target) && !dir.create(target, recursive = TRUE)) stop("Cannot create output directory")
   temporary <- tempfile(tmpdir = target, fileext = ".xlsx")
   on.exit(unlink(temporary))
+  # Keep numeric means numeric in the summary workbook. Date rows use the
+  # adjacent timestamp instead of displaying the internal day number.
+  if ("mean_timestamp" %in% names(tables$Gesamtkohorte)) {
+    tables$Gesamtkohorte <- data.table::copy(tables$Gesamtkohorte)
+    tables$Gesamtkohorte[!is.na(mean_timestamp), mean := NA_real_]
+  }
   etlutils::writeExcelFile(tables, temporary, TRUE)
   if (!file.rename(temporary, path)) stop("Cannot publish ", path)
   message(path)

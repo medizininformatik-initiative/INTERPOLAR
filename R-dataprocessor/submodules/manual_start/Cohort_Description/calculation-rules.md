@@ -102,6 +102,15 @@ The normal and abnormal rows require an assessable reference range. The fixed
 threshold rows require a value convertible to the reference unit. Each case
 counts once per applicable range, even if several measurements fall in it.
 
+## Mean admission and discharge times across sites
+
+For the hospital and first INTERPOLAR ward, interpret approved site means
+in Berlin time. Weight each by its evaluable N and calculate on the UTC
+timeline. The pooled standard deviation combines variation within and
+between sites in days of 24 hours. If a site with positive N supplies a
+missing, invalid or ambiguous time, the combined mean and standard deviation
+remain unavailable for that row. The count is still reported.
+
 ## Cross-site medians
 
 The proposed analysis for sheet 3, column J is under review in

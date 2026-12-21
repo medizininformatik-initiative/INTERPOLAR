@@ -36,6 +36,10 @@ if (report.tables) {
   const size = 100;
   const number = new Intl.NumberFormat('de-DE', {maximumSignificantDigits: 10});
   const selections = new Map();
+  function cellValue(key, index) {
+    if (key === 'mean' && data.mean_timestamp?.[index]) return data.mean_timestamp[index];
+    return data[key][index];
+  }
   function draw() {
     grid.replaceChildren();
     grid.scrollTop = 0;
@@ -54,8 +58,9 @@ if (report.tables) {
       const row = body.insertRow();
       for (const key of columns) {
         const cell = row.insertCell();
-        const value = data[key][index];
+        const value = cellValue(key, index);
         cell.textContent = typeof value === 'number' ? number.format(value) : value === true ? 'Ja' : value === false ? 'Nein' : value || '–';
+        if (key === 'sd' && data.mean_timestamp?.[index] && typeof value === 'number') cell.textContent += ' Tage';
         if (typeof value === 'number') cell.title = String(value);
       }
     }
@@ -68,7 +73,7 @@ if (report.tables) {
     matches = [];
     for (let i = 0; i < data[columns[0]].length; i++) {
       if (selected.some(([key,select]) => data[key][i] !== select.value)) continue;
-      if (query && !columns.some(key => String(data[key][i] ?? '').toLocaleLowerCase('de').includes(query))) continue;
+      if (query && !columns.some(key => String(cellValue(key, i) ?? '').toLocaleLowerCase('de').includes(query))) continue;
       matches.push(i);
     }
     draw();
@@ -103,6 +108,7 @@ if (report.tables) {
         : ['Characteristic','excel_row','subgroup','site','ward','K_expected','K','N','n','missing',
           'proportion','mean','sd','status','source','phase','fas'];
       columns = [...new Set([...first.filter(field => field in data), ...Object.keys(data)])];
+      if (key === 'Gesamtkohorte') columns = columns.filter(field => field !== 'mean_timestamp');
       if (key === 'SAP_Medianen_MA') columns = columns.filter(field => !['location','lower','upper'].includes(field));
       selections.clear();
       for (const field of ['input_version','source','phase','fas','site','ward','status']) {

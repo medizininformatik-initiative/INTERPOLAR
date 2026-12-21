@@ -25,10 +25,45 @@ test_that("cohort pooling preserves distinct denominators and within/between var
   expect_equal(result$missing, 5)
   expect_equal(result$K, 2)
   expect_equal(result$K_expected, 3)
+  expect_identical(result$mean, 10)
   expect_true(is.na(env$combineCohortRow(x, 2, "Number of patients")$N))
   x$n[1] <- "<5"
   expect_true(is.na(env$combineCohortRow(x, 2)$proportion))
   expect_error(env$combineCohortRow(rbind(x, x), 2))
+})
+
+test_that("pooled dates use elapsed days, including across Berlin time changes", {
+  env <- cohortPoolEnvironment()
+  withr::local_timezone("UTC")
+  x <- data.table::data.table(
+    site = c("A", "B"), N = "20", n = "", SD = "2", Characteristic = "Hospital", metric = 9L,
+    Mean = c("2026-03-28 10:00:00", "2026-03-30 10:00:00")
+  )
+  x[["Missing Information"]] <- "0"
+  x[["Proportion (estimate)"]] <- ""
+  result <- env$combineCohortRow(x, 2)
+  # 47 hours separate these local times. Also check the shared median formatter.
+  expect_identical(env$formatCohortTime(result$mean), "2026-03-29 10:30:00")
+  expect_equal(result$sd, sqrt((38 * 4 + 40 * (47 / 48)^2) / 39))
+  expect_match(env$cohortMedianInterval(result$mean, result$mean, result$mean, TRUE), "^2026-03-29 10:30:00")
+
+  x$N <- c("10", "30")
+  x$Mean <- c("2026-10-24 10:00:00", "2026-10-26 10:00:00")
+  x$SD[2L] <- "NA"
+  result <- env$combineCohortRow(x, 2)
+  expect_identical(env$formatCohortTime(result$mean), "2026-10-25 21:45:00")
+  expect_true(is.na(result$sd))
+  for (stamp in c("2026-03-29 02:30:00", "2026-10-25 02:30:00", "invalid", "NA", NA_character_)) {
+    x$Mean[2L] <- stamp
+    result <- env$combineCohortRow(x, 2)
+    expect_equal(result$N, 40)
+    expect_true(is.na(result$mean) && is.na(result$sd))
+    expect_match(result$mean_status, "Zeitpunkt")
+  }
+  x$N[2L] <- "0"
+  expect_identical(env$formatCohortTime(env$combineCohortRow(x, 2)$mean), x$Mean[1L])
+  x$N[2L] <- "<5"
+  expect_true(is.na(env$combineCohortRow(x, 2)$mean))
 })
 
 medianFixture <- function() {
@@ -128,7 +163,7 @@ test_that("Template mapping checks label shifts and excludes unsupported rows", 
   }
 })
 
-writeCohortPoolArchives <- function(env, root, sites) {
+writeCohortPoolArchives <- function(env, root, sites, site_means = NULL) {
   workbook <- env$selectCohortTemplate(env$assets)
   rules <- c(list(template = basename(workbook)), env$readCohortViewerRules(workbook))
   expanded <- env$readCohortSheet(workbook, "IP-weit (lokal expandiert)", c("Characteristic", "Metric ID"))
@@ -164,6 +199,11 @@ writeCohortPoolArchives <- function(env, root, sites) {
     manifest$title <- site
     manifest$ward_description <- manifest$ward
     manifest$release_status <- if (site == "B") "pending" else "approved"
+    if (!is.null(site_means)) {
+      table[c(9, 10, 12, 13) - 4, c("N", "Mean", "SD")] <- list("20", site_means[[site]], "2")
+      table[15 - 4, c("Mean", "SD")] <- c("4", "1")
+      data.table::fwrite(table, file.path(folder, "regular", "site.csv"))
+    }
     data.table::fwrite(manifest, file.path(folder, "regular", "cohort_manifest.csv"))
     files <- c(list.files(file.path(folder, "regular")), "count_rules.json")
     files <- ifelse(files == "count_rules.json", files, file.path("regular", files))
@@ -172,6 +212,36 @@ writeCohortPoolArchives <- function(env, root, sites) {
     zip::zip(archive, files = c(files, "SHA256SUMS"), root = folder, mode = "mirror")
   }
 }
+
+test_that("all four time metrics pool alongside numeric means in the combined report", {
+  env <- cohortPoolEnvironment()
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  stamps <- c(A = "2026-03-10 10:00:00", D = "2026-03-12 10:00:00")
+  writeCohortPoolArchives(env, root, names(stamps), stamps)
+  runs <- env$reportInputs(root, NULL, "^Cohort_Description_.*[.]zip$")
+  tables <- env$cohortWorkbookData(runs, env$assets)
+  totals <- tables$Gesamtkohorte[fas == "FAS 1"]
+  dates <- totals[metric %in% c(9, 10, 12, 13)]
+  expect_identical(dates$mean_timestamp, rep("2026-03-11 10:00:00", 4L))
+  expect_equal(dates$N, rep(40, 4L))
+  expect_equal(dates$sd, rep(sqrt(192 / 39), 4L))
+  expect_true(all(grepl("Tage", dates$sd_status)))
+  expect_identical(totals[metric == 15, mean], 4)
+  expect_true(is.na(totals[metric == 15, mean_timestamp]))
+  expect_identical(tables$Standortvergleich[level == "site" & metric == 9 & fas == "FAS 1", Mean], unname(stamps))
+
+  # The summary workbook keeps numbers and local timestamps in separate columns.
+  env$writeCohortTemplates <- function(...) NULL
+  path <- file.path(root, "summary.xlsx")
+  env$writeCohortWorkbook(tables, env$assets, path)
+  sheet <- openxlsx::read.xlsx(path, sheet = "Gesamtkohorte")
+  site_rows <- sheet[sheet$fas == "FAS 1", ]
+  expect_identical(site_rows$mean_timestamp[site_rows$metric == 9], "2026-03-11 10:00:00")
+  expect_true(is.na(site_rows$mean[site_rows$metric == 9]))
+  expect_equal(site_rows$mean[site_rows$metric == 15], 4)
+})
 
 test_that("central import keeps wards separate and records unusable deliveries", {
   env <- cohortPoolEnvironment()

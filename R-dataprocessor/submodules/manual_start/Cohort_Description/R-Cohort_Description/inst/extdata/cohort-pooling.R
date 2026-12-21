@@ -24,16 +24,46 @@ cohortCount <- function(x) {
   result
 }
 
+# Undo writeCohortCsv's timestamp formatting on the same UTC day scale
+# used by calculateCohortCells. Standard deviations are already in days.
+cohortDateMetrics <- c(9L, 10L, 12L, 13L)
+
+cohortStatisticValue <- function(values, dates) {
+  result <- cohortNumber(values)
+  if (any(dates)) {
+    time <- as.POSIXct(values[dates], format = "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
+    result[dates] <- as.numeric(time) / 86400 + 25569
+  }
+  result
+}
+
+formatCohortTime <- function(days) {
+  time <- as.POSIXct(round((days - 25569) * 86400), origin = "1970-01-01", tz = "UTC")
+  format(time, "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
+}
+
 # One approved row per site. Keep missing inputs unknown for each statistic
 # independently, including when a different statistic can still be computed.
-combineCohortRow <- function(contributions, expected, label = contributions$Characteristic[1L]) {
+combineCohortRow <- function(contributions, expected, label = contributions$Characteristic[1L], metric = contributions$metric[1L]) {
   stopifnot(!anyDuplicated(contributions$site))
   sizes <- cohortCount(contributions$N)
   counts <- cohortCount(contributions$n)
   missing <- cohortCount(contributions[["Missing Information"]])
   total <- sum(sizes)
   events <- sum(counts)
-  moments <- poolCohortMoments(sizes, cohortNumber(contributions$Mean), cohortNumber(contributions$SD))
+  dated <- isTRUE(metric %in% cohortDateMetrics)
+  averages <- cohortStatisticValue(contributions$Mean, dated)
+  unavailable <- "nicht berechnet"
+  if (dated) {
+    # Berlin's spring gap can be normalised by the OS. In autumn either of
+    # two instants an hour apart can produce the same offset-free timestamp.
+    stamps <- contributions$Mean
+    invalid <- !is.finite(averages) | formatCohortTime(averages) != stamps |
+      formatCohortTime(averages - 1 / 24) == stamps | formatCohortTime(averages + 1 / 24) == stamps
+    if (any(invalid & sizes > 0, na.rm = TRUE)) unavailable <- "Zeitpunkt fehlt, ist ungültig oder mehrdeutig"
+    averages[invalid] <- NA_real_
+  }
+  moments <- poolCohortMoments(sizes, averages, cohortNumber(contributions$SD))
   ratio <- if (isTRUE(total > 0 && all(counts <= sizes)) && all(nzchar(contributions[["Proportion (estimate)"]]))) events / total else NA_real_
   # Local person counts cannot establish a unique cross-site patient count.
   if (isTRUE(label == "Number of patients")) {
@@ -44,10 +74,11 @@ combineCohortRow <- function(contributions, expected, label = contributions$Char
     K_expected = expected, K = nrow(contributions), sites = paste(contributions$site, collapse = ", "),
     windows = paste(unique(contributions$period), collapse = " | "),
     versions = paste(unique(contributions$analysis_version), collapse = " | "),
-    N = total, n = events, missing = sum(missing), proportion = ratio, mean = moments$mean, sd = moments$sd,
+    N = total, n = events, missing = sum(missing), proportion = ratio,
+    mean = moments$mean, mean_timestamp = if (dated) formatCohortTime(moments$mean) else NA_character_, sd = moments$sd,
     proportion_status = if (!any(nzchar(contributions[["Proportion (estimate)"]]))) "nicht anwendbar" else if (is.finite(ratio)) "auswertbar" else "Zähler oder Nenner fehlt, ist maskiert oder ungültig",
-    mean_status = if (is.finite(moments$mean)) "auswertbar" else "nicht berechnet",
-    sd_status = if (is.finite(moments$sd)) "auswertbar" else "nicht berechnet",
+    mean_status = if (is.finite(moments$mean)) "auswertbar" else unavailable,
+    sd_status = if (!is.finite(moments$sd)) unavailable else if (dated) "auswertbar (Tage)" else "auswertbar",
     count_status = if (isTRUE(label == "Number of patients")) "Patientenzahl standortübergreifend nicht bestimmbar" else if (!is.finite(total)) "N fehlt oder ist maskiert" else if (!total) "Keine Fälle" else "auswertbar",
     quantiles_and_ci = "Stationsmediane siehe Metaanalyse"
   )
@@ -105,24 +136,10 @@ cohortMedianFit <- function(site, ward, medians, se) {
   list(weights, fit$location, fit$lower, fit$upper, fit$status)
 }
 
-# Undo writeCohortCsv's timestamp formatting on the same Excel day scale
-# used by calculateCohortCells. Only the four date metrics use this encoding.
-cohortMedianValue <- function(values, dates) {
-  result <- cohortNumber(values)
-  if (any(dates)) {
-    time <- as.POSIXct(values[dates], format = "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
-    result[dates] <- as.numeric(time) / 86400 + 25569
-  }
-  result
-}
-
 cohortMedianInterval <- function(location, lower, upper, dates) {
   display <- function(value) {
     result <- sprintf("%.6g", value)
-    if (any(dates)) {
-      time <- as.POSIXct(round((value[dates] - 25569) * 86400), origin = "1970-01-01", tz = "UTC")
-      result[dates] <- format(time, "%Y-%m-%d %H:%M:%S", tz = etlutils::GLOBAL_TIMEZONE)
-    }
+    if (any(dates)) result[dates] <- formatCohortTime(value[dates])
     result
   }
   result <- sprintf("%s [%s; %s]", display(location), display(lower), display(upper))
@@ -136,10 +153,10 @@ cohortMedianContributions <- function(contributions, keys) {
   fields <- c(keys, "site", "ward", "N", "Q1", "Median", "Q3")
   x <- contributions[, ..fields]
   x[, group_id := .GRP, by = keys]
-  dates <- x$metric %in% c(9L, 10L, 12L, 13L)
+  dates <- x$metric %in% cohortDateMetrics
   x[, `:=`(
-    size = cohortCount(N), q1 = cohortMedianValue(Q1, dates),
-    median_value = cohortMedianValue(Median, dates), q3 = cohortMedianValue(Q3, dates)
+    size = cohortCount(N), q1 = cohortStatisticValue(Q1, dates),
+    median_value = cohortStatisticValue(Median, dates), q3 = cohortStatisticValue(Q3, dates)
   )]
   x[, reason := data.table::fcase(
     N %in% "<5", "N ist maskiert",

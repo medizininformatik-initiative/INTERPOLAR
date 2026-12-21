@@ -205,7 +205,10 @@ the site folders and run the command again.
 - **Lieferübersicht** lists missing deliveries and reasons for exclusions.
 - **Standortvergleich** shows the supplied values by site and ward.
 - **Gesamtkohorte** shows pooled results for approved site totals with matching
-  definitions. Ward values alone support comparison.
+  definitions. Mean admission and discharge times for the hospital and first
+  INTERPOLAR ward use Berlin time. Standard deviations are in days.
+  The summary workbook places these timestamps in `mean_timestamp`.
+  Ward values alone support comparison.
 - **Metaanalyse** shows the proposed combined median and 95% confidence
   interval, each ward's weight and reasons for missing estimates. It uses
   at least two sites with usable ward results per measure. Results from
