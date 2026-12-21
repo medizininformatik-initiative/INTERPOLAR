@@ -31,6 +31,9 @@ test_that("biometry review overlays V20 and V21 without changing archived values
   expect_identical(tools::md5sum(archive), before)
   expect_identical(list.files(target), "Cohort_Description_example_Review.html")
   html <- readLines(list.files(target, full.names = TRUE), encoding = "UTF-8")
+  expect_true(any(grepl('id="load-comments"', html, fixed = TRUE)))
+  expect_true(any(grepl('id="download-comments"', html, fixed = TRUE)))
+  expect_true(any(grepl("async function reviewCommentCells(", html, fixed = TRUE)))
   report <- jsonlite::fromJSON(html[startsWith(html, '{"run":')], simplifyVector = FALSE)
   decode <- function(data) jsonlite::fromJSON(memDecompress(base64enc::base64decode(data$rows), type = "gzip", asChar = TRUE))
   expect_identical(unname(decode(report$views[[1]])), unname(as.matrix(table)))
@@ -60,4 +63,46 @@ test_that("biometry review overlays V20 and V21 without changing archived values
   context <- list(headers = names(table), labels = table[[1]])
   expect_error(env$checkCohortReviewInput(table[-1, ], context, "short.csv"), "short.csv")
   expect_error(env$checkCohortReviewInput(table[, -3], context, "columns.csv"), "columns.csv")
+})
+
+test_that("the embedded comment CSV preserves cell selections and rejects incompatible records", {
+  node <- Sys.which("node")
+  skip_if(!nzchar(node), "Node.js is needed to exercise the embedded JavaScript")
+  assets <- testthat::test_path("../../../submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata")
+  env <- new.env(parent = globalenv())
+  sys.source(file.path(assets, "render-cohort-html.R"), env)
+  script <- tempfile(fileext = ".mjs")
+  on.exit(unlink(script))
+  writeLines(c(
+    r"---(
+import assert from 'node:assert/strict';
+const fields = [['site', 'Standort'], ['ward', 'Station']];
+const report = {run: 'Standortvergleich'};
+const deliveries = {A: {run: 'run-A'}, B: {run: 'run-B'}};
+const views = ['A', 'B'].map(site => ({selection: {site, ward: 'Test'}, headers: ['Characteristic', 'N']}));
+const decodeRows = async () => [['Group', ''], ['Cases', '42']];
+const formatCell = value => value;
+)---",
+    env$cohortCommentCsvScript,
+    r"---(
+const messages = ['=1+2; "Größe"\nZweite Zeile', "'=Text", '+Kopf', 'Abschnitt'];
+const targets = [
+  ...views.map(view => standardCommentCell(view, 'N', 6, ['Cases', '42'])),
+  standardCommentCell(views[0], 'N'),
+  standardCommentCell(views[0], 'Characteristic', 5, ['Group', ''])
+];
+const entries = targets.map((target, i) => ({target, text: messages[i]}));
+const csv = commentCsv(entries);
+assert.ok(csv.includes("\"'=1+2"));
+const restored = await readComments('\uFEFF' + csv);
+assert.deepEqual([...restored.values()], entries);
+assert.equal(commentCsv(restored), csv);
+assert.equal((await readComments(commentCsv([]))).size, 0);
+await assert.rejects(readComments(csv.slice(0, -4)));
+await assert.rejects(readComments(csv.replace('run-B', 'another-run')));
+await assert.rejects(readComments(csv.replace('"42"', '"43"')));
+await assert.rejects(readComments(commentCsv([...entries, entries[0]])));
+)---"
+  ), script, useBytes = TRUE)
+  expect_identical(system2(node, shQuote(script)), 0L)
 })

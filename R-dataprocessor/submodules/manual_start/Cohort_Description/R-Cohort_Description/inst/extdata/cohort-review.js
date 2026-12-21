@@ -70,7 +70,7 @@ for (const [kind, label] of Object.entries(reviewKinds)) {
 }
 changeFilter.onchange = () => render();
 document.querySelector('#comment-summary + p').textContent =
-  'Die CSV enthält Definitionen und Kommentare ohne Ergebniswerte. Vor dem Schließen herunterladen. Freitext auf vertrauliche Angaben prüfen.';
+  'Die CSV enthält Definitionen und Kommentare ohne Ergebniswerte. Prüfe den Freitext vor der Weitergabe auf vertrauliche Angaben.';
 
 function reviewChanges(row, meta, columns, local, notes) {
   const changes = new Map();
@@ -99,7 +99,7 @@ function reviewChanges(row, meta, columns, local, notes) {
       const index = ['Missing', 'N', 'n'].indexOf(key);
       if (index >= 0 && !local && row[start + index] !== 'x') continue;
       changes.set(
-        index < 0 ? columns.find((c) => reviewData[reviewScope].current[3][c] === key) : start + index,
+        index < 0 ? columns.find((c) => reviewData[local ? 'local' : 'global'].current[3][c] === key) : start + index,
         kind
       );
     }
@@ -185,10 +185,7 @@ async function renderReview(view, version) {
   reviewData[scope] ??= await decodeRows(sheet);
   const values = local && !notes ? await decodeRows(view) : null;
   if (version !== selectionVersion) return;
-  const { old, current, meta } = reviewData[scope];
-  const resultColumns = local ? Array.from({ length: 14 }, (_, i) => i) : [0, 1, 2, 4, 5, 6, 7, 8, 9, 10];
-  const noteColumns = local ? [0, 14, 15] : [0, 12, 13];
-  const columns = notes ? noteColumns : resultColumns;
+  const { current, meta } = reviewData[scope];
   for (const key of Object.keys(tabs)) tabs[key].setAttribute('aria-pressed', key === scope);
   notesButton.setAttribute('aria-pressed', notes);
   const notices = meta.filter((pair) => pair.some(Boolean)).length;
@@ -216,33 +213,19 @@ async function renderReview(view, version) {
   body.replaceChildren();
   viewport.scrollTo(0, 0);
   const fragment = document.createDocumentFragment();
-  const targetView = values ? view : { selection: {} };
+  const selection = values ? view.selection : {};
   const filter = changeFilter.value;
-  const first = new Map();
-  const indices = Array.from({ length: current.length - 4 }, (_, i) => i + 4);
-  if (notes) indices.unshift(1, 2);
-  for (const i of [3, ...indices]) {
-    const row = current[i];
-    const header = i === 3;
-    if (notes && !columns.slice(1).some((col) => row[col])) continue;
-    const changes = header ? new Map() : reviewChanges(row, meta[i], columns, local, notes);
-    const links = local && !notes ? analogousChanges(changes, first, old, current, i) : new Map();
-    if (!header && filter) {
-      const match = filter === '*' ? changes.size : filter === 'first'
-        ? changes.size > links.size : [...changes.values()].includes(filter);
-      if (!match) continue;
-    }
+  for (const entry of reviewRows(scope, notes, filter)) {
+    const { i, row, header, columns, changes, links, label } = entry;
     const tr = header ? head.insertRow() : fragment.appendChild(document.createElement('tr'));
     if (!header) tr.dataset.excelRow = i + 1;
-    const path = [sheet.sections[i + 1]].flat().filter(Boolean);
-    const label = notes ? row[columns[1]] || row[columns[2]] : [...new Set(path)].join(' · ') || row[0];
     if (!header && !notes && !row.slice(local ? 1 : 4, local ? 14 : 11).includes('x'))
       tr.className = 'group-heading';
     for (const col of columns) {
       const cell = tr.appendChild(document.createElement(header ? 'th' : 'td'));
-      const title = col ? current[3][col] : notes ? 'Zeile' : 'Characteristic';
-      const kind = changes.get(col);
-      const address = String.fromCharCode(65 + col) + (header && !col ? 1 : i + 1);
+      const target = reviewCell(entry, col);
+      const { column: title, review: info } = target;
+      const kind = info.kind;
       let value = '';
       if (header) value = title;
       else if (!col) value = notes ? '' : filter ? label : row[0];
@@ -262,38 +245,73 @@ async function renderReview(view, version) {
       if (notes && !col) continue;
       if (!local && !notes && !header && row[col] === 'x') cell.classList.add('planned');
       if (kind) cell.dataset.kind = kind;
-      let id = local && row[23] ? row[23] : (local ? 'L-' : 'MA-') + (i + 1);
-      if (notes) id = 'REGEL-' + address;
-      const info = {
-        sheet: sheet.sheet,
-        scope,
-        notes,
-        address,
-        kind,
-        analog: links.has(col) ? 'Analog zu Zeile ' + links.get(col) + ' · ' + title : '',
-        label: header ? title : label,
-        id: header ? '' : id,
-        current: header ? title : reviewRule(current, i, col, local, notes),
-        old: header ? title : reviewRule(old, i, col, local, notes)
-      };
       const heading = header ? title : [label, col && title].filter(Boolean).join(' · ');
       if (kind || header || !col || notes || row[col] === 'x' || value) {
         setTooltip(cell, heading, header ? columnNotes.get(title) || title : reviewCaption(info));
       }
-      commentable(
-        cell,
-        targetView,
-        header ? 'Spaltenkopf' : notes ? 'Hinweis' : col ? 'Datenzelle' : 'Merkmal',
-        header ? '' : i + 1,
-        title,
-        value,
-        info
-      );
+      target.selection = selection;
+      commentable(cell, target);
     }
   }
   body.append(fragment);
   status.textContent = body.rows.length ? '' : 'Keine passenden Änderungen in dieser Ansicht.';
   if (values) showFindings(view, body);
+}
+
+// Rendering and CSV import must resolve the same cells, including hidden rows
+// and references to the first occurrence of an analogous change.
+function* reviewRows(scope, notes, filter = '') {
+  const local = scope === 'local';
+  const { old, current, meta } = reviewData[scope];
+  const resultColumns = local ? Array.from({ length: 14 }, (_, i) => i) : [0, 1, 2, 4, 5, 6, 7, 8, 9, 10];
+  const columns = notes ? (local ? [0, 14, 15] : [0, 12, 13]) : resultColumns;
+  const first = new Map();
+  const indices = Array.from({ length: current.length - 4 }, (_, i) => i + 4);
+  if (notes) indices.unshift(1, 2);
+  for (const i of [3, ...indices]) {
+    const row = current[i];
+    const header = i === 3;
+    if (notes && !columns.slice(1).some((col) => row[col])) continue;
+    const changes = header ? new Map() : reviewChanges(row, meta[i], columns, local, notes);
+    const links = local && !notes ? analogousChanges(changes, first, old, current, i) : new Map();
+    if (!header && filter) {
+      const match = filter === '*' ? changes.size : filter === 'first'
+        ? changes.size > links.size : [...changes.values()].includes(filter);
+      if (!match) continue;
+    }
+    const path = [report.review[scope].sections[i + 1]].flat().filter(Boolean);
+    const label = notes ? row[columns[1]] || row[columns[2]] : [...new Set(path)].join(' · ') || row[0];
+    yield { scope, notes, i, row, header, columns, changes, links, label };
+  }
+}
+
+function reviewAddress({ i, header }, col) {
+  return String.fromCharCode(65 + col) + (header && !col ? 1 : i + 1);
+}
+
+function reviewCell(entry, col) {
+  const { scope, notes, i, row, header, changes, links, label } = entry;
+  const local = scope === 'local';
+  const { old, current } = reviewData[scope];
+  const title = col ? current[3][col] : notes ? 'Zeile' : 'Characteristic';
+  const address = reviewAddress(entry, col);
+  let id = local && row[23] ? row[23] : (local ? 'L-' : 'MA-') + (i + 1);
+  if (notes) id = 'REGEL-' + address;
+  return {
+    type: header ? 'Spaltenkopf' : notes ? 'Hinweis' : col ? 'Datenzelle' : 'Merkmal',
+    row: header ? '' : i + 1,
+    column: title,
+    review: {
+      sheet: report.review[scope].sheet,
+      scope, notes, address,
+      kind: changes.get(col),
+      analog: links.has(col) ? 'Analog zu Zeile ' + links.get(col) + ' · ' + title : '',
+      label: header ? title : label,
+      id: header ? '' : id,
+      current: header ? title : reviewRule(current, i, col, local, notes),
+      old: header ? title : reviewRule(old, i, col, local, notes)
+    }
+  };
 }
 
 async function revealReviewComment(target) {
@@ -303,39 +321,34 @@ async function revealReviewComment(target) {
   await render(0, target.selection);
 }
 
-function reviewCommentRows() {
-  const rows = [
-    [
-      'Vorlagen',
-      'Blatt',
-      'Zelle',
-      'Merkmalskennung',
-      'Merkmal',
-      'Spalte',
-      'Änderung',
-      'V20',
-      'V21',
-      ...fields.map((f) => f[1]),
-      'Kommentar'
-    ]
-  ];
-  for (const { target, text } of comments.values()) {
-    const r = target.review;
-    rows.push([
-      '2.3.0 V20 / 2.4.0 V21',
-      r.sheet,
-      r.address,
-      r.id,
-      r.label,
-      target.column,
-      r.analog || reviewKinds[r.kind] || 'Unverändert',
-      r.old,
-      r.current,
-      ...fields.map(([key]) => target.selection[key] || ''),
-      text
-    ]);
+function reviewCommentHeader(selectionHeaders) {
+  return ['Vorlagen', 'Blatt', 'Zelle', 'Merkmalskennung', 'Merkmal', 'Spalte', 'Änderung',
+    'V20', 'V21', ...selectionHeaders, 'Kommentar'];
+}
+
+function reviewCommentFields(target, selection) {
+  const r = target.review;
+  return ['2.3.0 V20 / 2.4.0 V21', r.sheet, r.address, r.id, r.label, target.column,
+    r.analog || reviewKinds[r.kind] || 'Unverändert', r.old, r.current, ...selection];
+}
+
+async function reviewCommentCells(rows) {
+  const cells = new Map();
+  for (const [scope, sheet] of Object.entries(report.review)) {
+    const wanted = new Set(rows.filter(row => row[1] === sheet.sheet).map(row => row[2]));
+    if (!wanted.size) continue;
+    reviewData[scope] ??= await decodeRows(sheet);
+    for (const notes of [false, true]) {
+      for (const entry of reviewRows(scope, notes)) {
+        for (const col of entry.columns) {
+          if (notes && !col) continue;
+          const address = reviewAddress(entry, col);
+          if (wanted.has(address)) cells.set(sheet.sheet + '!' + address, reviewCell(entry, col));
+        }
+      }
+    }
   }
-  return rows;
+  return cells;
 }
 render().catch((error) => {
   document.querySelector('#status').textContent = error.message;

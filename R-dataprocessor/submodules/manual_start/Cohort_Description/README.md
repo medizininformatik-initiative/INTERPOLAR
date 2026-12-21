@@ -91,9 +91,11 @@ statistic. Per-case counts include every case in the selected group. No
 qualifying records means zero. Minimum and maximum require at least five
 evaluable cases. The matching Excel workbook is in the same folder.
 
-Click or right-click a cell and choose **Kommentar hinzufügen** to open the
-comment editor. **Kommentare prüfen** shows comments from all selections in the
-run. Review them there and download the separate CSV before closing the page.
+Click or right-click a cell, choose **Kommentar hinzufügen** and confirm with
+**Kommentar übernehmen**. Before closing the page, choose **Kommentare prüfen**
+→ **Kommentare herunterladen** to save all comments as a CSV. To resume, open
+the same HTML file and choose **Kommentare prüfen** → **Kommentare laden**.
+Select your latest CSV. Loading replaces the current comments after confirmation.
 
 See the [calculation rules](calculation-rules.md) for the medication analysis and hospital admission rows.
 
@@ -255,7 +257,14 @@ switching between sites.
    Select **Änderungen ohne Wiederholungen** to skip repeated changes.
 3. Click or right-click a cell, choose **Kommentar hinzufügen** and save
    your comment with **Kommentar übernehmen**.
-4. Before closing the page, choose **Kommentare prüfen** → **CSV herunterladen**.
-   Comments stay in the browser tab until you download them. The CSV includes
-   the worksheet, cell address, definitions, selection and comments. It omits
-   result values. Check the free text before sharing the CSV. Keep the HTML local.
+4. Choose **Kommentare prüfen** → **Kommentare herunterladen** to save all
+   comments across sites and sheets in one CSV. Check that the download finished
+   before closing the tab. The browser warns about unsaved changes.
+5. To resume, open the same HTML file, choose **Kommentare prüfen** →
+   **Kommentare laden** and select the latest unchanged CSV. Confirm if you
+   want to replace comments already in the tab. Download the full CSV again
+   after making changes.
+
+The review CSV includes the worksheet, cell address, definitions, selection and
+comments. It omits result values. Check the free text before sharing the CSV.
+Keep the HTML local.

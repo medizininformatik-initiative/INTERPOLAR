@@ -330,22 +330,129 @@ writeCohortHTML <- function(views, output_context, path, checks = NULL, asset_di
   invisible(report)
 }
 
+cohortCommentCsvScript <- r"---(
+function commentKey(target) {
+  return JSON.stringify([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
+    target.type, target.row, target.column, target.review?.sheet, target.review?.address]);
+}
+
+// Quote every field. Make the spreadsheet formula guard reversible, including
+// a literal apostrophe typed before a formula-like comment.
+const csvGuard = /^'*(?:\s*[=+@-]|[\t\r\n])/;
+function csvField(value) {
+  value = String(value);
+  if (csvGuard.test(value)) value = "'" + value;
+  return '"' + value.replaceAll('"', '""') + '"';
+}
+
+const selectionHeaders = fields.map(([, title]) => title);
+const commentHeader = report.review
+  ? reviewCommentHeader(selectionHeaders)
+  : ['Lauf', ...selectionHeaders, 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar'];
+
+function commentFields(target) {
+  const selection = fields.map(([field]) => target.selection[field] ?? '');
+  if (target.review) return reviewCommentFields(target, selection);
+  return [deliveries[target.selection.site]?.run ?? report.run, ...selection,
+    target.type, target.row, target.column, target.value];
+}
+
+function commentCsv(entries) {
+  const rows = [commentHeader];
+  for (const {target, text} of entries.values()) rows.push([...commentFields(target), text]);
+  return rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
+}
+
+// Only accept the quoted, semicolon-separated format written above. Definitions
+// and comments can both contain line breaks, semicolons and doubled quotes.
+function parseCommentCsv(csv) {
+  const field = /"((?:[^"]|"")*)"(;|\r?\n|$)/y;
+  const rows = [];
+  let row = [];
+  field.lastIndex = csv.startsWith('\uFEFF') ? 1 : 0;
+  while (field.lastIndex < csv.length) {
+    const match = field.exec(csv);
+    if (!match) throw new Error('Die Datei ist keine gültige Kommentar-CSV.');
+    const value = match[1].replaceAll('""', '"');
+    row.push(value.startsWith("'") && csvGuard.test(value) ? value.slice(1) : value);
+    if (match[2] !== ';') {
+      if (row.length !== commentHeader.length) throw new Error('Die Spalten passen nicht zu dieser Ansicht.');
+      rows.push(row);
+      row = [];
+    }
+  }
+  if (row.length || !rows.length || rows[0].some((title, i) => title !== commentHeader[i])) {
+    throw new Error('Bitte die unveränderte Kommentar-CSV dieser Ansicht auswählen.');
+  }
+  return rows.slice(1);
+}
+
+function standardCommentCell(view, column, row = '', values) {
+  const selection = view.selection;
+  if (row === '') {
+    const value = column === 'Characteristic' ? 'Excel-Zeile / ' + column : column;
+    return {selection, type: 'Spaltenkopf', row, column, value};
+  }
+  const col = view.headers.indexOf(column);
+  const heading = !col && values[0] && values.slice(1).every(value => !value);
+  return {selection, type: heading ? 'Abschnitt' : 'Datenzelle', row, column,
+    value: heading ? values[0] : formatCell(values[col], column)};
+}
+
+async function readComments(csv) {
+  const rows = parseCommentCsv(csv);
+  const loaded = new Map();
+  const cells = report.review ? await reviewCommentCells(rows) : null;
+  const start = commentHeader.indexOf(selectionHeaders[0]);
+  const bySelection = new Map(views.map(view =>
+    [JSON.stringify(fields.map(([field]) => view.selection[field])), view]));
+  let previous, values;
+  for (const [index, row] of rows.entries()) {
+    const selection = row.slice(start, start + fields.length);
+    const view = bySelection.get(JSON.stringify(selection));
+    const text = row.at(-1);
+    let target;
+    if (cells) {
+      const cell = cells.get(row[1] + '!' + row[2]);
+      if (cell) {
+        const local = cell.review.scope === 'local' && !cell.review.notes;
+        if (!local || view) target = {...cell, selection: local ? view.selection : {}};
+      }
+    } else if (view) {
+      if (view !== previous) values = await decodeRows(view);
+      previous = view;
+      const excelRow = row.at(-4) === '' ? '' : Number(row.at(-4));
+      const column = row.at(-3);
+      const data = values[excelRow - 5];
+      if (view.headers.includes(column) && (excelRow === '' || data?.some(Boolean))) {
+        target = standardCommentCell(view, column, excelRow, data);
+      }
+    }
+    if (!target || !text.trim() || commentFields(target).some((value, i) => String(value) !== row[i])) {
+      throw new Error('Kommentar ' + (index + 1) + ' ist leer oder passt nicht zu dieser HTML-Datei.');
+    }
+    const key = commentKey(target);
+    if (loaded.has(key)) throw new Error('Die CSV enthält mehrere Kommentare für dieselbe Zelle und Auswahl.');
+    loaded.set(key, {target, text});
+  }
+  return loaded;
+}
+)---"
+
 cohortCommentsScript <- r"---(
-const comments = new Map();
+let comments = new Map();
+let savedComments = new Map();
 const commentTargets = new WeakMap();
 const commentMenu = document.querySelector('#comment-menu');
 const commentEditor = document.querySelector('#comment-editor');
 const commentOverview = document.querySelector('#comment-overview');
 const commentInput = document.querySelector('#comment-text');
 const openOverview = document.querySelector('#open-comment-overview');
+const commentFile = document.querySelector('#comment-file');
+const commentStatus = document.querySelector('#comment-status');
 let menuCell;
 let editedTarget;
 let editedCell;
-
-function commentKey(target) {
-  return JSON.stringify([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
-    target.type, target.row, target.column, target.review?.sheet]);
-}
 
 function markComment(cell, target) {
   const hasComment = comments.has(commentKey(target));
@@ -360,8 +467,7 @@ function markComment(cell, target) {
   }
 }
 
-function commentable(cell, view, type, row, column, value, review) {
-  const target = {selection: view.selection, type, row, column, value, review};
+function commentable(cell, target) {
   cell.tabIndex = 0;
   cell.setAttribute('aria-haspopup', 'true');
   commentTargets.set(cell, target);
@@ -456,10 +562,22 @@ function closeCommentEditor() {
   (editedCell.isConnected ? editedCell : openOverview).focus({preventScroll: true});
   editedCell = undefined;
   editedTarget = undefined;
+  updateCommentWarning();
 }
 
-function updateCommentOverviewButton() {
-  openOverview.textContent = 'Kommentare prüfen (' + comments.size + ')';
+function warnBeforeLeaving(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function updateCommentWarning() {
+  const draft = editedTarget && commentInput.value !== (comments.get(commentKey(editedTarget))?.text ?? '');
+  const changed = comments.size !== savedComments.size ||
+    [...comments].some(([key, entry]) => savedComments.get(key)?.text !== entry.text);
+  if (draft || changed) window.addEventListener('beforeunload', warnBeforeLeaving);
+  else window.removeEventListener('beforeunload', warnBeforeLeaving);
+  openOverview.textContent = 'Kommentare prüfen (' + comments.size + ')' + (changed ? ' · ungesichert' : '');
+  document.querySelector('#download-comments').disabled = !comments.size && !changed;
 }
 
 function storeComment(text) {
@@ -468,29 +586,11 @@ function storeComment(text) {
   if (text === null) comments.delete(key);
   else comments.set(key, {target, text});
   markComment(editedCell, target);
-  updateCommentOverviewButton();
   closeCommentEditor();
 }
 
-function csvField(value) {
-  value = String(value);
-  // CSV quoting alone does not stop spreadsheets from evaluating formulas.
-  if (/^\s*[=+@-]|^[\t\r\n]/.test(value)) value = "'" + value;
-  return '"' + value.replaceAll('"', '""') + '"';
-}
-
-function standardCommentRows() {
-  const rows = [['Lauf', ...(report.deliveries ? ['Standort'] : []), 'Datenquelle', 'Station', 'Studie', 'FAS', 'Zieltyp', 'Excel-Zeile', 'Spalte', 'Zellwert', 'Kommentar']];
-  for (const {target, text} of comments.values()) {
-    rows.push([deliveries[target.selection.site]?.run ?? report.run, ...fields.map(([field]) => target.selection[field]),
-      target.type, target.row, target.column, target.value, text]);
-  }
-  return rows;
-}
-
 function downloadComments() {
-  const rows = report.review ? reviewCommentRows() : standardCommentRows();
-  const csv = rows.map(row => row.map(csvField).join(';')).join('\r\n') + '\r\n';
+  const csv = commentCsv(comments);
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}));
   const link = document.createElement('a');
   link.href = url;
@@ -500,6 +600,35 @@ function downloadComments() {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  savedComments = new Map(comments);
+  updateCommentWarning();
+  commentStatus.textContent = 'Download gestartet. Prüfe vor dem Schließen, ob die CSV gespeichert wurde.';
+}
+
+async function loadComments(file) {
+  const button = document.querySelector('#load-comments');
+  button.disabled = true;
+  commentStatus.textContent = 'Kommentare werden geprüft …';
+  try {
+    const loaded = await readComments(await file.text());
+    if (!commentOverview.open) return;
+    if ((comments.size || savedComments.size) && !window.confirm('Alle aktuellen Kommentare durch den Stand aus der CSV ersetzen?')) {
+      commentStatus.textContent = 'Die aktuellen Kommentare bleiben erhalten.';
+      return;
+    }
+    comments = loaded;
+    savedComments = new Map(comments);
+    for (const cell of viewport.querySelectorAll('th, td')) {
+      const target = commentTargets.get(cell);
+      if (target && (cell.classList.contains('has-comment') || comments.has(commentKey(target)))) markComment(cell, target);
+    }
+    showCommentOverview();
+    commentStatus.textContent = 'Kommentarstand geladen. Du kannst die Prüfung fortsetzen.';
+  } catch (error) {
+    commentStatus.textContent = 'Keine Kommentare geladen. ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function goToComment(target) {
@@ -529,7 +658,8 @@ function showCommentOverview() {
   document.querySelector('#comment-summary').textContent = comments.size
     ? report.run + ' · ' + comments.size + (comments.size === 1 ? ' Kommentar' : ' Kommentare')
     : 'Für diesen Lauf wurden noch keine Kommentare erfasst.';
-  document.querySelector('#download-comments').disabled = comments.size === 0;
+  commentStatus.textContent = '';
+  updateCommentWarning();
   for (const {target, text} of comments.values()) {
     const item = document.createElement('li');
     const location = document.createElement('strong');
@@ -548,7 +678,7 @@ function showCommentOverview() {
     item.append(location, edit, value, message);
     list.append(item);
   }
-  commentOverview.showModal();
+  if (!commentOverview.open) commentOverview.showModal();
 }
 
 viewport.addEventListener('contextmenu', event => openCommentMenu(event, event.target.closest('th, td')));
@@ -593,7 +723,10 @@ document.querySelector('#comment-editor form').addEventListener('submit', event 
   }
   storeComment(commentInput.value);
 });
-commentInput.addEventListener('input', () => commentInput.setCustomValidity(''));
+commentInput.addEventListener('input', () => {
+  commentInput.setCustomValidity('');
+  updateCommentWarning();
+});
 document.querySelector('#delete-comment').addEventListener('click', () => storeComment(null));
 document.querySelector('#cancel-comment').addEventListener('click', closeCommentEditor);
 commentEditor.addEventListener('keydown', event => {
@@ -602,6 +735,12 @@ commentEditor.addEventListener('keydown', event => {
 openOverview.addEventListener('click', showCommentOverview);
 document.querySelector('#close-comment-overview').addEventListener('click', () => commentOverview.close());
 document.querySelector('#download-comments').addEventListener('click', downloadComments);
+document.querySelector('#load-comments').addEventListener('click', () => commentFile.click());
+commentFile.addEventListener('change', () => {
+  const file = commentFile.files[0];
+  commentFile.value = '';
+  if (file) loadComments(file);
+});
 )---"
 
 # Keep the template in the script so it can be copied as a single file.
@@ -737,7 +876,8 @@ cohortHTMLTemplate <- c(
   "  <p id=\"file-integrity\" hidden></p>",
   "  <p id='run'></p><p id='period'></p><p id='ward'></p>",
   "  <p>Per Klick oder Rechtsklick auf eine Zelle kannst du einen Kommentar hinzufügen.",
-  "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare ansehen und als CSV herunterladen.",
+  "  Unter <strong>Kommentare prüfen</strong> kannst du alle Kommentare als CSV herunterladen",
+  "  und die Prüfung später mit <strong>Kommentare laden</strong> fortsetzen.",
   "  Lade die geprüfte CSV anschließend in die Nextcloud hoch.</p>",
   "</dialog>",
   "<button type=\"button\" id=\"comment-menu\" hidden></button>",
@@ -762,9 +902,13 @@ cohortHTMLTemplate <- c(
   "  </div>",
   "  <p id=\"comment-summary\"></p>",
   "  <p>Prüfe die Kommentare und Zellwerte vor dem CSV-Download.</p>",
+  "  <p>Lade vor dem Schließen alle Kommentare herunter. Öffne zum Fortsetzen dieselbe HTML-Datei und lade die letzte CSV.</p>",
   "  <div class=\"comment-actions\">",
-  "    <button type=\"button\" id=\"download-comments\">CSV herunterladen</button>",
+  "    <button type=\"button\" id=\"download-comments\">Kommentare herunterladen</button>",
+  "    <button type=\"button\" id=\"load-comments\">Kommentare laden</button>",
+  "    <input type=\"file\" id=\"comment-file\" accept=\".csv,text/csv\" hidden>",
   "  </div>",
+  "  <p id=\"comment-status\" role=\"status\"></p>",
   "  <ul id=\"comment-list\"></ul>",
   "</dialog>",
   "<div id=\"tooltip\" role=\"tooltip\" hidden></div>",
@@ -1162,10 +1306,10 @@ function compareRows(view, rows, version) {
   "  for (const header of view.headers) {",
   "    const cell = document.createElement('th');",
   "    cell.scope = 'col';",
-  "    cell.textContent = header;",
-  "    if (header === 'Characteristic') cell.textContent = 'Excel-Zeile / ' + header;",
+  "    const target = standardCommentCell(view, header);",
+  "    cell.textContent = target.value;",
   "    setTooltip(cell, header, columnNotes.get(header));",
-  "    commentable(cell, view, 'Spaltenkopf', '', header, cell.textContent);",
+  "    commentable(cell, target);",
   "    heading.append(cell);",
   "  }",
   "  const body = document.querySelector('tbody');",
@@ -1215,11 +1359,11 @@ function compareRows(view, rows, version) {
   "      heading.append(rowNumber(excelRow), label);",
   "      setTooltip(heading, formatDates(section.join(' · ')));",
   "      row.append(heading);",
-  "      commentable(heading, view, 'Abschnitt', excelRow, view.headers[0], label);",
+  "      commentable(heading, standardCommentCell(view, view.headers[0], excelRow, values));",
   "      for (const header of view.headers.slice(1)) {",
   "        const cell = row.insertCell();",
   "        cell.setAttribute('aria-label', header + ', Excel-Zeile ' + excelRow);",
-  "        commentable(cell, view, 'Datenzelle', excelRow, header, '');",
+  "        commentable(cell, standardCommentCell(view, header, excelRow, values));",
   "      }",
   "      continue;",
   "    }",
@@ -1232,8 +1376,8 @@ function compareRows(view, rows, version) {
   "    values.forEach((value, index) => {",
   "      const header = view.headers[index];",
   "      const cell = row.insertCell();",
-  "      const displayedValue = formatCell(value, header);",
-  "      cell.textContent = displayedValue;",
+  "      const target = standardCommentCell(view, header, excelRow, values);",
+  "      cell.textContent = target.value;",
   "      if (index === 0) cell.prepend(rowNumber(excelRow));",
   "      const heading = index > 0 ? fullMeasure + ' · ' + header : fullMeasure;",
   "      const rules = delivery?.rules ?? report.countRules;",
@@ -1247,7 +1391,7 @@ function compareRows(view, rows, version) {
   "      const unrounded = isProportion(value, header) ? `Ungerundet: ${value.replace('.', ',')}` : '';",
   "      const description = [value ? note : '', availability, unrounded].filter(Boolean).join('\\n');",
   "      setTooltip(cell, heading, description);",
-  "      commentable(cell, view, 'Datenzelle', excelRow, header, displayedValue);",
+  "      commentable(cell, target);",
   "    });",
   "  }",
   "  showFindings(view, body);",
@@ -1281,6 +1425,7 @@ function showFindings(view, body) {
   }
 }
 )---",
+  cohortCommentCsvScript,
   cohortCommentsScript,
   "render();",
   "// cohort-summary",
