@@ -1730,7 +1730,7 @@ cohortSourceDirs <- function(directory) {
 }
 
 loadCohortAggregation <- function(assets, env = parent.frame()) {
-  for (file in c("select-cohort-template.R", "cohort-pooling.R", "cohort-excel.R", "aggregate-cohort.R")) {
+  for (file in c("select-cohort-template.R", "cohort-pooling.R", "aggregate-cohort.R")) {
     sys.source(file.path(assets, file), env)
   }
   context <- env$cohortAggregationContext(assets)
@@ -1756,9 +1756,8 @@ singleCohortTables <- function(run, context, delivery) {
   cohortWorkbookData(run, context$assets, context, list(delivery))
 }
 
-writeSingleCohortWorkbook <- function(tables, context, html_path) {
-  stem <- tools::file_path_sans_ext(html_path)
-  writeCohortWorkbook(tables, context$assets, paste0(stem, ".xlsx"), paste0(basename(stem), "_"))
+writeSingleCohortWorkbook <- function(tables, html_path) {
+  writeCohortWorkbook(tables, paste0(tools::file_path_sans_ext(html_path), ".xlsx"))
 }
 
 renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL, context = NULL, run = NULL, joint = FALSE) {
@@ -1790,7 +1789,7 @@ renderCohortDirectory <- function(directory, html_path, run_name, origin = NULL,
       rules = rules, origin = origin, tables = tables, context = context, exclusions = cohort$exclusions
     )
   })
-  if (!is.null(tables)) writeSingleCohortWorkbook(tables, context, html_path)
+  if (!is.null(tables)) writeSingleCohortWorkbook(tables, html_path)
   if (joint) report$delivery <- delivery
   invisible(report)
 }
@@ -1844,7 +1843,7 @@ writeCohortComparison <- function(results, reports, destination, input, context)
   publishReport(file.path(destination, filename), function(path) {
     writeCohortHTML(views, "Standortvergleich", path, rules = NULL, deliveries = deliveries, tables = tables, context = context)
   })
-  if (!is.null(tables)) writeCohortWorkbook(tables, context$assets, file.path(destination, "outputGlobal_Gesamt.xlsx"))
+  if (!is.null(tables)) writeCohortWorkbook(tables, file.path(destination, "outputGlobal_Gesamt.xlsx"))
 }
 
 renderCohortInput <- function(input, target = NULL, mode = "grouped", assets = NULL, review = FALSE) {

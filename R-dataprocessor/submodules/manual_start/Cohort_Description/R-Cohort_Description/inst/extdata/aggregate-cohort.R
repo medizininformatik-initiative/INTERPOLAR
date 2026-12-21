@@ -244,7 +244,7 @@ includeMissingSites <- function(tables, runs, input, target) {
   tables
 }
 
-writeCohortWorkbook <- function(tables, assets, path, prefix = "") {
+writeCohortWorkbook <- function(tables, path) {
   target <- dirname(path)
   if (any(vapply(tables, nrow, integer(1)) > 1048575L)) stop("Excel-Zeilengrenze überschritten. Lieferumfang eingrenzen.")
   if (!dir.exists(target) && !dir.create(target, recursive = TRUE)) stop("Cannot create output directory")
@@ -259,7 +259,6 @@ writeCohortWorkbook <- function(tables, assets, path, prefix = "") {
   etlutils::writeExcelFile(tables, temporary, TRUE)
   if (!file.rename(temporary, path)) stop("Cannot publish ", path)
   message(path)
-  writeCohortTemplates(tables, assets, target, prefix)
   invisible(tables)
 }
 

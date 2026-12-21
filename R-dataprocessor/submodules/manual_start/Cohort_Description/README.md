@@ -168,6 +168,7 @@ second path sets the output folder. Otherwise individual reports stay beside
 their inputs and combined reports go into the source folder. Rerunning the
 command replaces reports with the same name.
 
+R creates the HTML reports and Excel summaries directly.
 The required R packages are `data.table`, `jsonlite`, `base64enc`, `digest`,
 `openxlsx` and `etlutils`. For the cross-site median analysis, also run once in R
 
@@ -215,11 +216,6 @@ the site folders and run the command again.
   2.3.0 and 2.4.0 are analysed separately. See the [calculation rules](calculation-rules.md#cross-site-medians).
 
 Use the filters and search box to find a study, FAS or characteristic.
-
-For each eligible source, study and FAS, the script fills sheet 3 of a copy of
-the selected workbook using LibreOffice with Java UNO and JDK 11 or later. An `x`
-marks an unfilled cell. Column J contains the combined medians. See
-**Metaanalyse** for the full subgroup results.
 
 ### Save and resume a review
 

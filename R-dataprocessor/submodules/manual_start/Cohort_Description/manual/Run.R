@@ -70,6 +70,6 @@ publish <- function(module_dirs, sources, output_context) {
     obsolete_files = file.path(cohort_dir, "Kohortenbeschreibung.txt"),
     descriptions = stats::setNames(descriptions, paste0(sources, "/"))
   )
-  renderer$writeSingleCohortWorkbook(tables, context, html)
+  renderer$writeSingleCohortWorkbook(tables, html)
   invisible(html)
 }

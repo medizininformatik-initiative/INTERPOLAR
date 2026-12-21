@@ -233,14 +233,40 @@ test_that("all four time metrics pool alongside numeric means in the combined re
   expect_identical(tables$Standortvergleich[level == "site" & metric == 9 & fas == "FAS 1", Mean], unname(stamps))
 
   # The summary workbook keeps numbers and local timestamps in separate columns.
-  env$writeCohortTemplates <- function(...) NULL
   path <- file.path(root, "summary.xlsx")
-  env$writeCohortWorkbook(tables, env$assets, path)
+  env$writeCohortWorkbook(tables, path)
   sheet <- openxlsx::read.xlsx(path, sheet = "Gesamtkohorte")
   site_rows <- sheet[sheet$fas == "FAS 1", ]
   expect_identical(site_rows$mean_timestamp[site_rows$metric == 9], "2026-03-11 10:00:00")
   expect_true(is.na(site_rows$mean[site_rows$metric == 9]))
   expect_equal(site_rows$mean[site_rows$metric == 15], 4)
+})
+
+test_that("the generator publishes approved totals without the LibreOffice adapter", {
+  env <- cohortPoolEnvironment()
+  input <- withr::local_tempdir()
+  target <- withr::local_tempdir()
+  assets <- withr::local_tempdir()
+  writeCohortPoolArchives(env, input, c("A", "D"))
+
+  # Run the real CLI with the read-only templates and no UNO or Java files.
+  files <- c(
+    "render-cohort-html.R", "aggregate-cohort.R", "select-cohort-template.R",
+    "cohort-pooling.R", "cohort-summary.js", "../../../../report-inputs.R", env$cohortTemplates
+  )
+  expect_true(all(file.copy(file.path(env$assets, files), assets)))
+  script <- file.path(assets, "render-cohort-html.R")
+  run <- function(source) system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script, source, target)))
+  expect_identical(run(input), 0L)
+  expect_setequal(list.files(target), c("A", "D", "Standortvergleich.html", "outputGlobal_Gesamt.xlsx"))
+  totals <- openxlsx::read.xlsx(file.path(target, "outputGlobal_Gesamt.xlsx"), sheet = "Gesamtkohorte")
+  expect_equal(totals$N[totals$excel_row == 6 & totals$fas == "FAS 1"], 30)
+
+  archive <- list.files(file.path(input, "A"), full.names = TRUE)
+  expect_identical(run(archive), 0L)
+  stem <- tools::file_path_sans_ext(basename(archive))
+  expect_true(all(file.exists(file.path(target, paste0(stem, c(".html", ".xlsx"))))))
+  expect_length(list.files(target, pattern = "Population_.*[.]xlsx$", recursive = TRUE), 0L)
 })
 
 test_that("central import keeps wards separate and records unusable deliveries", {
