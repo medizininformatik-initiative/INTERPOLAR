@@ -45,3 +45,31 @@ Zum Auslassen einzelner Analysen die entsprechenden Zeilen mit `#` auskommentier
 **Laufstatus.** Jedes ZIP enthält den Status der Analyse in `run_summary.csv`. Schlägt ein Submodul fehl, läuft der Batch mit den übrigen bis zum Ende und meldet den Fehler. Das fehlgeschlagene Submodul anschließend mit korrigierter Modulkonfiguration einzeln starten. Alternativ die erfolgreichen Analysen in `batch.toml` auskommentieren und den Batch erneut starten. Die Logs liegen unter `outputLocal/dataprocessor/`.
 
 Die [Übersicht der Submodule](../../README.md#submodule-und-manuelle-auswertungen-auf-einen-blick) verlinkt die Anleitungen für einzelne Analysen.
+
+## Einzelberichte aus Ergebnis-ZIPs
+
+Für [Kohortenbeschreibung](Cohort_Description/README.md),
+[Datenqualitätsanalyse](Database_Quality_Analysis/README.md) und
+[Statistical Reports](Statistical_Reports/README.md) gelten dieselben Aufrufe.
+
+- Ein ZIP als erster Pfad erzeugt nur den Bericht für dieses ZIP.
+- Ohne Pfad durchsucht das Skript den aktuellen Ordner. Ein direkt übergebener
+  Ordner mit entpacktem Ergebnis hat Vorrang vor den ZIPs darin.
+- Bei einer ZIP-Sammlung wählt das Skript für jeden direkten Unterordner den
+  neuesten Lauf im gesamten Teilbaum. ZIPs direkt im Quellordner bilden
+  eine eigene Gruppe. Maßgeblich ist der Zeitstempel im Dateinamen.
+- `--latest` wählt ein einziges ZIP aus dem gesamten Verzeichnisbaum aus.
+- `--all` verarbeitet alle passenden ZIPs.
+
+Mit `--latest` und `--all` sucht das Skript auch in einem entpackten
+Ergebnisordner nach ZIPs. Ein zweiter Pfad legt den Zielordner fest. Die
+relativen Unterordner bleiben erhalten. Ohne Ziel steht jeder Einzelbericht
+neben seinem ZIP. Ein erneuter Lauf ersetzt die gleichnamigen Berichte.
+
+Bei gleicher Laufzeit entscheidet der alphabetisch letzte relative Pfad.
+Wenn sich bei mehreren ZIPs ein Zeitstempel nicht bestimmen lässt, wähle das
+gewünschte ZIP direkt aus oder verwende `--all`.
+
+Bei mehreren Gruppen entsteht im Standardaufruf zusätzlich eine gemeinsame
+Ansicht im Zielordner oder im Quellordner. Ist ein ZIP unlesbar, werden die
+übrigen Berichte erstellt. Am Ende nennt das Skript die betroffenen Dateien.

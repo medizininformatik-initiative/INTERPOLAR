@@ -97,3 +97,28 @@ test_that("cohort archive publishes both completed sources with CSV checksums", 
   changed <- memDecompress(base64enc::base64decode(standalone$views[[1L]]$rows), type = "gzip", asChar = TRUE)
   expect_identical(jsonlite::fromJSON(changed)[1L, 2L], "999")
 })
+
+test_that("report selection compares local and UTC runs and reserves original target names", {
+  project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
+  renderer <- new.env(parent = baseenv())
+  sys.source(file.path(dirname(project), "report-inputs.R"), renderer)
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE))
+  expect_identical(renderer$reportArguments(character()), list(input = ".", target = NULL, mode = "grouped"))
+  expect_error(renderer$reportArguments(c("--all", "--latest")), "Usage")
+  expect_error(renderer$reportArguments("--unknown"), "Usage")
+  select <- function() renderer$selectReportArchives(root, "[.]zip$", "--latest")$path
+  expect_error(select(), "No matching")
+  local <- "Cohort_Description_2026-12-10_12-30-00.zip"
+  utc <- "Cohort_Description_both_2026-12-10_12-00-00Z.zip"
+  file.create(file.path(root, c(local, utc)))
+  expect_identical(select(), utc)
+  tied <- "Cohort_Description_both_2026-12-10_12-00-00Z_z.zip"
+  file.create(file.path(root, tied))
+  expect_identical(select(), tied)
+  file.create(file.path(root, "unknown.zip"))
+  expect_error(select(), "Cannot determine latest")
+  paths <- c("a.zip", "a.zip", "a_2.zip", "a.zip")
+  expect_identical(renderer$reportHtmlPaths(paths, root), file.path(root, c("a.html", "a_3.html", "a_2.html", "a_4.html")))
+})

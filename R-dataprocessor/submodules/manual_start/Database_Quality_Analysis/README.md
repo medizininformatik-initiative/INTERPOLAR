@@ -63,6 +63,27 @@ snapshot-type requirement, not missing database objects or invalid credentials.
 7. Write the files listed below. Each `Code_Summary/` folder contains the resource CSVs for
    the selected variants and a README describing its actual sources, fields and counting rules.
 
+## Offline reports
+
+Open the descriptive report and the statistical checks in
+`outputLocal/dataprocessor/reports/database_quality_analysis/`. To regenerate
+both from one archive, run this from the INTERPOLAR directory.
+
+```sh
+Rscript R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata/render-dqa.R ~/Downloads/DQA_example.zip
+```
+
+With a directory, the default call selects the newest ZIP in each top-level
+folder, including all its subfolders. ZIPs in the source folder form a separate
+group. Multiple groups also produce `DQA.html` and `DQA_statistics.html`.
+An extracted DQA result takes precedence by default. Use `--latest` for the
+newest ZIP in the entire tree or `--all` for all matching ZIPs.
+The reports use Count and Value summaries from the same run.
+The tree follows the Table Descriptions shipped with INTERPOLAR. Calculated
+references contribute to information density like other data fields.
+Select **Felder ohne Exportinformationen** to include fields without reported data.
+See [archive selection](../README.md#einzelberichte-aus-ergebnis-zips).
+
 ## Output Files
 
 After a successful run, open `DQA_<run-context>.zip` in

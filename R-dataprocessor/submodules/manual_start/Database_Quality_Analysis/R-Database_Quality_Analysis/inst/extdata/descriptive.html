@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>INTERPOLAR Datenbeschreibung</title><style>
+.tabs{display:flex;gap:0;border-bottom:1px solid #c9d4d9;margin:10px 0 16px}.tabs button{border:0;border-radius:0;background:none;padding:10px 20px;color:#53636e;border-bottom:3px solid transparent}.tabs button[aria-selected=true]{color:#166461;border-bottom-color:#166461;font-weight:bold}[data-analysis-view=values] .tree-line,[data-analysis-view=codes] .tree-line{grid-template-columns:1fr}[data-analysis-view=values] .tree-line .track,[data-analysis-view=values] .tree-line .ratio,[data-analysis-view=codes] .tree-line .track,[data-analysis-view=codes] .tree-line .ratio{display:none}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 Arial,sans-serif;color:#24323b;background:#fff;letter-spacing:0}[hidden]{display:none!important}
+.layout{display:grid;grid-template-columns:190px minmax(0,1fr);max-width:1760px;margin:auto}aside{position:sticky;top:0;height:100vh;padding:24px 16px;background:#f2f5f6;border-right:1px solid #dce3e6}aside strong{font-size:19px;color:#166461}nav a{display:block;padding:9px 0;color:#325363;text-decoration:none}nav a:hover{text-decoration:underline}main{min-width:0;padding:26px 30px 60px}h1{font-size:25px;margin:0 0 6px}h2{font-size:20px;margin:28px 0 14px}h3{font-size:17px;margin:12px 0}h4{font-size:14px;margin:22px 0 8px}section{border-top:1px solid #dce3e6;margin-top:25px;padding-top:8px;scroll-margin-top:12px}.note,.caption{font-size:12px;color:#53636e}.caption{margin:6px 0}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:12px 0}.controls label{display:flex;flex-direction:column;gap:4px;flex:1;min-width:160px;font-weight:bold}select,input,button{font:inherit;border:1px solid #b9c8d0;border-radius:4px;padding:7px;background:#fff;min-width:0;max-width:100%}select,input{width:100%}button{cursor:pointer;background:#edf3f5}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid #166461;outline-offset:2px}a{color:#256679;overflow-wrap:anywhere}code{overflow-wrap:anywhere}details{margin:10px 0}summary{font-weight:bold;cursor:pointer;padding:7px 0}.table-scroll{overflow:auto;max-height:480px}table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:8px 9px;text-align:left;vertical-align:top;border-bottom:1px solid #dce3e6;overflow-wrap:anywhere}th{background:#edf2f4;position:sticky;top:0}td code{font-size:11px}.file-line{padding:7px 0;border-bottom:1px solid #dce3e6}.file-line small{display:block;color:#53636e}.plot{width:100%;min-width:0;min-height:180px}.overview-plots{display:grid;grid-template-columns:1fr 1fr;gap:24px}.explorer{display:grid;grid-template-columns:minmax(310px,38%) minmax(0,1fr);gap:22px}.structure,.detail{min-width:0}.structure{border:1px solid #dce3e6;border-radius:4px;padding:12px}.tree{font:12px/1.45 monospace;max-height:720px;overflow:auto}.tree details{margin:0}.tree summary{font-weight:normal;padding:0}.tree-line{display:inline-grid;grid-template-columns:minmax(110px,1fr) 65px 70px;align-items:center;gap:6px;min-height:37px;width:calc(100% - 20px);vertical-align:middle}.tree-leaf{margin-left:15px}.tree-children{margin-left:12px;padding-left:5px;border-left:1px solid #e1e7e9}.node-pick{padding:5px 2px;border:0;background:none;text-align:left;font:inherit;color:#254d66;white-space:normal;overflow-wrap:anywhere}.node-pick[aria-current=true]{background:#e1efed;outline:1px solid #388a80}.track{height:8px;display:flex;background:#e9edef}.track span{display:block;background:#27867e}.ratio{text-align:right;font:11px/1.3 Arial,sans-serif}.detail-path{font:12px/1.5 monospace;color:#205d58;overflow-wrap:anywhere}.inline-metrics{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0}.inline-metrics b{display:block;color:#166461}.empty{font-size:12px;color:#65737e;padding:12px 0}.toggle{display:flex;gap:8px;align-items:center;font-size:12px}.toggle input{width:16px;height:16px;accent-color:#27867e}.code-table table{font-size:11px}.code-table{overflow:auto;max-height:400px}.detail .plot{margin-bottom:10px}.unit-warning{color:#85500f}.two-plots{display:grid;grid-template-columns:1fr 1fr;gap:16px}.source-status{font-size:12px;color:#53636e}dialog{border:1px solid #b9c8d0;border-radius:6px;max-width:min(900px,95vw);max-height:85vh;padding:20px}dialog::backdrop{background:#0005}dialog .table-scroll{max-height:65vh}.code-summary .controls label{min-width:155px}#source-list td:first-child{white-space:nowrap}
+@media(max-width:1150px){.explorer{grid-template-columns:1fr}.tree{max-height:450px}.overview-plots{grid-template-columns:1fr}.two-plots{grid-template-columns:1fr}}
+@media(max-width:700px){.layout{grid-template-columns:1fr}aside{position:static;height:auto;padding:12px 16px}nav{display:flex;gap:18px;flex-wrap:wrap}nav a{padding:3px 0}main{padding:16px}.controls label{min-width:130px}.structure{padding:8px}.tree-line{grid-template-columns:minmax(100px,1fr) 50px 65px}.tree{font-size:11px}.plot{min-height:220px}h1{font-size:22px}}
+</style><script data-plotly-version="embedded" src="data:application/javascript;base64,__LIBRARY__"></script></head>
+<body><div class="layout"><aside><strong>INTERPOLAR</strong><nav aria-label="Inhaltsverzeichnis"><a href="#sources">Datenquellen</a><a href="#resources">Datenbestand</a><a href="#explorer">Elemente und Werte</a><a href="#distributions">Verteilungen</a></nav></aside><main id="database-quality-report"><h1>Datenbeschreibung</h1><p class="caption" id="generated"></p>
+<section id="sources"><h2>Verfügbare und verwendete Daten</h2><p class="caption" id="source-root"></p><p class="caption">Count- und Value-Summaries werden ausgewertet. Code-Summary-Dateien bleiben vorerst ausgeschlossen. Tabellenblätter können sich überschneiden und werden nicht addiert.</p><div class="table-scroll" id="source-list"></div><details><summary>Inhalte der Dateien: FHIR und Frontend</summary><p class="caption">Exportzeilen und Wert-Counts sind keine Ressourcen- oder Fallzahlen. Scopes und Elemente werden nicht addiert.</p><div class="table-scroll" id="content-inventory"></div></details></section>
+<section id="resources"><h2>Counts: Ressourcen und Tabellen</h2><div class="controls"><label>Standort<select id="overview-site"></select></label><label id="scope-label">Count-Scope / Tabellenblatt<select id="scope"><option value="FHIR">Gesamter konfigurierter Datenbestand</option><option value="FHIR INTERPOLAR">INTERPOLAR-Filter</option></select></label><label>Skalierung<select id="overview-scale"><option value="log">Logarithmisch</option><option value="linear">Linear</option></select></label></div><p class="caption">Count-Scope bezeichnet die gezählte Datenmenge. Die Zähleinheit ist die Ressourcen- beziehungsweise Tabellen-ID. Frontend-Zählungen stammen unabhängig davon aus dem Blatt Frontend.</p><p class="caption" id="scope-note"></p><details><summary>Definitionen aus den Count-Arbeitsmappen</summary><div class="table-scroll" id="count-definitions"></div></details><div class="overview-plots" style="grid-template-columns:1fr"><div><h3>Ressourcen- beziehungsweise Tabellen-IDs</h3><div class="plot" id="resource-plot"></div></div></div><details><summary>Exakte ID-Zählungen</summary><div class="table-scroll" id="resource-table"></div></details></section>
+<section id="explorer"><h2>Ressourcen-Explorer: Counts und Values</h2><div class="controls"><label>Datenbereich<select id="domain"><option value="FHIR">FHIR</option><option value="Frontend">Frontend</option></select></label><label>Standort<select id="site"></select></label><label>Ressource / Tabelle<select id="resource"></select></label></div>
+<div class="explorer"><div class="structure"><h3 id="resource-title"></h3><div class="inline-metrics" id="tree-summary"></div><div class="controls"><input aria-label="Element suchen" id="tree-search" placeholder="Element suchen"/><button id="expand" title="Alle Knoten aufklappen" type="button">Alles aufklappen</button><button id="collapse" title="Alle Knoten zuklappen" type="button">Alles zuklappen</button></div><label class="toggle"><input id="uncounted" type="checkbox"/>Felder ohne Exportinformationen</label><p class="caption" id="tree-count-note">Baumquoten beziehen sich auf Standorte mit bekannter ID-Basis.</p><div class="tree" id="resource-tree"></div></div>
+<div class="detail" id="element-detail"><h3 id="element-title"></h3><p class="detail-path" id="element-path"></p><div class="controls"><button aria-label="Vorheriges Element" id="previous" title="Vorheriges Element" type="button">←</button><span class="caption" id="element-step" role="status"></span><button aria-label="Nächstes Element" id="next" title="Nächstes Element" type="button">→</button><button id="element-sources" type="button">Quellen</button></div><p class="caption" id="element-description"></p><div id="counts-panel"><h4>Counts</h4><div class="plot" id="coverage-plot"></div><p class="caption" id="coverage-note"></p></div>
+<div hidden="" id="value-section"><h4>Values</h4><label class="toggle"><input checked="" id="value-by-site" type="checkbox"/>Standortzuordnung anzeigen</label><div class="controls"><label>Darstellung<select id="value-mode"><option value="categories">Kategorien</option><option value="histogram">Histogramm</option><option value="box">Quartilsbox</option></select></label><label>Ausprägung suchen<input id="value-search"/></label><label>Grafikumfang<select id="value-limit"><option>20</option><option>50</option><option>100</option></select></label></div><div class="plot" id="value-plot"></div><p class="caption" id="value-note"></p><details><summary>Exakte Ausprägungen und Statistiken</summary><div class="table-scroll" id="value-table"></div><div class="table-scroll" id="stat-table"></div></details></div></div></div></section>
+<section id="distributions"><h2>Standortübergreifende Verteilungen</h2><div class="controls"><label>Datenbereich<select id="meta-domain"><option>FHIR</option><option>Frontend</option></select></label><label>Ressource / Tabelle<select id="meta-resource"></select></label><label>Element<select id="meta-element"></select></label><label>Ansicht<select id="meta-view"><option value="pooled">Gepoolte Häufigkeiten</option><option value="spread">Standortmedian, IQR und Spanne</option></select></label></div><div class="plot" id="meta-plot"></div><p class="caption" id="meta-note"></p></section>
+<dialog aria-labelledby="source-dialog-title" id="source-dialog"><h3 id="source-dialog-title">Verwendete Dateien</h3><div class="table-scroll" id="source-dialog-content"></div><form method="dialog"><button>Schließen</button></form></dialog></main></div><script data-encoding="gzip+base64" id="database-quality-data" type="application/octet-stream">__DATA__</script><script>
+(async()=>{
+function decodeSummaryPayload(data){
+ if(data.encoding!=='interpolar-columnar-v1')return data;
+ const result={...data.other};
+ for(const [key,table] of Object.entries(data.tables)){const text=new Set(table.text_columns);result[key]=table.rows.map(row=>Object.fromEntries(table.columns.map((column,i)=>[column,text.has(i)&&row[i]!==null?data.strings[row[i]]:row[i]])));}
+ return result;
+}
+
+const bytes=Uint8Array.from(atob(document.getElementById('database-quality-data').textContent.trim()),c=>c.charCodeAt(0));
+const D=decodeSummaryPayload(JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()));
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=n=>n===null||n===undefined?'n. b.':typeof n==='number'?n.toLocaleString('de-DE',{maximumFractionDigits:2}):String(n),percent=n=>n===null||n===undefined?'n. b.':(n*100).toLocaleString('de-DE',{maximumFractionDigits:1})+'%',uniq=a=>[...new Set(a)].sort((a,b)=>String(a).localeCompare(String(b),'de'));
+const palette=['#187c79','#b34b43','#607da2','#ac7733','#8b6190','#6d7b3e','#af6685','#64758a'];
+function options(id,values,labels={}){let select=$(id),old=select.value;select.replaceChildren(...values.map(value=>{let option=document.createElement('option');option.value=value;option.textContent=labels[value]??value;return option;}));if(values.includes(old))select.value=old;}
+function table(id,rows,columns){$(id).innerHTML=rows.length?'<table><thead><tr>'+columns.map(([key,label])=>'<th scope="col">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(([key,label,format])=>'<td>'+esc(format?format(row[key]):fmt(row[key]))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="empty">Keine Angaben.</p>';}
+
+// Plotly updates and purges are asynchronous; keep each graph ordered.
+function enqueueQualityPlot(element,action){
+ const pending=Promise.resolve(element._qualityRender).then(()=>action(element));
+ element._qualityRender=pending.catch(error=>{Plotly.purge(element);let notice=document.createElement('p');notice.className='empty';notice.setAttribute('role','alert');notice.textContent='Abbildung konnte nicht aktualisiert werden. Bitte die Auswahl erneut ändern.';element.replaceChildren(notice);element.dataset.plotError=error.message;console.error(error);});
+ return element._qualityRender;
+}
+function requestQualityPlot(id,action){let element=$(id),revision=(element._qualityRevision??0)+1;element._qualityRevision=revision;
+ return enqueueQualityPlot(element,async current=>{if(current._qualityRevision!==revision||!current.isConnected)return;await action(current);delete current.dataset.plotError;});
+}
+function relayoutQualityPlot(id,update){let element=$(id),revision=element._qualityRevision;
+ return enqueueQualityPlot(element,current=>{if(current._qualityRevision===revision&&current._fullLayout)return Plotly.relayout(current,update);});
+}
+function resizeQualityPlot(id){let element=$(id),revision=element._qualityRevision;
+ return enqueueQualityPlot(element,async current=>{if(current._qualityRevision!==revision||!current._fullLayout||!current.clientWidth||!current.clientHeight)return;await Plotly.Plots.resize(current);let update={};for(let [axis,text] of Object.entries(current._qualityAxisTitles??{}))update[axis+'.title.text']=wrappedTitle(text,current.clientWidth);if(Object.keys(update).length)return Plotly.relayout(current,update);});
+}
+
+function plot(id,traces,layout={}){let element=$(id);element.style.height=(layout.height??360)+'px';return enqueueQualityPlot(element,e=>{e.querySelectorAll(':scope > .empty').forEach(n=>n.remove());return Plotly.react(e,traces,{font:{family:'Arial',size:12},paper_bgcolor:'#fff',plot_bgcolor:'#fff',margin:{l:90,r:20,t:15,b:65},...layout},{responsive:true,displaylogo:false,modeBarButtonsToRemove:['lasso2d','select2d']});});}
+function noPlot(id,text){let element=$(id);element.style.height='auto';return enqueueQualityPlot(element,e=>{Plotly.purge(e);e.innerHTML='<p class="empty">'+esc(text)+'</p>';});}
+function downloadRows(rows,columns,name){let quote=v=>'"'+String(v??'').replace(/^[\t\r\n ]*[=+@-]/,"'$&").replaceAll('"','""')+'"',lines=[columns.map(c=>quote(c[1])).join(';'),...rows.map(row=>columns.map(c=>quote(row[c[0]])).join(';'))],url=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+const sourceColumns=[['site','Standort'],['kind','Typ'],['snapshot','Exportzeit'],['relative_path','Nextcloud-Datei einschließlich Ordner'],['run_member','Datei im Lauf-ZIP'],['cache_path','Lokale Arbeitskopie'],['extracted_path','Entpackter Ordner'],['status','Lesestatus']];
+$('generated').textContent='Berechnet: '+D.generated_at;$('source-root').textContent='Quellordner: '+D.source_root;
+let sites=D.sites;
+$('source-list').innerHTML='<table><thead><tr><th>Standort</th><th>Counts</th><th>Values</th><th>Codes</th><th>Dateien</th></tr></thead><tbody>'+sites.map(site=>'<tr><th scope="row">'+esc(site)+'</th>'+['counts','values','codes'].map(kind=>{let row=D.sources.find(r=>r.site===site&&r.kind===kind)??D.source_inventory.filter(r=>r.site===site&&r.kind===kind).sort((a,b)=>b.snapshot.localeCompare(a.snapshot))[0];return '<td>'+esc(row?(row.status==='gelesen'?row.snapshot:row.status):'nicht geliefert')+'</td>';}).join('')+'<td><button type="button" data-source-site="'+esc(site)+'">Dateien und Ordner</button></td></tr>').join('')+'</tbody></table>';
+function sourceDialog(rows){table('source-dialog-content',rows,sourceColumns);$('source-dialog').showModal();}
+$('source-list').addEventListener('click',event=>{let site=event.target.dataset.sourceSite;if(site)sourceDialog([...D.sources.filter(r=>r.site===site),...D.source_inventory.filter(r=>r.site===site&&r.kind==='codes').sort((a,b)=>b.snapshot.localeCompare(a.snapshot)).slice(0,1)]);});
+table('content-inventory',D.contents,[['site','Standort'],['kind','Export'],['domain','Bereich'],['scope','Scope'],['tables','Ressourcen / Tabellen'],['element_rows','Elementzeilen'],['value_rows','Ausprägungszeilen'],['reported_value_counts','Wert-Counts über Exportfelder (nicht IDs)']]);
+options('overview-site',['Alle',...sites]);
+options('scope',uniq(D.resources.map(r=>r.sheet)),{'FHIR':'FHIR: Gesamtbestand','FHIR INTERPOLAR':'FHIR: INTERPOLAR','Frontend':'Frontend','Other':'Weitere Views','FHIR Encounter':'FHIR Encounter: Kontaktdetails','FHIR Encounter INTERPOLAR':'FHIR Encounter: INTERPOLAR-Kontaktdetails'});
+function resourceChart(id,rows){let keys=uniq(rows.map(r=>r.resource)),selected=uniq(rows.map(r=>r.site));if(!rows.length){noPlot(id,'Keine ID-Zählung geliefert.');return;}plot(id,selected.map((site,i)=>({type:'bar',name:site,x:keys,y:keys.map(key=>rows.find(r=>r.site===site&&r.resource===key)?.resource_count??null),marker:{color:palette[i%palette.length]},hovertemplate:'%{x}<br>IDs: %{y:,.0f}<extra>%{fullData.name}</extra>'})),{height:370,barmode:'group',yaxis:{type:$('overview-scale').value,title:'IDs laut Count-Export'},xaxis:{tickangle:-35,automargin:true},legend:{orientation:'h',y:-.5},margin:{l:65,r:15,t:10,b:135}});}
+function overview(){let selected=$('overview-site').value,rows=D.resources.filter(r=>(selected==='Alle'||r.site===selected)&&r.sheet===$('scope').value);resourceChart('resource-plot',rows);table('resource-table',rows,[['site','Standort'],['sheet','Count-Scope'],['resource','Ressource / Tabelle'],['resource_count','IDs'],['base_element','ID-Anker']]);}
+function countScopeNote(){
+ const selected=$('overview-site').value,rows=D.count_scope_definitions.filter(r=>r.SHEET_NAME===$('scope').value&&(selected==='Alle'||r.site===selected));
+ const translations={
+ 'All FHIR rows included in the configured views.':'Alle FHIR-Zeilen in den konfigurierten Datenbank-Views, ohne INTERPOLAR-Filter.',
+ 'All configured frontend rows included.':'Alle Zeilen der konfigurierten Frontend-Tabellen.',
+ 'All rows from the configured additional views.':'Alle Zeilen der konfigurierten zusätzlichen Views.',
+ 'All rows from the configured resource detail view.':'Alle Zeilen der konfigurierten Ressourcen-Detailansicht; Kontaktgruppen, keine zusätzliche Kohorte.',
+ 'Patient-dependent resources are filtered to patients in the configured scope; case-dependent resources are filtered to cases in the configured scope; case- and patient-independent resources are excluded.':'Patienten- und fallbezogene Ressourcen werden auf die konfigurierte INTERPOLAR-Auswahl eingeschränkt. Ressourcen ohne Patienten- oder Fallbezug sind ausgeschlossen.'};
+ let scopes=uniq(rows.map(r=>r.FILTER_SCOPE).filter(Boolean)),definition=scopes.map(s=>translations[s]??s).join(' '),settings=D.count_view_settings.filter(r=>selected==='Alle'||r.site===selected),schemas=uniq(settings.filter(r=>r.PROPERTY==='view schema').map(r=>r.VALUE)),postfix=uniq(settings.filter(r=>r.PROPERTY==='view postfix').map(r=>r.VALUE));
+ $('scope-note').textContent=(definition||'Keine Scope-Definition im verwendeten Count-Export verfügbar.')+(schemas.length===1&&postfix.length===1?' Grundlage laut Metadata: '+schemas[0]+', Views mit Endung '+postfix[0]+'.':'');
+ table('count-definitions',rows,[['site','Standort'],['SHEET_NAME','Blatt'],['FILTER_SCOPE','Gezählte Datenmenge'],['COUNT_LOGIC','Zähllogik laut Datei'],['source_file','Count-Datei']]);
+}
+for(let id of ['overview-site','scope','overview-scale'])$(id).addEventListener('change',()=>{overview();countScopeNote();});overview();countScopeNote();
+
+
+
+const key=(...parts)=>JSON.stringify(parts),baseIndex=new Map(),fieldIndex=new Map(),valueIndex=new Map(),metadataIndex=new Map();
+for(let row of D.resources){let k=key(row.site,row.sheet,row.resource);if(!baseIndex.has(k))baseIndex.set(k,[]);baseIndex.get(k).push(row);}
+for(let row of D.profiles){let k=key(row.site,row.sheet,row.resource,row.element);if(!fieldIndex.has(k))fieldIndex.set(k,[]);fieldIndex.get(k).push(row);}
+for(let row of D.values){let k=key(row.domain,row.resource,row.element);if(!valueIndex.has(k))valueIndex.set(k,[]);valueIndex.get(k).push(row);}
+for(let row of D.elements){let k=key(row.domain,row.resource,row.element);if(!metadataIndex.has(k))metadataIndex.set(k,[]);metadataIndex.get(k).push(row);}
+options('site',['Alle',...sites]);
+let schema=null,nodes=new Map(),selectedNode=null,openNodes=new Set(),closedNodes=new Set(),currentMetadata=[],currentValues=[],analysisView='combined',valueElementKey=null;
+const viewLabels={combined:'Counts und Values'};
+document.documentElement.dataset.analysisView=analysisView;
+const selectedSites=()=>$('site').value==='Alle'?sites:[$('site').value],scope=()=>$('domain').value==='Frontend'?'Frontend':['FHIR','FHIR INTERPOLAR'].includes($('scope').value)?$('scope').value:'FHIR';
+function presence(site,field){let bases=baseIndex.get(key(site,scope(),$('resource').value))??[],rows=fieldIndex.get(key(site,scope(),$('resource').value,field))??[],base=bases.length===1?bases[0]:null,row=rows.length===1?rows[0]:null,total=base?.resource_count,n=field===null?total:row?.resource_count;return {site,total,n,valid:Number.isFinite(total)&&total>0&&Number.isFinite(n)&&n>=0&&n<=total&&(field===null||(row.resource_denominator===total&&row.source_file===base.source_file))};}
+function nodePresence(node){let field=node.id===schema.id?null:node.fields?.length===1?node.fields[0]:undefined;if(field===undefined)return {ratio:null};let rows=selectedSites().map(site=>presence(site,field)),eligible=rows.filter(r=>Number.isFinite(r.total)&&r.total>0),valid=eligible.filter(r=>r.valid),n=valid.reduce((s,r)=>s+r.n,0),total=valid.reduce((s,r)=>s+r.total,0);return {ratio:valid.length===eligible.length&&total>0?n/total:null,n,total,known:valid.length};}
+function fieldEvidence(field){
+ return selectedSites().some(site=>(fieldIndex.get(key(site,scope(),$('resource').value,field))??[]).some(r=>Number.isFinite(r.resource_count)))||
+ (metadataIndex.get(key($('domain').value,$('resource').value,field))??[]).some(r=>selectedSites().includes(r.site));
+}
+function hasEvidence(node){return node.fields.some(fieldEvidence)||node.children.some(hasEvidence);}
+function matches(node){let q=$('tree-search').value.toLowerCase();return ($('uncounted').checked||node.id===schema.id||hasEvidence(node))&&(!q||(node.path+' '+(node.description??'')+' '+node.fields.join(' ')).toLowerCase().includes(q)||node.children.some(matches));}
+function prepare(node){let result={...node,fields:[...node.fields],children:node.children.map(prepare)};if(result.fields.length>1){for(let field of result.fields){let child={id:node.id+'@'+field,key:field,path:node.path,fields:[field],children:[]};result.children.push(child);nodes.set(child.id,child);}result.fields=[];}nodes.set(result.id,result);return result;}
+function treeNode(node,depth=0){if(!matches(node))return null;let children=node.children.filter(matches),wrapper=document.createElement(children.length?'details':'div'),line=document.createElement('div'),button=document.createElement('button'),track=document.createElement('span'),fill=document.createElement('span'),label=document.createElement('span'),p=nodePresence(node);wrapper.className=children.length?'tree-branch':'tree-leaf';line.className='tree-line';button.type='button';button.className='node-pick';button.dataset.node=node.id;button.setAttribute('aria-current',String(selectedNode===node.id));button.textContent=node.key+(children.length?' {':'');button.title=node.description??node.path;button.onclick=event=>{event.preventDefault();event.stopPropagation();selectNode(node.id);};track.className='track';fill.style.width=(p.ratio===null?0:p.ratio*100)+'%';track.append(fill);if(p.ratio===null)track.style.visibility='hidden';label.className='ratio';label.textContent=p.ratio===null?(node.fields.length?'unbekannt':''):percent(p.ratio);label.title=p.total?fmt(p.n)+' / '+fmt(p.total):'';line.append(button,track,label);if(children.length){let summary=document.createElement('summary');summary.append(line);wrapper.append(summary);wrapper.open=!closedNodes.has(node.id)&&(depth===0||openNodes.has(node.id)||Boolean($('tree-search').value));wrapper.dataset.node=node.id;wrapper.addEventListener('toggle',()=>{if(!wrapper.isConnected)return;if(wrapper.open){openNodes.add(node.id);closedNodes.delete(node.id);}else{closedNodes.add(node.id);openNodes.delete(node.id);}});let inner=document.createElement('div');inner.className='tree-children';for(let child of children){let item=treeNode(child,depth+1);if(item)inner.append(item);}wrapper.append(inner);}else wrapper.append(line);return wrapper;}
+function renderTree(){let tree=treeNode(schema);$('resource-tree').replaceChildren(...(tree?[tree]:[]));}
+function resources(){
+ let domain=$('domain').value,prior=$('resource').value,selected=new Set(selectedSites()),keys=Object.keys(D.schemas).filter(k=>(D.schemas[k].domain??'FHIR')===domain);
+ keys=keys.filter(resource=>D.profiles.some(r=>selected.has(r.site)&&r.sheet===scope()&&r.resource===resource)||D.elements.some(r=>selected.has(r.site)&&r.domain===domain&&r.resource===resource));
+ options('resource',keys);
+ if(!keys.includes(prior))$('resource').value=keys.includes('patient')?'patient':(keys[0]??'');
+ if(!keys.includes(prior)){$('tree-search').value='';selectedNode=null;openNodes.clear();closedNodes.clear();}model();
+}
+function model(){
+ nodes=new Map();let original=D.schemas[$('resource').value];
+ if(!original){schema=null;$('tree-summary').replaceChildren();$('resource-title').textContent=viewLabels[analysisView];$('resource-tree').textContent='Keine '+viewLabels[analysisView]+'-Elemente für diese Auswahl.';$('element-detail').hidden=true;return;}
+ $('element-detail').hidden=false;schema=prepare(original);$('resource-title').textContent=schema.key;
+ const density=D.information_density.filter(r=>selectedSites().includes(r.site)&&r.sheet===scope()&&r.resource===$('resource').value&&Number.isFinite(r.field_id_presences)&&r.resource_ids>0),ids=density.reduce((s,r)=>s+r.resource_ids,0),filled=density.reduce((s,r)=>s+r.field_id_presences,0),fieldCount=new Set([...D.profiles.filter(r=>selectedSites().includes(r.site)&&r.sheet===scope()&&r.resource===$('resource').value).map(r=>r.element),...D.elements.filter(r=>selectedSites().includes(r.site)&&r.domain===$('domain').value&&r.resource===$('resource').value).map(r=>r.element)]).size;
+ $('tree-summary').innerHTML=[['Exportierte Items',fmt(fieldCount)],['Bekannt belegte Nutzdatenfelder / ID',ids?fmt(filled/ids):'n. b.']].map(([label,value])=>'<span>'+esc(label)+'<b>'+esc(value)+'</b></span>').join('');
+ $('tree-summary').title='Nur gezählte, eindeutig gemappte Blattfelder; technische IDs und unbekannte Felder ausgeschlossen. Keine Quote vollständig valider Ressourcen.';
+ let eligible=[...nodes.values()].filter(n=>n.fields.length===1&&matches(n));
+ if(!nodes.has(selectedNode)||!matches(nodes.get(selectedNode)))selectedNode=eligible.find(n=>n.fields[0]==='pat_gender')?.id??eligible[0]?.id??schema.id;
+ renderTree();selectNode(selectedNode);
+}
+function coverage(field){let rows=selectedSites().map(site=>presence(site,field)),valid=rows.filter(r=>r.valid),unknown=rows.filter(r=>!r.valid),categories=rows.map(r=>r.site);if(!valid.length){noPlot('coverage-plot','Keine eindeutige ID-Zählung mit positivem Nenner.');}else plot('coverage-plot',[{type:'bar',orientation:'h',name:'Belegt',y:categories,x:rows.map(r=>r.valid?r.n/r.total:null),customdata:rows.map(r=>[r.n,r.total]),marker:{color:'#27867e'},hovertemplate:'%{y}<br>Belegt: %{x:.1%}<br>%{customdata[0]:,.0f} / %{customdata[1]:,.0f} IDs<extra></extra>'},{type:'bar',orientation:'h',name:'Fehlend',y:categories,x:rows.map(r=>r.valid?(r.total-r.n)/r.total:null),customdata:rows.map(r=>[r.valid?r.total-r.n:null,r.total]),marker:{color:'#d1d7db'},hovertemplate:'%{y}<br>Fehlend: %{x:.1%}<br>%{customdata[0]:,.0f} / %{customdata[1]:,.0f} IDs<extra></extra>'}],{height:Math.max(180,rows.length*25+100),barmode:'stack',xaxis:{range:[0,1],tickformat:'.0%'},yaxis:{autorange:'reversed',automargin:true},legend:{orientation:'h',y:1.25},margin:{l:90,r:15,t:38,b:35}});$('coverage-note').textContent=unknown.length?'Unbekannt / Nenner 0: '+unknown.map(r=>r.site).join(', ')+'.':'';}
+function activeField(){return nodes.get(selectedNode)?.fields?.length===1?nodes.get(selectedNode).fields[0]:null;}
+function selectNode(id){
+ let node=nodes.get(id);if(!node)return;selectedNode=id;document.documentElement.dataset.selectedFhirNode=id;
+ for(let button of $('resource-tree').querySelectorAll('.node-pick'))button.setAttribute('aria-current',String(button.dataset.node===id));
+ let field=activeField();$('element-title').textContent=node.key;$('element-path').textContent=node.path;
+ let descriptions=uniq(D.profiles.filter(r=>selectedSites().includes(r.site)&&r.resource===$('resource').value&&r.element===field).map(r=>r.COLUMN_DESCRIPTION).filter(Boolean));
+ $('element-description').textContent=descriptions.join(' / ');$('element-description').hidden=!descriptions.length;
+ $('counts-panel').hidden=false;$('value-section').hidden=!field;
+ coverage(node.id===schema.id?null:field??undefined);
+ let steps=[...nodes.values()].filter(n=>n.fields.length===1&&matches(n)),i=steps.findIndex(n=>n.id===id);
+ $('element-step').textContent=i>=0?`${i+1} / ${steps.length}`:'';$('previous').disabled=i<=0;$('next').disabled=i===steps.length-1||!steps.length;
+ currentMetadata=(metadataIndex.get(key($('domain').value,$('resource').value,field))??[]).filter(r=>selectedSites().includes(r.site));
+ currentValues=(valueIndex.get(key($('domain').value,$('resource').value,field))??[]).filter(r=>selectedSites().includes(r.site));
+ if(field){configureValueMode();values();}
+}
+function elementSources(){
+ let field=activeField(),sources=D.sources.filter(r=>selectedSites().includes(r.site)&&(r.kind==='counts'?D.profiles.some(p=>p.source_file===r.path&&p.sheet===scope()&&p.resource===$('resource').value&&(!field||p.element===field)):r.kind==='values'&&currentMetadata.some(p=>p.source_file===r.path)));
+ sourceDialog(sources);
+}
+$('element-sources').onclick=elementSources;$('site').onchange=resources;
+$('scope').addEventListener('change',model);
+$('domain').onchange=resources;$('resource').onchange=()=>{$('tree-search').value='';selectedNode=null;openNodes.clear();closedNodes.clear();model();};
+$('tree-search').oninput=()=>{selectedNode=null;closedNodes.clear();model();};$('uncounted').onchange=model;
+for(let [id,delta] of [['previous',-1],['next',1]])$(id).onclick=()=>{let steps=[...nodes.values()].filter(n=>n.fields.length===1&&matches(n)),index=steps.findIndex(n=>n.id===selectedNode),node=steps[index<0?0:index+delta];if(!node)return;for(let parent of nodes.values())if(node.id.startsWith(parent.id+'.'))openNodes.add(parent.id);selectedNode=node.id;renderTree();selectNode(node.id);};
+for(let [id,expand] of [['expand',true],['collapse',false]])$(id).onclick=()=>{for(let branch of $('resource-tree').querySelectorAll('details')){branch.open=expand;(expand?openNodes:closedNodes).add(branch.dataset.node);(expand?closedNodes:openNodes).delete(branch.dataset.node);}};
+
+function categoricalValueField(metadata,field,domain){
+ return /postal.?code|postcode|zip.?code|(?:^|_)plz$|(?:^|_)(?:id|pid|code|status|identifier|ref)(?:_|$)/i.test(field??'')||
+ !metadata.length||metadata.some(r=>r.value_type!=='numeric')||domain==='Frontend';
+}
+function defaultValueMode(metadata,field,domain,hasCounts){
+ if(categoricalValueField(metadata,field,domain))return 'categories';
+ return hasCounts?'histogram':'box';
+}
+function categoricalRows(items,bySite){
+ const grouped=new Map();
+ for(let row of items){let k=JSON.stringify([bySite?row.site:null,row.value]);if(!grouped.has(k))grouped.set(k,{...(bySite?{site:row.site}:{}),value:row.value,count:0});grouped.get(k).count+=row.count;}
+ return [...grouped.values()];
+}
+function displayedBins(bins,bySite){
+ if(bySite)return bins;
+ const grouped=new Map();for(let row of bins){let k=JSON.stringify([row.bin_low,row.bin_high]);if(!grouped.has(k))grouped.set(k,{bin_low:row.bin_low,bin_high:row.bin_high,count:0});grouped.get(k).count+=row.count;}
+ return [...grouped.values()];
+}
+function configureValueMode(){
+ const field=activeField(),allowed=categoricalValueField(currentMetadata,field,$('domain').value)?['categories']:['histogram','box','categories'];
+ const current=key($('domain').value,$('resource').value,field,selectedSites().join('|'));
+ options('value-mode',allowed,{categories:'Kategorien',histogram:'Histogramm',box:'Quartilsbox'});
+ if(current!==valueElementKey){valueElementKey=current;$('value-mode').value=defaultValueMode(currentMetadata,field,$('domain').value,currentValues.length>0);$('value-search').value='';}
+}
+function values(){
+ const field=activeField(),bySite=$('value-by-site').checked,mode=$('value-mode').value,query=$('value-search').value.toLowerCase();
+ const siteMultiplicity=new Map();for(let row of currentMetadata)siteMultiplicity.set(row.site,(siteMultiplicity.get(row.site)??0)+1);
+ const usable=new Set(currentMetadata.filter(r=>siteMultiplicity.get(r.site)===1&&r.distribution_status==='gelesen'&&!r.duplicate_value_groups).map(r=>r.site));
+ const items=currentValues.filter(r=>usable.has(r.site)&&r.value.toLowerCase().includes(query)&&(!/(?:_code$|atc\d)/.test(field)||r.count>5));
+ let note='';
+ if(mode==='box'){
+  const number=v=>v===null||v===undefined||v===''?NaN:Number(String(v).replace(',','.'));
+  const rows=currentMetadata.filter(r=>siteMultiplicity.get(r.site)===1&&['min','q1','median','q3','max'].map(k=>number(r[k])).every((n,i,a)=>Number.isFinite(n)&&(i===0||n>=a[i-1])));
+  if(rows.length)plot('value-plot',rows.map((r,i)=>({type:'box',orientation:'h',name:bySite?r.site:'Quellstatistik '+(i+1),y:[bySite?r.site:'Quellstatistik '+(i+1)],q1:[number(r.q1)],median:[number(r.median)],q3:[number(r.q3)],lowerfence:[number(r.min)],upperfence:[number(r.max)],boxpoints:false,line:{color:bySite?palette[i%palette.length]:'#187c79'},showlegend:false})),{height:Math.max(240,rows.length*42+90),xaxis:{type:'linear'},yaxis:{automargin:true},margin:{l:95,r:20,t:15,b:50}});
+  else noPlot('value-plot','Keine vollständigen geordneten Quartile exportiert.');
+  note='Box: Q1 bis Q3; Median; Antennen: Min bis Max.'+(bySite?'':' Standortnamen ausgeblendet; jede Box bleibt eine eigene Quellstatistik. Keine Gesamtquartile aus Standortquartilen.');
+ }else if(mode==='histogram'){
+  const raw=D.bins.filter(r=>usable.has(r.site)&&r.domain===$('domain').value&&r.resource===$('resource').value&&r.element===field),bins=displayedBins(raw,bySite),groups=bySite?uniq(bins.map(r=>r.site)):['Gesamt'];
+  if(bins.length)plot('value-plot',groups.map((site,i)=>{let b=bySite?bins.filter(r=>r.site===site):bins;return {type:'bar',name:site,x:b.map(r=>(r.bin_low+r.bin_high)/2),y:b.map(r=>r.count),marker:{color:palette[i%palette.length]},customdata:b.map(r=>[r.bin_low,r.bin_high]),hovertemplate:'%{customdata[0]} bis %{customdata[1]}<br>Wert-Counts: %{y:,.0f}<extra>%{fullData.name}</extra>'};}),{height:350,barmode:'group',showlegend:bySite,legend:{orientation:'h',y:-.25},xaxis:{title:'Exportierte numerische Werte'},yaxis:{title:'Wert-Counts'},margin:{l:75,r:20,t:15,b:100}});
+  else noPlot('value-plot','Keine numerischen Einzelwert-Häufigkeiten exportiert; Quartile ergeben kein Histogramm.');
+  note='Nur veröffentlichte numerische Ausprägungen; Other wird nicht verteilt.'+(bySite?'':' Häufigkeiten der ausgewählten Standorte zusammengefasst.');
+ }else{
+  const displayed=categoricalRows(items,bySite),totals=new Map();
+  for(let row of displayed)totals.set(row.value,(totals.get(row.value)??0)+row.count);
+  const cats=[...totals].sort((a,b)=>b[1]-a[1]).slice(0,Number($('value-limit').value)).map(r=>r[0]),labels=cats.map((v,i)=>String(i)),groups=bySite?uniq(displayed.map(r=>r.site)):['Gesamt'];
+  if(cats.length)plot('value-plot',groups.map((site,i)=>({type:'bar',orientation:'h',name:site,y:labels,x:cats.map(value=>displayed.find(r=>(!bySite||r.site===site)&&r.value===value)?.count??null),customdata:cats.map(value=>esc(value)),marker:{color:palette[i%palette.length]},hovertemplate:'%{customdata}<br>Wert-Counts: %{x:,.0f}<extra>%{fullData.name}</extra>'})),{height:Math.max(270,cats.length*Math.max(25,groups.length*7)+110),barmode:'stack',showlegend:bySite,xaxis:{title:'Veröffentlichte Wert-Counts'},yaxis:{autorange:'reversed',automargin:true,tickvals:labels,ticktext:cats.map(v=>esc(v.length>45?v.slice(0,42)+'...':v))},legend:{orientation:'h',y:-.2},margin:{l:25,r:15,t:15,b:95}});
+  else noPlot('value-plot',currentMetadata.some(r=>r.values_publishable===false)?'Identifikatoren oder personenbezogene Freitexte: Ausprägungen nicht veröffentlicht.':'Keine Kategoriehäufigkeiten exportiert. Aus Min/Max oder Quartilen werden keine Kategorien rekonstruiert.');
+  note=`${cats.length} / ${totals.size} Ausprägungen.`+(bySite?'':' Summe veröffentlichter Häufigkeiten der ausgewählten Standorte.');
+ }
+ if($('domain').value==='FHIR'&&/valuequantity_value|dosequantity_value|dosage_dose_value/.test(field))note+=' Gemischte Analyte, Wirkstoffe oder Einheiten möglich.';
+ if(/postal.?code|postcode|zip.?code|(?:^|_)plz$/i.test(field??''))note+=' Einzelne Postleitzahlen werden nur bei mehr als fünf Counts gezeigt.';
+ $('value-note').textContent=note+' Fehlende Einzelmeldungen sind nicht 0.';
+ table('value-table',categoricalRows(items,bySite).slice(0,200),[...(bySite?[['site','Standort']]:[]),['value','Ausprägung'],['count','Wert-Counts']]);
+ let stats=bySite?currentMetadata:currentMetadata.map((r,i)=>({...r,source_label:'Quellstatistik '+(i+1)}));
+ table('stat-table',stats,[bySite?['site','Standort']:['source_label','Quellstatistik'],['min','Min'],['q1','Q1'],['median','Median'],['q3','Q3'],['max','Max'],['empty','Leere Zellen (EMPTY)']]);
+}
+for(let id of ['value-mode','value-limit','value-by-site'])$(id).onchange=values;
+$('value-search').oninput=values;resources();
+
+
+function metaResources(){options('meta-resource',uniq(D.pooled.filter(r=>r.domain===$('meta-domain').value).map(r=>r.resource)));if([...$('meta-resource').options].some(o=>o.value==='patient'))$('meta-resource').value='patient';metaFields();}
+function metaFields(){let rows=D.pooled.filter(r=>r.domain===$('meta-domain').value&&r.resource===$('meta-resource').value);options('meta-element',uniq(rows.map(r=>r.element)));if(rows.some(r=>r.element==='pat_gender'))$('meta-element').value='pat_gender';meta();}
+function meta(){let rows=D.pooled.filter(r=>r.domain===$('meta-domain').value&&r.resource===$('meta-resource').value&&r.element===$('meta-element').value),top=[...rows].sort((a,b)=>b.published_count-a.published_count).slice(0,25).reverse(),labels=top.map((r,i)=>String(i)),numeric=top.length&&top.every(r=>r.value_type==='numeric')&&$('meta-domain').value==='FHIR'&&!categoricalValueField([{value_type:'numeric'}],$('meta-element').value,$('meta-domain').value);if(numeric&&!top.every(r=>r.numeric_pool_allowed)){noPlot('meta-plot','Keine gemeinsame numerische Verteilung ohne verknüpfte Analyt-/Wirkstoff- und Einheitenangaben.');}else if(!top.length){noPlot('meta-plot','Keine veröffentlichten Einzelwert-Häufigkeiten.');}else if($('meta-view').value==='pooled')plot('meta-plot',[{type:'bar',orientation:'h',y:labels,x:top.map(r=>r.published_count),customdata:top.map(r=>esc(r.value)),marker:{color:'#187c79'},hovertemplate:'%{customdata}<br>Wert-Counts: %{x:,.0f}<extra></extra>'}],{height:Math.max(300,top.length*27+90),xaxis:{title:'Summe veröffentlichter Wert-Counts'},yaxis:{tickvals:labels,ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value)),automargin:true},margin:{l:40,r:20,t:15,b:60}});else plot('meta-plot',[{type:'scatter',mode:'markers',name:'Median; Min–Max',y:labels,x:top.map(r=>r.site_share_median),error_x:{type:'data',symmetric:false,array:top.map(r=>r.site_share_max-r.site_share_median),arrayminus:top.map(r=>r.site_share_median-r.site_share_min)},marker:{color:'#607da2',size:7},customdata:top.map(r=>esc(r.value)),hovertemplate:'%{customdata}<br>Standortmedian: %{x:.1%}<extra></extra>'},{type:'scatter',mode:'lines',name:'IQR',x:top.flatMap(r=>[r.site_share_q1,r.site_share_q3,null]),y:top.flatMap((r,i)=>[String(i),String(i),null]),line:{color:'#187c79',width:5}}],{height:Math.max(300,top.length*28+100),xaxis:{tickformat:'.0%',title:'Anteil am Wert-Count-Nenner des Standorts'},yaxis:{tickvals:labels,ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value)),automargin:true},legend:{orientation:'h',y:-.2},margin:{l:40,r:20,t:15,b:80}});$('meta-note').textContent='Nur veröffentlichte Kategorien; fehlende Meldungen sind nicht 0. Standortanteile: Wert-Counts / gemeldete Wert-Counts. Keine Fallprävalenzen.';}
+$('meta-domain').onchange=metaResources;$('meta-resource').onchange=metaFields;$('meta-element').onchange=meta;$('meta-view').onchange=meta;metaResources();
+
+document.documentElement.dataset.reportReady='true';
+})().catch(error=>{let p=document.createElement('p');p.setAttribute('role','alert');p.textContent='Bericht konnte nicht initialisiert werden: '+error.message;document.querySelector('main').prepend(p);console.error(error);});
+</script></body></html>

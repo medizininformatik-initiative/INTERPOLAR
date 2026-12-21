@@ -1,0 +1,58 @@
+test_that("statistical reports publish six summaries, with controls only in the local archive", {
+  project <- testthat::test_path("../../../submodules/manual_start/Statistical_Reports")
+  package <- file.path(project, "R-Statistical_Reports")
+  root <- tempfile("statistical-")
+  on.exit(unlink(root, recursive = TRUE))
+  dirs <- list(global_dir = file.path(root, "global"), local_dir = file.path(root, "local"))
+  directory <- file.path(dirs$global_dir, "reports", "statistical_reports")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(package, "R", "Main.R"), env)
+  sys.source(file.path(dirname(project), "report-inputs.R"), env)
+  sys.source(file.path(package, "inst", "extdata", "render-statistical-reports.R"), env)
+  tables <- list()
+  for (file in env$statisticalFiles) {
+    table <- data.frame(ward_name = c("001", "all"))
+    if (grepl("weekly", file)) table$calendar_week <- c("2026-W10", NA_character_)
+    table$patients <- 12L
+    if (startsWith(file, "first")) table$encounters_FAS2_1 <- 10L
+    tables[[tools::file_path_sans_ext(file)]] <- table
+  }
+  env$writeReportingTables(tables, directory, rep(" test", 3), "patients")
+  values <- env$readStatisticalTables(directory, c("report.csv", env$statisticalFiles))
+  expect_length(values, 6L)
+  expect_identical(values[[1L]]$table$ward_name, c("001", "all"))
+  expect_identical(values[[6L]]$labels, c("ward", "calendar week", "patients", "encounters in FAS2_1"))
+  skip_if_not(rmarkdown::pandoc_available())
+  dir.create(file.path(dirs$local_dir, "reports"), recursive = TRUE)
+  writeLines("local control", file.path(dirs$local_dir, "reports", "patient_table_2026-01-01.html"))
+  context <- "2026-12-10_10-16-00_toolchain-2.3.0_test"
+  loadManualSubmodule(project)$publish(dirs, NULL, context)
+  stem <- paste0("Statistical_Reports_", context)
+  archive <- file.path(dirs$global_dir, paste0(stem, ".zip"))
+  expect_setequal(utils::unzip(archive, list = TRUE)$Name, c(env$statisticalFiles, "report.csv", "run_summary.csv", "SHA256SUMS", "README.txt"))
+  expect_true(file.exists(file.path(dirs$local_dir, "reports", paste0(stem, ".zip"))))
+  local <- file.path(dirs$local_dir, "reports", "statistical_reports", paste0(stem, ".html"))
+  expect_true(file.exists(local))
+  env$renderStatisticalReports(archive, root)
+  for (path in c(local, file.path(root, paste0(stem, ".html")))) {
+    page <- xml2::read_html(path)
+    expect_length(xml2::xml_find_all(page, "//script[@data-for][@type='application/json']"), 7L)
+    expect_length(xml2::xml_find_all(page, "//script[@src] | //link[@href]"), 0L)
+  }
+  directory <- file.path(root, "unpacked")
+  utils::unzip(archive, exdir = directory)
+  writeLines("ignored ZIP", file.path(directory, "Statistical_Reports_broken.zip"))
+  env$renderStatisticalReports(directory)
+  expect_true(file.exists(file.path(directory, "Statistical_Reports.html")))
+  # A bad first delivery must leave the later one and its provenance visible.
+  collection <- file.path(root, "incoming")
+  for (site in c("A", "B")) dir.create(file.path(collection, site), recursive = TRUE)
+  writeLines("broken", file.path(collection, "A", basename(archive)))
+  expect_true(file.copy(archive, file.path(collection, "B")))
+  target <- file.path(root, "results")
+  expect_error(env$renderStatisticalReports(collection, target), "Could not render all")
+  expect_true(file.exists(file.path(target, "B", paste0(stem, ".html"))))
+  combined <- xml2::read_html(file.path(target, "Statistical_Reports.html"))
+  expect_match(xml2::xml_text(combined), "Lieferung nicht lesbar")
+  expect_match(xml2::xml_text(combined), paste0("B/", basename(archive)), fixed = TRUE)
+})

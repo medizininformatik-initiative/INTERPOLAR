@@ -8,10 +8,27 @@ Zählung von Patienten, Fällen, Medikationsanalysen und MRPs mittels Frontend- 
 
 ### Ausgabe
 
-Das Ausleitungs-ZIP unter `outputGlobal/dataprocessor/` enthält die
-HTML-Datei `INTERPOLAR-Reporting_….html` mit folgenden Tabellen:
+Das ZIP in `outputGlobal/dataprocessor/` enthält sechs aggregierte CSV-Tabellen
+und `report.csv` mit Überschriften und Erläuterungen. Öffne den HTML-Bericht in
+`outputLocal/dataprocessor/reports/statistical_reports/` im Browser.
 
-- Darin sind mehrere Tabellen enthalten: Die erste Tabelle stellt die Kennzahlen pro Standort (letzte Zeile: "all") sowie Stations-bezogen dar. Die zweite Tabelle enthält eine zusätzliche Gruppierung nach Aufnahmewoche des jeweiligen Falls.
+Aus einem ZIP kannst du den Bericht im INTERPOLAR-Hauptverzeichnis erneut erzeugen:
+
+```sh
+Rscript R-dataprocessor/submodules/manual_start/Statistical_Reports/R-Statistical_Reports/inst/extdata/render-statistical-reports.R ~/Downloads/Statistical_Reports_example.zip
+```
+
+Der Aufruf benötigt die R-Umgebung der Toolchain und Pandoc.
+Bei einem Ordner verarbeitet das Skript je direktem Unterordner das neueste ZIP
+im gesamten Teilbaum. ZIPs im Quellordner bilden eine eigene Gruppe. Bei
+mehreren Gruppen entsteht zusätzlich `Statistical_Reports.html`. Ein entpacktes
+Ergebnis mit `report.csv` hat standardmäßig Vorrang. Mit `--latest` erhältst du
+nur den neuesten Lauf im gesamten Verzeichnisbaum, mit `--all` alle ZIPs.
+Weitere Details enthalten die [gemeinsamen Aufrufregeln](../README.md#einzelberichte-aus-ergebnis-zips).
+
+### Inhalt des Berichts
+
+- Die erste Tabelle stellt die Kennzahlen pro Standort (letzte Zeile: "all") sowie Stations-bezogen dar. Die zweite Tabelle enthält eine zusätzliche Gruppierung nach Aufnahmewoche des jeweiligen Falls.
 
 - In der dritten und vierten Tabelle werden die gezählten Fälle nicht durch die Zeiten des Krankenhausaufenthalt sondern durch die Zeiten des Stationsaufenthalts begrenzt
 
