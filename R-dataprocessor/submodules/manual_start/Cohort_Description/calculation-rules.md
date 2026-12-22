@@ -155,6 +155,13 @@ with system `http://loinc.org` and a code matching `^[0-9]+-[0-9]$`. The
 INTERPOLAR block restricts these records to the quantitative WP7 mapping.
 Count each distinct source code once per case and criterion.
 
+For ATC and LOINC counts through the first completed MedA, use the earliest
+dated completed MedA in the first overnight INTERPOLAR stay. If none qualifies,
+use 72 hours after ward entry. Discharge before this cutoff makes the period
+unavailable. Count missing or invalid periods as Missing Information and exclude
+them from N. Include a valid period with no qualifying codes in N with a count
+of zero. LOINC counts for the entire hospital stay use discharge as their endpoint.
+
 Both blocks use the same UCUM check. For normal or abnormal results, require
 a finite numeric value and at least one usable reference limit from the
 laboratory record. Convert limits to the measurement unit. A missing limit

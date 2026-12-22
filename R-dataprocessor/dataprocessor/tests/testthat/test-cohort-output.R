@@ -367,7 +367,7 @@ test_that("cohort tooltips retain each measure across the expanded worksheet", {
   expect_length(paths[["2606"]], 1L)
 })
 
-test_that("V21 counts all cases even when binary code checks have smaller denominators", {
+test_that("V21 compares count denominators within the same assessment period", {
   project <- testthat::test_path("../../../submodules/manual_start/Cohort_Description")
   env <- new.env(parent = baseenv())
   sys.source(file.path(project, "R-Cohort_Description", "inst", "extdata", "render-cohort-html.R"), env)
@@ -376,6 +376,8 @@ test_that("V21 counts all cases even when binary code checks have smaller denomi
     Characteristic = rep("Overall", 7), N = c("12", rep("20", 6)),
     n = c("9", "", "11", "", "10", "", "")
   )
+  expect_length(env$cohortFindings(table, rules), 0L)
+  table$N[6:7] <- "15"
   expect_length(env$cohortFindings(table, rules), 0L)
   table$N[6] <- "10"
   expect_match(env$cohortFindings(table, rules)[[1]]$rule, "Zählmerkmalen")

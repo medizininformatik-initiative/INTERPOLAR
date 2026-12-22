@@ -153,6 +153,23 @@ test_that("an IP stay must cross midnight in the configured time zone", {
   expect_equal(nrow(assignCohortPopulations(cases, buildCohortPeriods(fixture$wards), "UTC")), 3L)
 })
 
+test_that("early discharge without a completed MedA excludes only cutoff-dependent counts", {
+  # First case has a completed MedA after 24 hours. The other two rely on the 72-hour cutoff.
+  cases <- cohortFixture(stay_hours = c(48, 48, 72))$cases
+  expect_equal(as.numeric(difftime(cases$code_cutoff, cases$ip_start, units = "hours")), c(24, NA, 72))
+  metrics <- c(85L, 87L, 186L, 188L, 190L, 193L, 195L, 234L, 236L, 238L, 241L, 243L)
+  for (field in paste0("m", metrics)) {
+    expect_equal(cases[[field]], c(1, NA, 0), label = field)
+  }
+  expect_equal(cases$m198, c(1, 1, 0))
+  expect_equal(cases$m246, c(1, 1, 0))
+  spec <- readCohortTemplate()$specification[metric_row %in% metrics & gender_group == 0L & age_group == 0L]
+  expect_equal(nrow(spec), length(metrics))
+  cells <- calculateCohortCells(cases, spec)
+  expect_equal(cells[startsWith(address, "B"), value], rep(1, length(metrics)))
+  expect_equal(cells[startsWith(address, "C"), value], rep(2, length(metrics)))
+})
+
 test_that("general LOINC includes unmapped codes and counts zero for absent criteria", {
   cases <- cohortFixture()$cases
   empty <- data.table::data.table(patient_id = character(), start_datetime = as.POSIXct(character()), code = character())

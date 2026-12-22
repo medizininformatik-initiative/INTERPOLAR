@@ -1,4 +1,4 @@
-cohortFixture <- function() {
+cohortFixture <- function(stay_hours = NULL) {
   time <- as.POSIXct("2025-01-01", tz = "UTC")
   cases <- data.table::data.table(
     patient_id = c("p", "q", "missing"), case_id = c("c", "d", "e"),
@@ -8,6 +8,10 @@ cohortFixture <- function() {
     m15 = 1, m17 = 2, m18 = 1, m43 = 10, m62 = 7, m360 = c(2L, 0L, 0L),
     m364 = c(TRUE, FALSE, NA), m373 = c(TRUE, FALSE, FALSE)
   )
+  if (!is.null(stay_hours)) {
+    cases[, hospital_end := ip_start + stay_hours * 3600]
+    cases[, ip_end := hospital_end]
+  }
   contacts <- data.table::data.table(
     patient_id = "p", case_id = "c",
     enc_period_start = time + c(1, 9) * 86400, enc_period_end = time + c(8, 10) * 86400
@@ -35,6 +39,10 @@ cohortFixture <- function() {
     numeric_ok = TRUE, abnormal = c(TRUE, FALSE, FALSE), normal = c(FALSE, TRUE, TRUE),
     egfr = TRUE, value_reference = c(89, 130, 131)
   )
+  if (!is.null(stay_hours)) {
+    # A recorded result before early discharge still contributes to the whole stay.
+    observations <- rbind(observations, data.table::copy(observations[1L])[, patient_id := "q"])
+  }
   procedures <- data.table::data.table(
     patient_id = "p", start_datetime = time + c(1, 2, 3) * 86400,
     proc_code_code = c("8-017", "8-017.1", "8-853"), ops_terminal = c(FALSE, TRUE, FALSE)

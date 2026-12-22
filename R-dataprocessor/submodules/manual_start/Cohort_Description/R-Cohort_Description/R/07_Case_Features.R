@@ -72,8 +72,14 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
 
 calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, observations, procedures) {
   cases <- data.table::copy(data.table::as.data.table(cases))
-  # Counts include every case. Binary indicators keep their own eligibility rules.
+  # A missing cutoff cannot establish a zero, even when no events matched.
+  validPeriod <- function(end_column) {
+    end <- cases[[end_column]]
+    is.finite(cases$hospital_start) & is.finite(end) & cases$hospital_start <= end
+  }
+  cutoff_valid <- validPeriod("code_cutoff")
   zeroIfAbsent <- function(x) data.table::fifelse(is.na(x), 0, x)
+  cutoffCount <- function(x) data.table::fifelse(cutoff_valid, zeroIfAbsent(x), NA_real_)
   put <- function(row, value) data.table::set(cases, j = paste0("m", row), value = value)
   count <- function(events, selected, available = rep(TRUE, nrow(events))) {
     result <- rep(NA_real_, nrow(cases))
@@ -87,8 +93,7 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   }
   # Coverage counts use all cases with an ordered, finite observation window.
   coverage <- function(events, selected, end_column) {
-    end <- cases[[end_column]]
-    valid <- is.finite(cases$hospital_start) & is.finite(end) & cases$hospital_start <= end
+    valid <- validPeriod(end_column)
     result <- rep(NA, nrow(cases))
     result[valid] <- seq_len(nrow(cases))[valid] %in% events$case_row[which(selected)]
     result
@@ -124,9 +129,9 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   put(80, coverage(atc, rep(TRUE, nrow(atc)), "code_cutoff"))
   put(82, count(atc, atc$full) > 0)
   full_atc <- atc[full == TRUE]
-  put(85, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
+  put(85, cutoffCount(count(full_atc, rep(TRUE, nrow(full_atc)))))
   full_atc[, code := substr(code, 1, 4)]
-  put(87, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
+  put(87, cutoffCount(count(full_atc, rep(TRUE, nrow(full_atc)))))
   for (i in seq_along(strsplit("ABCDGHJLMNPRSV", "")[[1]])) {
     letter <- strsplit("ABCDGHJLMNPRSV", "")[[1]][i]
     selected <- startsWith(atc$code, letter)
@@ -151,7 +156,7 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
         n[is.na(hit)] <- NA_real_
       }
       put(base + offset + rows[i], n > 0)
-      put(base + 24 + offset + rows[i], zeroIfAbsent(n))
+      put(base + 24 + offset + rows[i], if (window == "code_cutoff") cutoffCount(n) else zeroIfAbsent(n))
     }
   }
   for (window in c("code_cutoff", "hospital_end")) {
