@@ -122,7 +122,13 @@ calculateCohortCells <- function(cases, specification) {
     }
     selected <- which(selected %in% TRUE)
     summary <- summariseCohortValues(values[selected], cases$patient_id[selected], seed = 1260L)
-    if (summary$N < 5L) summary[, `:=`(min = NA_real_, max = NA_real_)]
+    # For a single evaluable case even the mean and quartiles reveal the individual value.
+    if (summary$N < 5L) {
+      summary[, `:=`(
+        median = NA_real_, q1 = NA_real_, q3 = NA_real_, mean = NA_real_,
+        sd = NA_real_, min = NA_real_, max = NA_real_
+      )]
+    }
     if (mrp_total) summary[, n := sum(values[selected])]
     mask <- strsplit(spec$mask, "", fixed = TRUE)[[1]] == "1"
     if (length(mask) != length(cohortResultFields)) stop("Invalid template result mask.")
@@ -154,7 +160,7 @@ writeCohortCsv <- function(template, date_rows, cells, destination, timezone) {
   values[rows %in% masked_rows & field %in% c("proportion", "ci_low", "ci_high")] <- NA_character_
   dates <- rows %in% date_rows & field %in% c("median", "q1", "q3", "mean", "min", "max") & is.finite(cells$value)
   values[dates] <- format(
-    as.POSIXct((cells$value[dates] - 25569) * 86400, origin = "1970-01-01", tz = "UTC"),
+    as.POSIXct(round((cells$value[dates] - 25569) * 86400), origin = "1970-01-01", tz = "UTC"),
     "%Y-%m-%d %H:%M:%S",
     tz = timezone
   )

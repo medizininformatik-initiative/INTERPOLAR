@@ -140,7 +140,7 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(published[phase == "BS"]$cases, c(rep("<5", 4L), rep("0", 3L)))
   expect_equal(published[phase == "BS"]$patients, published[phase == "BS"]$cases)
   expect_equal(maskCohortCounts(c(0:6, NA_integer_)), c("0", rep("<5", 4L), "5", "6", NA_character_))
-  expect_equal(report[5L, Median], "2025-01-01 00:00:00")
+  expect_true(is.na(report[5L, Median]))
 })
 
 test_that("an IP stay must cross midnight in the configured time zone", {
@@ -199,11 +199,12 @@ test_that("general LOINC includes unmapped codes and counts zero for absent crit
 
 test_that("date SD is based on elapsed time across daylight-saving changes", {
   fixture <- cohortFixture()
-  cases <- fixture$cases[1:2]
-  cases[, hospital_start := as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")]
+  cases <- fixture$cases[rep(1:2, 3)]
+  times <- as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")
+  cases[, hospital_start := rep(times, 3)]
   specification <- readCohortTemplate()$specification[metric_row == 9]
   result <- calculateCohortCells(cases, specification)
-  expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
+  expect_equal(result[address == "L9"]$value, stats::sd(rep(c(0, 23 / 24), 3)), tolerance = 1e-10)
 })
 
 test_that("bounded feature batches preserve metric values and case order", {
@@ -345,14 +346,31 @@ test_that("each published ATC group and OPS chapter counts only its own matches"
   }
 })
 
-test_that("V21 publishes extrema only from five evaluable cases", {
-  cases <- cohortFixture()$cases[rep(1L, 6L)]
-  cases[, age := c(20:24, NA_integer_)]
-  spec <- readCohortTemplate()$specification[metric_row == 21L & gender_group == 0L & age_group == 0L]
-  expect_equal(nrow(spec), 1L)
-  extremes <- function(x) calculateCohortCells(x, spec)[grepl("^[MN]", address)]$value
-  expect_equal(extremes(cases), c(20, 24))
-  expect_equal(extremes(cases[-1L]), c(NA_real_, NA_real_))
+test_that("V21 protects small numeric and date groups and preserves midnight in the CSV", {
+  template <- readCohortTemplate()
+  spec <- template$specification[metric_row %in% c(9L, 21L) & gender_group == 0L & age_group == 0L]
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  # A missing sixth value must not count towards the publication threshold.
+  cases <- data.table::data.table(
+    patient_id = 1:6, age = c(NA_integer_, 71:75),
+    hospital_start = as.POSIXct(c(NA_character_, rep("2026-03-19 23:00:00", 5)), tz = "UTC")
+  )
+  for (size in c(1L, 4L, 5L)) {
+    cells <- calculateCohortCells(cases[seq_len(size + 1L)], spec)
+    writeCohortCsv(template, 9L, cells, path, "Europe/Berlin")
+    rows <- data.table::fread(path, colClasses = "character")[c(9L, 21L) - 4L]
+    stats <- rows[, .(Median, Q1, Q3, Mean, SD, Minimum, Maximum)]
+    if (size < 5L) {
+      expect_identical(rows$N, c("<5", "<5"))
+      expect_true(all(is.na(stats)))
+    } else {
+      expect_identical(rows$N, c("5", "5"))
+      expect_equal(unlist(stats[1L, -5L], use.names = FALSE), rep("2026-03-20 00:00:00", 6))
+      expect_equal(stats$SD[1L], "0")
+      expect_equal(as.numeric(unlist(stats[2L])), c(73, 72, 74, 73, stats::sd(71:75), 71, 75))
+    }
+  }
 })
 
 test_that("published proportions and both confidence bounds protect masked case counts", {
