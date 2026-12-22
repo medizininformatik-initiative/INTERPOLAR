@@ -328,3 +328,35 @@ test_that("both DQA pages distinguish masked counts, zeros and unknown shares", 
   ), script)
   expect_equal(system2("node", shQuote(script)), 0L)
 })
+
+test_that("DQA site collections select direct deliveries per site and population", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata")
+  env <- new.env(parent = baseenv())
+  sys.source(file.path(assets, "render-dqa.R"), env)
+  env$loadDqaRenderer(assets, env)
+  root <- tempfile()
+  on.exit(unlink(root, recursive = TRUE))
+  folder <- "Database_Quality_Analysis"
+  for (dir in c("A/Archiv", "B/Test", "C/Archiv", "A/Database_Quality_Analysis/Archiv")) {
+    dir.create(file.path(root, dir), recursive = TRUE)
+    file.create(file.path(root, dir, "DQA_2026_11_27.zip"))
+  }
+  dir.create(file.path(root, "B", folder))
+  expect_error(env$renderDqa(root), "No matching result ZIPs")
+  latest <- "DQA_2026-12-10_10-00-00_pseud.zip"
+  broad <- "DQA_2026-12-10_10-00-00_pseud_broad_consent.zip"
+  file.create(file.path(root, "A", folder, c(latest, broad, "DQA_2026-12-01_10-00-00_pseud.zip")))
+  file.create(file.path(root, "B", folder, latest))
+
+  # Capture the actual selection without building HTML for empty test ZIPs.
+  selected <- list()
+  env$dqaReference <- function(directory) NULL
+  env$renderDqaRuns <- function(runs, mode, destination, ref) {
+    selected[[basename(destination)]] <<- runs
+  }
+  env$renderDqa(root, file.path(root, "reports"))
+  expect_equal(selected$Regulaer$path, file.path(c("A", "B"), folder, latest))
+  expect_equal(selected$BroadConsent$path, file.path("A", folder, broad))
+  env$renderDqa(root, file.path(root, "all"), "--all")
+  expect_equal(nrow(selected$all), 4L)
+})

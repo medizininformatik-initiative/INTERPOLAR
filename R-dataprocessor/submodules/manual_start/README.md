@@ -55,7 +55,10 @@ Für [Kohortenbeschreibung](Cohort_Description/README.md),
 - Ein ZIP als erster Pfad erzeugt nur den Bericht für dieses ZIP.
 - Ohne Pfad durchsucht das Skript den aktuellen Ordner. Ein direkt übergebener
   Ordner mit entpacktem Ergebnis hat Vorrang vor den ZIPs darin.
-- Bei einer ZIP-Sammlung wählt das Skript für jeden direkten Unterordner den
+- Bei DQA-Standortlieferungen berücksichtigt das Skript nur `DQA_*.zip` direkt unter
+  `<Standort>/Database_Quality_Analysis/`. Es wählt standardmäßig je Standort den neuesten
+  regulären Lauf und den neuesten Broad-Consent-Lauf getrennt aus.
+- Bei anderen ZIP-Sammlungen wählt das Skript für jeden direkten Unterordner den
   neuesten Lauf im gesamten Teilbaum. ZIPs direkt im Quellordner bilden
   eine eigene Gruppe. Maßgeblich ist der Zeitstempel im Dateinamen.
 - `--latest` wählt ein einziges ZIP aus dem gesamten Verzeichnisbaum aus.

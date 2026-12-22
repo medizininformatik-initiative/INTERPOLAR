@@ -13,8 +13,9 @@ reportRunTimes <- function(names) {
   }, numeric(1))
 }
 
-selectReportArchives <- function(directory, pattern, mode = "grouped") {
-  paths <- sort(list.files(directory, pattern = pattern, recursive = TRUE), method = "radix")
+selectReportArchives <- function(directory, pattern, mode = "grouped", paths = NULL) {
+  if (is.null(paths)) paths <- list.files(directory, pattern = pattern, recursive = TRUE)
+  paths <- sort(paths, method = "radix")
   if (!length(paths)) stop("No matching result ZIPs in ", directory, " (", pattern, ")", call. = FALSE)
   groups <- ifelse(dirname(paths) == ".", ".", sub("/.*", "", paths))
   results <- data.frame(path = paths, group = groups, stringsAsFactors = FALSE)
@@ -55,14 +56,14 @@ reportZipMembers <- function(archive) {
   members
 }
 
-reportInputs <- function(input, target, pattern, mode = "grouped", extracted = NULL) {
+reportInputs <- function(input, target, pattern, mode = "grouped", extracted = NULL, paths = NULL) {
   input <- normalizePath(input, mustWork = TRUE)
   if (dir.exists(input)) {
     if (is.null(target)) target <- input
     if (mode == "grouped" && !is.null(extracted)) {
       return(data.frame(path = basename(input), group = ".", archive = input, output = file.path(target, extracted)))
     }
-    results <- selectReportArchives(input, pattern, mode)
+    results <- selectReportArchives(input, pattern, mode, paths)
     archives <- file.path(input, results$path)
   } else {
     if (is.null(target)) target <- dirname(input)

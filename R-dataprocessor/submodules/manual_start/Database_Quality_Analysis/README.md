@@ -73,7 +73,21 @@ both from one archive, run this from the INTERPOLAR directory.
 Rscript R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata/render-dqa.R ~/Downloads/DQA_example.zip
 ```
 
-With a directory, the default call selects the newest ZIP in each top-level
+For a site collection, pass the parent of the site folders and a local output directory.
+
+```sh
+Rscript R-dataprocessor/submodules/manual_start/Database_Quality_Analysis/R-Database_Quality_Analysis/inst/extdata/render-dqa.R ~/Nextcloud/Shared/M3-InterPOLAR_DIZ outputLocal/DQA-Standorte
+```
+
+When the input contains `<site>/Database_Quality_Analysis/`, only
+`DQA_*.zip` directly in those folders are candidates. Archives, test folders
+and nested exports are skipped. The default selects the latest run per site
+and population by filename timestamp. When both populations are present,
+the reports go into `Regulaer/` and `BroadConsent/` (files ending in
+`_broad_consent.zip`). Pass a legacy `Database_Quality_Analysis_*.zip`
+directly to render it separately.
+
+For other directories, the default call selects the newest ZIP in each top-level
 folder, including all its subfolders. ZIPs in the source folder form a separate
 group. Multiple groups also produce `DQA.html` and `DQA_statistics.html`.
 An extracted DQA result takes precedence by default. Use `--latest` for the
