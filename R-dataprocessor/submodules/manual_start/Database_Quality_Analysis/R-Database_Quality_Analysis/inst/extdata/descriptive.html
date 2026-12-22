@@ -12,8 +12,8 @@
 <section id="explorer"><h2>Ressourcen-Explorer: Counts und Values</h2><div class="controls"><label>Datenbereich<select id="domain"><option value="FHIR">FHIR</option><option value="Frontend">Frontend</option></select></label><label>Standort<select id="site"></select></label><label>Ressource / Tabelle<select id="resource"></select></label></div>
 <div class="explorer"><div class="structure"><h3 id="resource-title"></h3><div class="inline-metrics" id="tree-summary"></div><div class="controls"><input aria-label="Element suchen" id="tree-search" placeholder="Element suchen"/><button id="expand" title="Alle Knoten aufklappen" type="button">Alles aufklappen</button><button id="collapse" title="Alle Knoten zuklappen" type="button">Alles zuklappen</button></div><label class="toggle"><input id="uncounted" type="checkbox"/>Felder ohne Exportinformationen</label><p class="caption" id="tree-count-note">Baumquoten beziehen sich auf Standorte mit bekannter ID-Basis.</p><div class="tree" id="resource-tree"></div></div>
 <div class="detail" id="element-detail"><h3 id="element-title"></h3><p class="detail-path" id="element-path"></p><div class="controls"><button aria-label="Vorheriges Element" id="previous" title="Vorheriges Element" type="button">←</button><span class="caption" id="element-step" role="status"></span><button aria-label="Nächstes Element" id="next" title="Nächstes Element" type="button">→</button><button id="element-sources" type="button">Quellen</button></div><p class="caption" id="element-description"></p><div id="counts-panel"><h4>Counts</h4><div class="plot" id="coverage-plot"></div><p class="caption" id="coverage-note"></p></div>
-<div hidden="" id="value-section"><h4>Values</h4><label class="toggle"><input checked="" id="value-by-site" type="checkbox"/>Standortzuordnung anzeigen</label><div class="controls"><label>Darstellung<select id="value-mode"><option value="categories">Kategorien</option><option value="histogram">Histogramm</option><option value="box">Quartilsbox</option></select></label><label>Ausprägung suchen<input id="value-search"/></label><label>Grafikumfang<select id="value-limit"><option>20</option><option>50</option><option>100</option></select></label></div><div class="plot" id="value-plot"></div><p class="caption" id="value-note"></p><details><summary>Exakte Ausprägungen und Statistiken</summary><div class="table-scroll" id="value-table"></div><div class="table-scroll" id="stat-table"></div></details></div></div></div></section>
-<section id="distributions"><h2>Standortübergreifende Verteilungen</h2><div class="controls"><label>Datenbereich<select id="meta-domain"><option>FHIR</option><option>Frontend</option></select></label><label>Ressource / Tabelle<select id="meta-resource"></select></label><label>Element<select id="meta-element"></select></label><label>Ansicht<select id="meta-view"><option value="pooled">Gepoolte Häufigkeiten</option><option value="spread">Standortmedian, IQR und Spanne</option></select></label></div><div class="plot" id="meta-plot"></div><p class="caption" id="meta-note"></p></section>
+<div hidden="" id="value-section"><h4>Values</h4><label class="toggle"><input checked="" id="value-by-site" type="checkbox"/>Standortzuordnung anzeigen</label><div class="controls"><label>Darstellung<select id="value-mode"><option value="categories">Kategorien</option><option value="histogram">Histogramm</option><option value="box">Quartilsbox</option></select></label><label>Ausprägung suchen<input id="value-search"/></label><label>Grafikumfang<select id="value-limit"><option>20</option><option>50</option><option>100</option></select></label></div><div class="plot" id="value-plot"></div><p class="caption" id="value-note"></p><details><summary>Häufigkeiten, Anteile und Statistiken</summary><div class="table-scroll" id="value-table"></div><div class="table-scroll" id="stat-table"></div></details></div></div></div></section>
+<section id="distributions"><h2>Standortübergreifende Verteilungen</h2><div class="controls"><label>Datenbereich<select id="meta-domain"><option>FHIR</option><option>Frontend</option></select></label><label>Ressource / Tabelle<select id="meta-resource"></select></label><label>Element<select id="meta-element"></select></label><label>Ansicht<select id="meta-view"><option value="pooled">Gepoolte Häufigkeiten</option><option value="spread">Standortmedian, IQR und Spanne</option></select></label></div><div class="plot" id="meta-plot"></div><p class="caption" id="meta-note"></p><div class="table-scroll" id="meta-table"></div></section>
 <dialog aria-labelledby="source-dialog-title" id="source-dialog"><h3 id="source-dialog-title">Verwendete Dateien</h3><div class="table-scroll" id="source-dialog-content"></div><form method="dialog"><button>Schließen</button></form></dialog></main></div><script data-encoding="gzip+base64" id="database-quality-data" type="application/octet-stream">__DATA__</script><script>
 (async()=>{
 function decodeSummaryPayload(data){
@@ -27,8 +27,9 @@ const bytes=Uint8Array.from(atob(document.getElementById('database-quality-data'
 const D=decodeSummaryPayload(JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()));
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=n=>n===null||n===undefined?'n. b.':typeof n==='number'?n.toLocaleString('de-DE',{maximumFractionDigits:2}):String(n),percent=n=>n===null||n===undefined?'n. b.':(n*100).toLocaleString('de-DE',{maximumFractionDigits:1})+'%',uniq=a=>[...new Set(a)].sort((a,b)=>String(a).localeCompare(String(b),'de'));
 const palette=['#187c79','#b34b43','#607da2','#ac7733','#8b6190','#6d7b3e','#af6685','#64758a'];
+__INTERVALS__
 function options(id,values,labels={}){let select=$(id),old=select.value;select.replaceChildren(...values.map(value=>{let option=document.createElement('option');option.value=value;option.textContent=labels[value]??value;return option;}));if(values.includes(old))select.value=old;}
-function table(id,rows,columns){$(id).innerHTML=rows.length?'<table><thead><tr>'+columns.map(([key,label])=>'<th scope="col">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(([key,label,format])=>'<td>'+esc(format?format(row[key]):fmt(row[key]))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="empty">Keine Angaben.</p>';}
+function table(id,rows,columns){$(id).innerHTML=rows.length?'<table><thead><tr>'+columns.map(([key,label])=>'<th scope="col">'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+columns.map(([key,label,format])=>'<td>'+esc(format?format(row[key],row):fmt(row[key]))+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="empty">Keine Angaben.</p>';}
 
 // Plotly updates and purges are asynchronous; keep each graph ordered.
 function enqueueQualityPlot(element,action){
@@ -55,7 +56,9 @@ let sites=D.sites;
 $('source-list').innerHTML='<table><thead><tr><th>Standort</th><th>Counts</th><th>Values</th><th>Codes</th><th>Dateien</th></tr></thead><tbody>'+sites.map(site=>'<tr><th scope="row">'+esc(site)+'</th>'+['counts','values','codes'].map(kind=>{let row=D.sources.find(r=>r.site===site&&r.kind===kind)??D.source_inventory.filter(r=>r.site===site&&r.kind===kind).sort((a,b)=>b.snapshot.localeCompare(a.snapshot))[0];return '<td>'+esc(row?(row.status==='gelesen'?row.snapshot:row.status):'nicht geliefert')+'</td>';}).join('')+'<td><button type="button" data-source-site="'+esc(site)+'">Dateien und Ordner</button></td></tr>').join('')+'</tbody></table>';
 function sourceDialog(rows){table('source-dialog-content',rows,sourceColumns);$('source-dialog').showModal();}
 $('source-list').addEventListener('click',event=>{let site=event.target.dataset.sourceSite;if(site)sourceDialog([...D.sources.filter(r=>r.site===site),...D.source_inventory.filter(r=>r.site===site&&r.kind==='codes').sort((a,b)=>b.snapshot.localeCompare(a.snapshot)).slice(0,1)]);});
-table('content-inventory',D.contents,[['site','Standort'],['kind','Export'],['domain','Bereich'],['scope','Scope'],['tables','Ressourcen / Tabellen'],['element_rows','Elementzeilen'],['value_rows','Ausprägungszeilen'],['reported_value_counts','Wert-Counts über Exportfelder (nicht IDs)']]);
+const inventory=D.contents.map(r=>({...r,frequency:Number.isFinite(r.reported_value_counts)?
+ countLabel({low:r.reported_value_counts,high:r.reported_value_upper,masked:r.masked_groups}):null}));
+table('content-inventory',inventory,[['site','Standort'],['kind','Export'],['domain','Bereich'],['scope','Scope'],['tables','Ressourcen / Tabellen'],['element_rows','Elementzeilen'],['value_rows','Ausprägungszeilen'],['frequency','Wert-Counts über auswertbare Exportfelder (nicht IDs)']]);
 options('overview-site',['Alle',...sites]);
 options('scope',uniq(D.resources.map(r=>r.sheet)),{'FHIR':'FHIR: Gesamtbestand','FHIR INTERPOLAR':'FHIR: INTERPOLAR','Frontend':'Frontend','Other':'Weitere Views','FHIR Encounter':'FHIR Encounter: Kontaktdetails','FHIR Encounter INTERPOLAR':'FHIR Encounter: INTERPOLAR-Kontaktdetails'});
 function resourceChart(id,rows){let keys=uniq(rows.map(r=>r.resource)),selected=uniq(rows.map(r=>r.site));if(!rows.length){noPlot(id,'Keine ID-Zählung geliefert.');return;}plot(id,selected.map((site,i)=>({type:'bar',name:site,x:keys,y:keys.map(key=>rows.find(r=>r.site===site&&r.resource===key)?.resource_count??null),marker:{color:palette[i%palette.length]},hovertemplate:'%{x}<br>IDs: %{y:,.0f}<extra>%{fullData.name}</extra>'})),{height:370,barmode:'group',yaxis:{type:$('overview-scale').value,title:'IDs laut Count-Export'},xaxis:{tickangle:-35,automargin:true},legend:{orientation:'h',y:-.5},margin:{l:65,r:15,t:10,b:135}});}
@@ -150,11 +153,6 @@ function defaultValueMode(metadata,field,domain,hasCounts){
  if(categoricalValueField(metadata,field,domain))return 'categories';
  return hasCounts?'histogram':'box';
 }
-function categoricalRows(items,bySite){
- const grouped=new Map();
- for(let row of items){let k=JSON.stringify([bySite?row.site:null,row.value]);if(!grouped.has(k))grouped.set(k,{...(bySite?{site:row.site}:{}),value:row.value,count:0});grouped.get(k).count+=row.count;}
- return [...grouped.values()];
-}
 function displayedBins(bins,bySite){
  if(bySite)return bins;
  const grouped=new Map();for(let row of bins){let k=JSON.stringify([row.bin_low,row.bin_high]);if(!grouped.has(k))grouped.set(k,{bin_low:row.bin_low,bin_high:row.bin_high,count:0});grouped.get(k).count+=row.count;}
@@ -171,6 +169,8 @@ function values(){
  const siteMultiplicity=new Map();for(let row of currentMetadata)siteMultiplicity.set(row.site,(siteMultiplicity.get(row.site)??0)+1);
  const usable=new Set(currentMetadata.filter(r=>siteMultiplicity.get(r.site)===1&&r.distribution_status==='gelesen'&&!r.duplicate_value_groups).map(r=>r.site));
  const items=currentValues.filter(r=>usable.has(r.site)&&r.value.toLowerCase().includes(query)&&(!/(?:_code$|atc\d)/.test(field)||r.count>5));
+ const metadata=currentMetadata.filter(r=>usable.has(r.site));
+ const frequencies=categoryRows(items,bySite,metadata);
  let note='';
  if(mode==='box'){
   const number=v=>v===null||v===undefined||v===''?NaN:Number(String(v).replace(',','.'));
@@ -184,17 +184,17 @@ function values(){
   else noPlot('value-plot','Keine numerischen Einzelwert-Häufigkeiten exportiert; Quartile ergeben kein Histogramm.');
   note='Nur veröffentlichte numerische Ausprägungen; Other wird nicht verteilt.'+(bySite?'':' Häufigkeiten der ausgewählten Standorte zusammengefasst.');
  }else{
-  const displayed=categoricalRows(items,bySite),totals=new Map();
-  for(let row of displayed)totals.set(row.value,(totals.get(row.value)??0)+row.count);
-  const cats=[...totals].sort((a,b)=>b[1]-a[1]).slice(0,Number($('value-limit').value)).map(r=>r[0]),labels=cats.map((v,i)=>String(i)),groups=bySite?uniq(displayed.map(r=>r.site)):['Gesamt'];
-  if(cats.length)plot('value-plot',groups.map((site,i)=>({type:'bar',orientation:'h',name:site,y:labels,x:cats.map(value=>displayed.find(r=>(!bySite||r.site===site)&&r.value===value)?.count??null),customdata:cats.map(value=>esc(value)),marker:{color:palette[i%palette.length]},hovertemplate:'%{customdata}<br>Wert-Counts: %{x:,.0f}<extra>%{fullData.name}</extra>'})),{height:Math.max(270,cats.length*Math.max(25,groups.length*7)+110),barmode:'stack',showlegend:bySite,xaxis:{title:'Veröffentlichte Wert-Counts'},yaxis:{autorange:'reversed',automargin:true,tickvals:labels,ticktext:cats.map(v=>esc(v.length>45?v.slice(0,42)+'...':v))},legend:{orientation:'h',y:-.2},margin:{l:25,r:15,t:15,b:95}});
+  const {traces,top,size}=categoryPlot(items,metadata,bySite,Number($('value-limit').value),palette,frequencies);
+  if(top.length)plot('value-plot',traces,{height:Math.max(270,top.length*27+110),barmode:'stack',showlegend:bySite,
+   xaxis:{title:'Häufigkeit'},yaxis:{autorange:'reversed',automargin:true,tickvals:top.map((r,i)=>String(i)),
+    ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value))},legend:{orientation:'h',y:-.2},margin:{l:25,r:15,t:15,b:95}});
   else noPlot('value-plot',currentMetadata.some(r=>r.values_publishable===false)?'Identifikatoren oder personenbezogene Freitexte: Ausprägungen nicht veröffentlicht.':'Keine Kategoriehäufigkeiten exportiert. Aus Min/Max oder Quartilen werden keine Kategorien rekonstruiert.');
-  note=`${cats.length} / ${totals.size} Ausprägungen.`+(bySite?'':' Summe veröffentlichter Häufigkeiten der ausgewählten Standorte.');
+  note=top.length+' / '+size+' Ausprägungen. '+intervalNote;
  }
  if($('domain').value==='FHIR'&&/valuequantity_value|dosequantity_value|dosage_dose_value/.test(field))note+=' Gemischte Analyte, Wirkstoffe oder Einheiten möglich.';
  if(/postal.?code|postcode|zip.?code|(?:^|_)plz$/i.test(field??''))note+=' Einzelne Postleitzahlen werden nur bei mehr als fünf Counts gezeigt.';
- $('value-note').textContent=note+' Fehlende Einzelmeldungen sind nicht 0.';
- table('value-table',categoricalRows(items,bySite).slice(0,200),[...(bySite?[['site','Standort']]:[]),['value','Ausprägung'],['count','Wert-Counts']]);
+ $('value-note').textContent=note;
+ table('value-table',frequencies.slice(0,200),[...(bySite?[['site','Standort']]:[]),['value','Ausprägung'],['low','Häufigkeit',(_,r)=>countLabel(r)],['shareLow','Anteil',(_,r)=>shareLabel(r.shareLow,r.shareHigh)]]);
  let stats=bySite?currentMetadata:currentMetadata.map((r,i)=>({...r,source_label:'Quellstatistik '+(i+1)}));
  table('stat-table',stats,[bySite?['site','Standort']:['source_label','Quellstatistik'],['min','Min'],['q1','Q1'],['median','Median'],['q3','Q3'],['max','Max'],['empty','Leere Zellen (EMPTY)']]);
 }
@@ -204,7 +204,43 @@ $('value-search').oninput=values;resources();
 
 function metaResources(){options('meta-resource',uniq(D.pooled.filter(r=>r.domain===$('meta-domain').value).map(r=>r.resource)));if([...$('meta-resource').options].some(o=>o.value==='patient'))$('meta-resource').value='patient';metaFields();}
 function metaFields(){let rows=D.pooled.filter(r=>r.domain===$('meta-domain').value&&r.resource===$('meta-resource').value);options('meta-element',uniq(rows.map(r=>r.element)));if(rows.some(r=>r.element==='pat_gender'))$('meta-element').value='pat_gender';meta();}
-function meta(){let rows=D.pooled.filter(r=>r.domain===$('meta-domain').value&&r.resource===$('meta-resource').value&&r.element===$('meta-element').value),top=[...rows].sort((a,b)=>b.published_count-a.published_count).slice(0,25).reverse(),labels=top.map((r,i)=>String(i)),numeric=top.length&&top.every(r=>r.value_type==='numeric')&&$('meta-domain').value==='FHIR'&&!categoricalValueField([{value_type:'numeric'}],$('meta-element').value,$('meta-domain').value);if(numeric&&!top.every(r=>r.numeric_pool_allowed)){noPlot('meta-plot','Keine gemeinsame numerische Verteilung ohne verknüpfte Analyt-/Wirkstoff- und Einheitenangaben.');}else if(!top.length){noPlot('meta-plot','Keine veröffentlichten Einzelwert-Häufigkeiten.');}else if($('meta-view').value==='pooled')plot('meta-plot',[{type:'bar',orientation:'h',y:labels,x:top.map(r=>r.published_count),customdata:top.map(r=>esc(r.value)),marker:{color:'#187c79'},hovertemplate:'%{customdata}<br>Wert-Counts: %{x:,.0f}<extra></extra>'}],{height:Math.max(300,top.length*27+90),xaxis:{title:'Summe veröffentlichter Wert-Counts'},yaxis:{tickvals:labels,ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value)),automargin:true},margin:{l:40,r:20,t:15,b:60}});else plot('meta-plot',[{type:'scatter',mode:'markers',name:'Median; Min–Max',y:labels,x:top.map(r=>r.site_share_median),error_x:{type:'data',symmetric:false,array:top.map(r=>r.site_share_max-r.site_share_median),arrayminus:top.map(r=>r.site_share_median-r.site_share_min)},marker:{color:'#607da2',size:7},customdata:top.map(r=>esc(r.value)),hovertemplate:'%{customdata}<br>Standortmedian: %{x:.1%}<extra></extra>'},{type:'scatter',mode:'lines',name:'IQR',x:top.flatMap(r=>[r.site_share_q1,r.site_share_q3,null]),y:top.flatMap((r,i)=>[String(i),String(i),null]),line:{color:'#187c79',width:5}}],{height:Math.max(300,top.length*28+100),xaxis:{tickformat:'.0%',title:'Anteil am Wert-Count-Nenner des Standorts'},yaxis:{tickvals:labels,ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value)),automargin:true},legend:{orientation:'h',y:-.2},margin:{l:40,r:20,t:15,b:80}});$('meta-note').textContent='Nur veröffentlichte Kategorien; fehlende Meldungen sind nicht 0. Standortanteile: Wert-Counts / gemeldete Wert-Counts. Keine Fallprävalenzen.';}
+function meta(){
+ const field=$('meta-element').value,domain=$('meta-domain').value;
+ const top=D.pooled.filter(r=>r.domain===domain&&r.resource===$('meta-resource').value&&r.element===field)
+  .map(r=>({...r,low:r.published_count,high:r.count_upper,groups:r.masked_groups,shareLow:r.share_lower,shareHigh:r.share_upper,
+   detail:fmt(r.contributing_sites)+' Standorte, davon '+fmt(r.exact_sites)+' mit exaktem Anteil'}))
+  .sort(rankCounts).slice(0,25).reverse();
+ const numeric=top.length&&top.every(r=>r.value_type==='numeric')&&!categoricalValueField(top,field,domain);
+ $('meta-note').textContent='';
+ $('meta-table').replaceChildren();
+ if(numeric&&!top.every(r=>r.numeric_pool_allowed))return noPlot('meta-plot','Keine gemeinsame numerische Verteilung ohne verknüpfte Analyt-/Wirkstoff- und Einheitenangaben.');
+ if(!top.length)return noPlot('meta-plot','Keine veröffentlichten Einzelwert-Häufigkeiten.');
+ const layout={height:Math.max(300,top.length*33+110),margin:{l:40,r:20,t:15,b:85},
+  yaxis:{tickvals:top.map((r,i)=>String(i)),ticktext:top.map(r=>esc(r.value.length>45?r.value.slice(0,42)+'...':r.value)),automargin:true}};
+ const fields=[['min','Minimum'],['q1','Q1'],['median','Median'],['q3','Q3'],['max','Maximum']];
+ const pooled=$('meta-view').value==='pooled';
+ const columns=pooled?[['low','Häufigkeit',(_,r)=>countLabel(r)],['shareLow','Anteil',(_,r)=>shareLabel(r.shareLow,r.shareHigh)]]:
+  fields.map(([k,label])=>['site_share_'+k,label,(v,r)=>shareLabel(v,r['site_share_'+k+'_upper'])]);
+ table('meta-table',[...top].reverse(),[['value','Ausprägung'],...columns,['contributing_sites','Standorte'],['exact_sites','Davon mit exaktem Anteil'],['groups','Maskierte Gruppen']]);
+ if(pooled){
+  plot('meta-plot',countBars(top,'Gesamt','#187c79',false),{...layout,barmode:'stack',xaxis:{title:'Häufigkeit über alle auswertbaren Standorte'}});
+  $('meta-note').textContent=intervalNote;
+ }else{
+  const tips=top.map(r=>[esc(r.value),r.detail,...fields.map(([k,label])=>label+' '+shareLabel(r['site_share_'+k],r['site_share_'+k+'_upper'],4))].join('<br>'));
+  const traces=fields.map(([k,label],i)=>{
+   const key='site_share_'+k,median=k==='median',offset=(i-2)*.14;
+   const color=median?'#155f5c':i%2?'#187c79':'#607da2';
+   return {type:'scatter',mode:'lines+markers',name:label,
+    x:top.flatMap(r=>[r[key],r[key+'_upper'],null]),y:top.flatMap((r,j)=>[j+offset,j+offset,null]),
+    line:{color,width:median?6:4},marker:{size:median?7:4,color},opacity:median?1:.55,
+    customdata:tips.flatMap(t=>[t,t,null]),hovertemplate:'%{customdata}<extra></extra>'};
+  });
+  plot('meta-plot',traces,{...layout,xaxis:{tickformat:'.0%',title:'Standortanteil an den Wert-Counts'},legend:{orientation:'h',y:-.2}});
+  $('meta-note').textContent='Jeder auswertbare Standort zählt gleich. Punkte zeigen exakte Werte, Linien die möglichen Bereiche. Von oben nach unten stehen Maximum, Q3, Median, Q1 und Minimum.';
+ }
+ $('meta-note').textContent+=' Ohne Sammelgruppe zählt eine fehlende Kategorie in einer vollständigen Verteilung als 0. Standorte ohne gültigen Nenner bleiben unberücksichtigt.';
+}
+
 $('meta-domain').onchange=metaResources;$('meta-resource').onchange=metaFields;$('meta-element').onchange=meta;$('meta-view').onchange=meta;metaResources();
 
 document.documentElement.dataset.reportReady='true';

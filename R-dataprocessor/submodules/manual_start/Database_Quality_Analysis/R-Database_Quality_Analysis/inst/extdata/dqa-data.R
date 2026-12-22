@@ -47,6 +47,7 @@ dqaDistributions <- function(elements, ref) {
   elements[, scope := "Werteexport: Kohortenfilter nicht dokumentiert"]
   statistics <- c("min", "q1", "median", "q3", "max", "avg", "se", "sd")
   for (field in statistics) elements[!values_publishable | get(field) == "", (field) := NA_character_]
+  elements[, `:=`(total_lower = NA_real_, total_upper = NA_real_, masked_groups = NA_integer_)]
   rows <- bins <- values <- vector("list", nrow(elements))
   keys <- c("site", "domain", "resource", "element")
   if (anyDuplicated(elements, by = keys)) stop("Duplicate DQA element")
@@ -55,14 +56,16 @@ dqaDistributions <- function(elements, ref) {
     status <- if (is.null(parsed)) "nicht gemeldet" else if (!nrow(parsed)) "Parserfehler" else "gelesen"
     total <- if (!is.null(parsed) && nrow(parsed) > 0L) sum(parsed$count) else NA_real_
     elements[i, distribution_status := status]
-    elements[i, reported_value_count_sum := total]
+    elements[i, `:=`(reported_value_count_sum = total, total_lower = total, total_upper = total)]
     elements[i, duplicate_value_groups := sum(duplicated(parsed$value))]
-    if (length(parsed)) parsed[is.na(count), value := "Unterdrückte Kleingruppe"]
+    if (length(parsed)) parsed[information_class == "Unterdrückte Kleingruppe", value := "Unterdrückte Kleingruppe"]
+    bounds <- dqaBounds(parsed)
     if (postal[i] && length(parsed)) {
       parsed <- parsed[is.finite(count) & count >= 6]
       elements[i, values_publishable := TRUE]
     }
     if (!isTRUE(elements$values_publishable[i])) next
+    elements[i, (names(bounds)) := bounds]
     item <- elements[i]
     item[, value_counts := NULL]
     if (!length(parsed)) parsed <- data.table::data.table(value = character(), count = numeric(), information_class = character())
@@ -154,7 +157,9 @@ buildDqaData <- function(runs, ref, deliveries = NULL) {
     report$pooled <- poolDqaValues(data$elements, data$values)
     value_content <- data$elements[, .(
       kind = "values", tables = data.table::uniqueN(resource), value_rows = .N,
-      reported_value_counts = sum(reported_value_count_sum, na.rm = TRUE)
+      reported_value_counts = if (any(is.finite(total_lower))) sum(total_lower, na.rm = TRUE) else NA_real_,
+      reported_value_upper = if (any(is.finite(total_upper))) sum(total_upper, na.rm = TRUE) else NA_real_,
+      masked_groups = sum(masked_groups, na.rm = TRUE)
     ), by = .(site, domain, scope, source_file)]
   }
   # An empty data.table serialises as an object in some jsonlite versions.
