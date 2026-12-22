@@ -423,3 +423,16 @@ test_that("local cohort checks and station medians match the published archive",
     expect_equal(as.character(openxlsx::read.xlsx(workbook, sheet)[[field]]), expected[[sheet]][[field]])
   }
 })
+
+test_that("shared cohort tooltips accept pointer input and keep scrolling local", {
+  assets <- testthat::test_path("../../../submodules/manual_start/Cohort_Description/R-Cohort_Description/inst/extdata")
+  env <- new.env(parent = globalenv())
+  sys.source(file.path(assets, "render-cohort-html.R"), env)
+  html <- paste(env$cohortHTMLTemplate, collapse = "\n")
+  style <- regmatches(html, regexpr("#tooltip[{][^}]+[}]", html))
+  expect_match(style, "overflow:auto", fixed = TRUE)
+  expect_match(style, "overscroll-behavior:contain", fixed = TRUE)
+  expect_false(grepl("pointer-events:none", style, fixed = TRUE))
+  expect_match(html, "tooltip.contains(event.relatedTarget)", fixed = TRUE)
+  expect_match(html, "if (event.target !== tooltip) hideTooltip()", fixed = TRUE)
+})

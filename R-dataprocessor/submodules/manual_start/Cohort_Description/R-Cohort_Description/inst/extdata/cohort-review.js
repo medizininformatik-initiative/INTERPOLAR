@@ -26,7 +26,6 @@ td[data-changes]::after{content:attr(data-changes);display:block;margin-left:4.7
 .table:not(.notes) .group-heading td:first-child{font-weight:650}
 .table:not(.notes) th:first-child,.table:not(.notes) td:first-child{width:clamp(12rem,24vw,22rem)}
 #cohort-tabs button[data-notice]::after{content:attr(data-notice);margin-left:.5em;background:#fff1a8;color:#354247;padding:0 4px;border-radius:4px}
-#tooltip{max-height:85vh;overflow:auto}
 .table.notes table{min-width:40rem}
 .table.notes td,.table.notes th{text-align:left;white-space:pre-line}
 .table.notes td:first-child,.table.notes th:first-child{width:7rem}
