@@ -87,8 +87,9 @@ the extracted directory to check the CSVs.
 Open the HTML file in `outputLocal/dataprocessor/reports/cohort_description/`
 to view the same cohort tables locally. Select the data source, station, study
 and FAS. The HTML opens directly in a browser. `NA` denotes an unavailable
-statistic. Per-case counts include every case in the selected group. No
-qualifying records means zero. Mean, standard deviation, median, quartiles, minimum
+statistic. For ATC and LOINC counts through the first completed MedA,
+a missing assessment period counts as missing information. A valid period
+without qualifying records counts as zero. Mean, standard deviation, median, quartiles, minimum
 and maximum require at least five evaluable cases per row, including dates.
 The matching Excel workbook is in the same folder.
 

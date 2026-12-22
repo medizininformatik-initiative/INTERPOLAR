@@ -126,8 +126,8 @@ cohortFindings <- function(table, rules = NULL) {
     # An evaluable hospital stay can have zero matching ICD categories.
     compare(73, 71, "N", "n", ">=", "Mehr Fälle mit dreistelliger Diagnose als auswertbare Aufenthalte")
     if (endsWith(rules$template, "_v21.xlsx")) {
-      # All per-case counts include zeros, independent of binary eligibility.
-      compare(c(69, 87, 89), rep(73, 3), "N", "N", "=", "Abweichende Fallzahl bei Zählmerkmalen")
+      # ICD uses the hospital stay. Both ATC counts share the MedA assessment period.
+      compare(c(69, 87), c(73, 89), "N", "N", "=", "Abweichende Fallzahl bei Zählmerkmalen")
     } else {
       compare(69, 67, "N", "N", "=", "Unterschiedliche Fallzahlen für die Prüfung endständiger ICD-Codes")
       compare(c(87, 89), c(84, 84), "N", "n", "=", "ATC-Bezugsgruppe prüfen")
