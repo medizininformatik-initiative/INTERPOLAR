@@ -175,6 +175,8 @@ hashFallvignetteSiteCode <- function(site_code) {
 #' two rows are created. Fields with only one mapping source are repeated in the
 #' second row, while duplicated target fields use their second mapping source.
 #' Identical MRPs in the same analysis receive a shared random group ID per export.
+#' Both ATC fields accept a code alone or a hyphen-separated label with optional spacing.
+#' Only the seven-character code is exported.
 #' Calculated fallvignette fields remain empty for subsequent processing.
 #'
 #' @param source_data Source rows returned by [getFallvignetteSourceData()].
@@ -429,7 +431,7 @@ createFallvignetteImportData <- function(
     }
     if (target_field %in% atc_targets) {
       nonempty_values <- !is.na(target_values) & nzchar(trimws(target_values))
-      atc_codes <- sub("\\s+-.*$", "", trimws(target_values))
+      atc_codes <- sub("\\s*-.*$", "", trimws(target_values))
       invalid_values <- unique(target_values[
         nonempty_values &
           !grepl("^[A-Z][0-9]{2}[A-Z]{2}[0-9]{2}$", atc_codes)

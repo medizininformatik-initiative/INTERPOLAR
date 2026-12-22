@@ -368,6 +368,22 @@ testthat::test_that("createFallvignetteImportData rejects invalid REDCap values"
   )
 })
 
+testthat::test_that("WP8 accepts ATC labels without a space before the hyphen", {
+  mapping <- getTestFallvignetteMapping()
+  source_data <- getTestFallvignetteSourceData(mapping)
+  data.table::set(source_data, j = "ret_atc1", value = "C03DA01- Spironolacton")
+  data.table::set(source_data, j = "ret_atc2", value = "N02BB02- Metamizol-Natrium")
+
+  result <- createFallvignetteImportData(
+    source_data,
+    mapping,
+    getTestWardDefinitions(),
+    site_code = "UKB"
+  )
+  testthat::expect_equal(result$wp8_ret_atc1_2026, rep("C03DA01", 3L))
+  testthat::expect_equal(result$wp8_ret_atc2_2026, rep("N02BB02", 3L))
+})
+
 testthat::test_that("createFallvignetteImportData rejects unknown wards", {
   mapping <- getTestFallvignetteMapping()
   source_data <- getTestFallvignetteSourceData(mapping)
