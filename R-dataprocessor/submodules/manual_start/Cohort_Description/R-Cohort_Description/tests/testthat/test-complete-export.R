@@ -16,7 +16,7 @@ test_that("case metrics retain missingness, temporal boundaries and distinct cod
   expect_true(p$has_qualifying_manual_mrp)
   expect_equal(cases[patient_id == "q"]$m76, 0)
   missing <- cases[patient_id == "missing"]
-  expect_true(is.na(missing$m65))
+  expect_false(missing$m65)
   expect_true(is.na(missing$m76))
   expect_false(missing$m291)
   expect_equal(missing$m339, 0)
@@ -31,9 +31,9 @@ test_that("export and viewer use the last workbook by filename, including rename
   sys.source(file.path(source_dir, "render-cohort-html.R"), renderer)
   expect_true(file.copy(file.path(source_dir, "select-cohort-template.R"), assets))
   render <- function() renderer$writeCohortHTML(list(), "test", file.path(assets, "result.html"), asset_dir = assets)
-  workbook <- file.path(source_dir, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v19.xlsx")
+  workbook <- file.path(source_dir, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.4.0_v21.xlsx")
   active <- file.path(assets, basename(workbook))
-  older <- file.path(assets, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_v18.xlsx")
+  older <- file.path(assets, "Tabelle_INTERPOLARweite_Kohortenbeschreibung_2.2.0_v18.xlsx")
   writeLines("", older)
   expect_true(file.copy(workbook, active))
   writeLines("", file.path(assets, "~$lock.xlsx"))
@@ -50,7 +50,7 @@ test_that("export and viewer use the last workbook by filename, including rename
   })
   unlink(later)
 
-  # With no file named v19, the last available workbook still wins.
+  # Renaming the released workbook keeps its contents usable.
   expect_true(file.rename(active, file.path(assets, "z-next.xlsx")))
   expect_identical(readCohortTemplate(assets), readCohortTemplate())
   expect_no_error(render())
@@ -113,6 +113,8 @@ test_that("every expanded result cell is mapped and all populations are exported
   cells <- calculateCohortCells(fixture$cases, specification)
   expect_false(anyDuplicated(cells$address) > 0)
   expect_equal(cells[address == "C6"]$value, 3)
+  expect_false("D6" %in% cells$address)
+  expect_true(all(is.na(cells[address %in% c("M9", "N9")]$value)))
   expect_equal(cells[address == "C7"]$value, 3)
   expect_equal(cells[address == "C28"]$value, 1)
   expect_equal(cells[address == "B28"]$value, 1)
@@ -130,7 +132,7 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(report[2L, Characteristic], "Number of cases")
   expect_equal(report[5L, get("Missing Information")], "0")
   expect_equal(report[2L, N], "<5")
-  expect_equal(report[2L, n], "<5")
+  expect_equal(report[2L, n], "")
   expect_equal(report[82L - 4L, Characteristic], "Cases deceased during hospital stay")
   expect_equal(unlist(report[83L - 4L, .(`Missing Information`, N, n)], use.names = FALSE), c("0", "<5", "<5"))
   expect_false(any(unlist(report) %in% c(fixture$cases$patient_id, fixture$cases$case_id)))
@@ -138,7 +140,7 @@ test_that("every expanded result cell is mapped and all populations are exported
   expect_equal(published[phase == "BS"]$cases, c(rep("<5", 4L), rep("0", 3L)))
   expect_equal(published[phase == "BS"]$patients, published[phase == "BS"]$cases)
   expect_equal(maskCohortCounts(c(0:6, NA_integer_)), c("0", rep("<5", 4L), "5", "6", NA_character_))
-  expect_equal(report[5L, Median], "2025-01-01 00:00:00")
+  expect_true(is.na(report[5L, Median]))
 })
 
 test_that("an IP stay must cross midnight in the configured time zone", {
@@ -151,7 +153,7 @@ test_that("an IP stay must cross midnight in the configured time zone", {
   expect_equal(nrow(assignCohortPopulations(cases, buildCohortPeriods(fixture$wards), "UTC")), 3L)
 })
 
-test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes", {
+test_that("general LOINC includes unmapped codes and counts zero for absent criteria", {
   cases <- cohortFixture()$cases
   empty <- data.table::data.table(patient_id = character(), start_datetime = as.POSIXct(character()), code = character())
   ops <- data.table::copy(empty)
@@ -163,9 +165,13 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   )
   diagnoses <- data.table::copy(empty)[, con_verificationstatus_code := character()]
   result <- calculateCohortCodeFeatures(cases, diagnoses, empty, obs, ops)
-  expect_identical(result$m162, rep(FALSE, 3))
+  expect_identical(result$m162, c(TRUE, FALSE, FALSE))
   expect_identical(result$m210, rep(FALSE, 3))
-  expect_equal(result$m198, rep(0, 3))
+  for (base in c(186L, 198L)) {
+    for (field in paste0("m", base + c(0L, 2L, 4L, 9L))) expect_equal(result[[field]], c(1, 0, 0), label = field)
+  }
+  numeric_codes <- c(67L, 71L, 85L, 87L, 193L, 205L, outer(c(234L, 246L), c(0L, 2L, 4L, 7L, 9L), "+"))
+  for (field in paste0("m", numeric_codes)) expect_equal(result[[field]], rep(0, 3), label = field)
 
   cases[2, code_cutoff := as.POSIXct(NA)]
   cases[3, hospital_end := hospital_start - 1]
@@ -177,7 +183,7 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   }
   expect_identical(result$m96, c(FALSE, NA, FALSE))
   expect_identical(result$m174, c(TRUE, FALSE, NA))
-  expect_equal(result$m198, c(1, 0, NA))
+  expect_equal(result$m198, c(1, 0, 0))
   expect_true(is.na(result$m82[2]))
 
   # Hospital and MedA cutoff windows can be evaluable for different cases.
@@ -185,7 +191,7 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
   ops <- meds[, .(patient_id, start_datetime, proc_code_code = "8-853", ops_terminal = TRUE)]
   result <- calculateCohortCodeFeatures(cases, rbind(diagnoses, diagnoses), meds, obs, ops)
   expect_identical(result$m69, c(TRUE, FALSE, NA))
-  expect_equal(result$m71, c(1, 0, NA))
+  expect_equal(result$m71, c(1, 0, 0))
   expect_identical(result$m291, c(TRUE, NA, FALSE))
   expect_identical(result$m312, c(TRUE, NA, FALSE))
   expect_identical(result$m297, c(FALSE, NA, FALSE))
@@ -193,11 +199,12 @@ test_that("general-labelled laboratory blocks also exclude non-INTERPOLAR codes"
 
 test_that("date SD is based on elapsed time across daylight-saving changes", {
   fixture <- cohortFixture()
-  cases <- fixture$cases[1:2]
-  cases[, hospital_start := as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")]
+  cases <- fixture$cases[rep(1:2, 3)]
+  times <- as.POSIXct(c("2025-03-29 12:00:00", "2025-03-30 12:00:00"), tz = "Europe/Berlin")
+  cases[, hospital_start := rep(times, 3)]
   specification <- readCohortTemplate()$specification[metric_row == 9]
   result <- calculateCohortCells(cases, specification)
-  expect_equal(result[address == "L9"]$value, stats::sd(c(0, 23 / 24)), tolerance = 1e-10)
+  expect_equal(result[address == "L9"]$value, stats::sd(rep(c(0, 23 / 24), 3)), tolerance = 1e-10)
 })
 
 test_that("bounded feature batches preserve metric values and case order", {
@@ -337,4 +344,57 @@ test_that("each published ATC group and OPS chapter counts only its own matches"
     expect_identical(features[[paste0("m", metric)]], chapter == chapters[i])
     expect_identical(features[[paste0("m", metric + 2L)]], chapter == chapters[i] & full)
   }
+})
+
+test_that("V21 protects small numeric and date groups and preserves midnight in the CSV", {
+  template <- readCohortTemplate()
+  spec <- template$specification[metric_row %in% c(9L, 21L) & gender_group == 0L & age_group == 0L]
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  # A missing sixth value must not count towards the publication threshold.
+  cases <- data.table::data.table(
+    patient_id = 1:6, age = c(NA_integer_, 71:75),
+    hospital_start = as.POSIXct(c(NA_character_, rep("2026-03-19 23:00:00", 5)), tz = "UTC")
+  )
+  for (size in c(1L, 4L, 5L)) {
+    cells <- calculateCohortCells(cases[seq_len(size + 1L)], spec)
+    writeCohortCsv(template, 9L, cells, path, "Europe/Berlin")
+    rows <- data.table::fread(path, colClasses = "character")[c(9L, 21L) - 4L]
+    stats <- rows[, .(Median, Q1, Q3, Mean, SD, Minimum, Maximum)]
+    if (size < 5L) {
+      expect_identical(rows$N, c("<5", "<5"))
+      expect_true(all(is.na(stats)))
+    } else {
+      expect_identical(rows$N, c("5", "5"))
+      expect_equal(unlist(stats[1L, -5L], use.names = FALSE), rep("2026-03-20 00:00:00", 6))
+      expect_equal(stats$SD[1L], "0")
+      expect_equal(as.numeric(unlist(stats[2L])), c(73, 72, 74, 73, stats::sd(71:75), 71, 75))
+    }
+  }
+})
+
+test_that("published proportions and both confidence bounds protect masked case counts", {
+  template <- list(labels = c(rep("", 4), paste0("Row ", 5:10)), headers = c("Characteristic", names(cohortResultFields)))
+  cells <- data.table::data.table(
+    address = paste0(rep(LETTERS[2:7], 6), rep(5:10, each = 6)),
+    value = c(
+      0, 100, 3, .03, .01, .08,
+      0, 4, 0, 0, 0, .49,
+      0, 4, 1, .25, .05, .70,
+      0, 100, 5, .05, .02, .11,
+      0, 5, 0, 0, 0, .43,
+      2, 100, 10, .1, .05, .17
+    )
+  )
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path))
+  writeCohortCsv(template, integer(), cells, path, "UTC")
+  published <- data.table::fread(path, colClasses = "character", na.strings = NULL)
+  expect_identical(published$N, c("100", "<5", "<5", "100", "5", "100"))
+  expect_identical(published$n, c("<5", "0", "<5", "5", "0", "10"))
+  expect_identical(published[["Missing Information"]][6], "<5")
+  expect_identical(published[["Proportion (estimate)"]], c(rep("NA", 3), "0.05", "0", "0.1"))
+  expect_identical(published[["Proportion (lower bound 95% CI)"]], c(rep("NA", 3), "0.02", "0", "0.05"))
+  expect_identical(published[["Proportion (upper bound 95% CI)"]], c(rep("NA", 3), "0.11", "0.43", "0.17"))
+  expect_equal(cells[address == "E5", value], .03)
 })

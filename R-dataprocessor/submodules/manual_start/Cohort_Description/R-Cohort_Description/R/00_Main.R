@@ -38,8 +38,9 @@ prepareCohortDescription <- function() {
 
 #' Create complete expanded cohort descriptions for the configured site
 #'
-#' Uses the standard manual-submodule configuration, shared resource loaders and
-#' output directory. All station/phase/FAS files contain aggregate results only.
+#' Excludes patients with overlapping inpatient hospital cases before FAS 1.
+#' The source quality summary contains masked counts. Case details stay local.
+#' When n or N is masked, the CSV reports NA for the proportion and both 95% confidence limits.
 #' @param source Named database source, regular or broad_consent.
 #' @return Invisibly, an aggregate manifest of generated CSV files.
 #' @export
@@ -67,17 +68,26 @@ createCohortDescription <- function(source = "regular") {
   columns <- c("ward_name", "phase_a_start", "phase_b_start", "phase_b_end", "ward_type", "department")
   wards <- data.table::as.data.table(setNames(lapply(columns, function(column)
     unname(etlutils::extractVariablesListValues("PHASES_WARD", column))), columns))
-  for (column in c("phase_a_start", "phase_b_start", "phase_b_end")) {
+  wards[, phase_b_end := cohortEndBoundary(phase_b_end, timezone)]
+  for (column in c("phase_a_start", "phase_b_start")) {
     data.table::set(wards, j = column, value = etlutils::parseTimestamp(wards[[column]], timezone))
   }
+  # Use one analysis ward for phase assignment, contact counts and CSV output.
+  aliases <- cohortWardAliases(wards$ward_name)
+  wards <- wards[!ward_name %in% names(aliases)]
   # Validate dates before loading clinical data.
-  buildCohortPeriods(wards, source, timezone)
+  periods <- buildCohortPeriods(wards, source, timezone)
   prepared <- runCohortStep("Link known INTERPOLAR contacts", prepareCohortDescription())
+  if (length(aliases)) {
+    contacts <- prepared$known_ip_contacts
+    contacts[ward_name %in% names(aliases), ward_name := unname(aliases[ward_name])]
+  }
   diagnostic_dir <- metrics_dir
   prepared$known_ip_contacts <- retainLinkedCohortContacts(prepared$known_ip_contacts, diagnostic_dir)
-  prepared$meda_diagnostic_dir <- diagnostic_dir
+  prepared$diagnostic_dir <- diagnostic_dir
+  prepared$source <- source
+  prepared$periods <- periods
   if (source == "broad_consent") {
-    prepared$diagnostic_dir <- diagnostic_dir
     prepared$known_ip_contacts <- retainCohortContactsWithHospitalCase(
       prepared$known_ip_contacts, prepared$encounters, diagnostic_dir, timezone
     )

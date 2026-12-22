@@ -1,3 +1,23 @@
+test_that("completed years change on the birthday at every cohort age boundary", {
+  for (age in c(18L, 41L, 65L)) {
+    birth <- as.Date(sprintf("%d-03-01", 2026L - age))
+    expect_identical(completedYears(birth, as.Date("2026-03-01") + (-1:1)), c(age - 1L, age, age))
+  }
+})
+
+test_that("February 29 birthdays advance on March 1 only in non-leap years", {
+  birth <- as.Date("2008-02-29")
+  dates <- as.Date(c("2024-02-28", "2024-02-29", "2024-03-01", "2026-02-28", "2026-03-01"))
+  expect_identical(completedYears(birth, dates), c(15L, 16L, 16L, 17L, 18L))
+})
+
+test_that("completed years preserve missing and negative values for validation", {
+  birth <- as.Date(c("2026-05-04", "2026-05-05", NA, "2026-01-01"))
+  dates <- as.Date(c("2026-05-04", "2026-05-04", "2026-05-04", NA))
+  expect_identical(completedYears(birth, dates), c(0L, -1L, NA_integer_, NA_integer_))
+  expect_identical(completedYears(birth[0], dates[0]), integer())
+})
+
 ###########################
 # as.POSIXctWithTimezone  #
 ###########################

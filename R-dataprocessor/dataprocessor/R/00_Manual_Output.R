@@ -136,7 +136,8 @@ archiveManualOutputs <- function(paths, module_dirs, submodule_name, output_cont
 
 # Publish a local view and a checked archive of the submodule's CSV files.
 publishManualCsvOutput <- function(module_dirs, name, output_context, member_directory,
-                                   members, render_html = NULL, obsolete_files = character()) {
+                                   members, render_html = NULL, obsolete_files = character(),
+                                   descriptions = character()) {
   html_path <- NULL
   if (!is.null(render_html)) {
     local_dir <- file.path(module_dirs$local_dir, member_directory)
@@ -151,7 +152,7 @@ publishManualCsvOutput <- function(module_dirs, name, output_context, member_dir
 
   archiveManualOutputs(
     members, module_dirs, name, output_context, member_directory,
-    keep_files = TRUE
+    keep_files = TRUE, descriptions = descriptions
   )
   if (!is.null(html_path) && !file.rename(temporary_html, html_path)) {
     stop("Could not publish the local manual HTML: ", html_path, call. = FALSE)
@@ -257,6 +258,11 @@ manualAnalysisStart <- function() {
   if (is.finite(seconds)) as.POSIXct(seconds, origin = "1970-01-01", tz = "UTC") else manualRunTime()
 }
 
+writeManualChecksums <- function(paths, member_names, destination) {
+  hashes <- vapply(paths, function(path) digest::digest(file = path, algo = "sha256"), character(1))
+  writeLines(paste(hashes, member_names, sep = "  "), destination)
+}
+
 writeCheckedManualZip <- function(destination, member_root, members, flatten, summary, audience = "global", descriptions = character()) {
   destination <- file.path(normalizePath(dirname(destination), mustWork = TRUE), basename(destination))
   if (file.exists(destination)) {
@@ -307,9 +313,8 @@ writeCheckedManualZip <- function(destination, member_root, members, flatten, su
     "SHA256SUMS enthält die SHA-256-Prüfsumme jeder Ergebnis- und Begleitdatei."
   ), readme_path, useBytes = TRUE)
   members <- c(members, "README.txt", "run_summary.csv")
-  hashes <- vapply(file.path(member_root, members), function(path) digest::digest(file = path, algo = "sha256"), character(1))
   zip_paths <- if (flatten) basename(members) else members
-  writeLines(paste(hashes, zip_paths, sep = "  "), checksum_path)
+  writeManualChecksums(file.path(member_root, members), zip_paths, checksum_path)
   setwd(member_root)
   flags <- if (flatten) "-qjT" else "-qT"
   status <- utils::zip(temporary_zip, files = paste0("./", c(members, "SHA256SUMS")), flags = flags)

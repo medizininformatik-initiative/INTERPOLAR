@@ -37,6 +37,78 @@ test_that("laboratory conversion and overlapping normality use documented observ
   expect_equal(result$value_reference, rep(90.091, 4), tolerance = 1e-5)
 })
 
+test_that("laboratory blocks use the same units and local limits on different sets of codes", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  cases <- data.table::data.table(
+    patient_id = c("mixed", "no_range", "bad_unit", "bad_code"), age = 50,
+    hospital_start = time, code_cutoff = time + 50, hospital_end = time + 100
+  )
+  x <- data.table::data.table(
+    obs_patient_ref = paste0("Patient/", cases$patient_id[c(1, 1, 1, 2, 3, 4)]),
+    obs_code_code = c("1234-5", "12345-6", "12345-6", "12345-6", "12345-6", "invalid"),
+    start_datetime = time + c(0, 50, 100, 0, 0, 0),
+    obs_valuequantity_value = c(8, 8, 12, 12, 12, 12),
+    obs_valuequantity_code = c("mg/dL", NA, "mg/dL", "mg/dL", "invalid", "mg/dL"),
+    obs_valuequantity_unit = c(rep("mg/dL", 4), "invalid", "mg/dL"),
+    obs_referencerange_low_value = NA_real_, obs_referencerange_low_code = NA_character_,
+    obs_referencerange_high_value = c(100, 100, 100, NA, 100, 100), obs_referencerange_high_code = "mg/L"
+  )
+  mapping <- data.table::data.table(
+    LOINC = "1234-5", LOINC_PRIMARY = "1234-5", UNIT = "mg/dL", CONVERSION_FACTOR = 1, CONVERSION_UNIT = "mg/dL"
+  )
+  obs <- prepareCohortLaboratory(x, mapping)
+  empty <- obs[0, .(patient_id, start_datetime, code, icd_terminal = logical(), proc_code_code = character(), ops_terminal = logical())]
+  result <- calculateCohortCodeFeatures(cases, empty, empty, obs, empty)
+  for (offset in c(0, 12)) {
+    metric <- function(row) result[[paste0("m", row + offset)]]
+    expect_identical(metric(162), c(TRUE, TRUE, TRUE, FALSE))
+    expect_identical(metric(164), c(TRUE, TRUE, FALSE, NA))
+    expect_identical(metric(166), c(TRUE, TRUE, FALSE, NA))
+    expect_identical(metric(169), c(offset == 12, NA, NA, NA))
+    expect_identical(metric(171), c(TRUE, NA, NA, NA))
+    expect_identical(metric(210), c(TRUE, FALSE, FALSE, FALSE))
+    expect_identical(metric(217), c(FALSE, NA, NA, NA))
+    expect_equal(metric(186), c(2, 1, 1, 0))
+    expect_equal(metric(193), c(as.integer(offset == 12), 0, 0, 0))
+    expect_equal(metric(195), c(2, 0, 0, 0))
+    expect_equal(metric(234), c(1, 0, 0, 0))
+  }
+})
+
+test_that("eGFR presence includes negative cases only for evaluable windows", {
+  time <- as.POSIXct("2025-01-01", tz = "UTC")
+  cases <- data.table::data.table(
+    patient_id = c("absent", "unusable", "early", "late", "no_cutoff", "no_end", "reversed"),
+    age = 50, hospital_start = time, hospital_end = time + c(rep(100, 5), NA, -1),
+    code_cutoff = time + c(50, 50, 50, 50, NA, 50, -1)
+  )
+  obs <- data.table::data.table(
+    patient_id = c("unusable", "early", "early", "late", "no_cutoff"),
+    start_datetime = time + c(10, 20, 50, 80, 10), code = "62238-1", relevant = TRUE,
+    unit_ok = TRUE, numeric_ok = c(FALSE, rep(TRUE, 4)), egfr = TRUE,
+    abnormal = NA, normal = NA, value_reference = c(NA, 70, 80, 110, 110)
+  )
+  empty <- obs[0, .(patient_id, start_datetime, code, icd_terminal = logical(), proc_code_code = character(), ops_terminal = logical())]
+  result <- calculateCohortCodeFeatures(cases, empty, empty, obs, empty)
+  expect_identical(result$m257, c(FALSE, FALSE, TRUE, FALSE, NA, FALSE, NA))
+  expect_identical(result$m271, result$m257)
+  expect_identical(result$m264, c(FALSE, FALSE, TRUE, TRUE, TRUE, NA, NA))
+  expect_identical(result$m280, result$m264)
+  # Reference ranges and fixed thresholds still require assessable measurements.
+  expect_true(all(is.na(result$m260)))
+  expect_identical(result$m274, c(NA, NA, TRUE, NA, NA, NA, NA))
+  expect_identical(result$m285, c(NA, NA, FALSE, TRUE, TRUE, NA, NA))
+
+  specification <- readCohortTemplate()$specification[
+    metric_row %in% c(257, 264, 271, 280) & age_group == 0 & gender_group == 0
+  ]
+  cells <- calculateCohortCells(result, specification)
+  expect_equal(cells[startsWith(address, "B"), value], rep(2, 4))
+  expect_equal(cells[startsWith(address, "C"), value], rep(5, 4))
+  expect_equal(cells[startsWith(address, "D"), value], c(1, 3, 1, 3))
+  expect_equal(cells[startsWith(address, "E"), value], c(0.2, 0.6, 0.2, 0.6))
+})
+
 test_that("local laboratory counts and fixed eGFR thresholds use the appropriate units", {
   time <- as.POSIXct("2025-01-01", tz = "UTC")
   ids <- letters[1:8]

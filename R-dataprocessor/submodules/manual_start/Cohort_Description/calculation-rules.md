@@ -45,6 +45,95 @@ Exclude Procedures with status `preparation`, `not-done` or
 `entered-in-error` from OPS counts and operation timing. Both resource types
 remain eligible when their status is missing or unknown.
 
+## Overlapping hospital stays
+
+Before FAS 1, check each source separately. Compare each hospital case with
+an overnight INTERPOLAR stay against the patient's other facility encounters
+(`einrichtungskontakt`, class `IMP` or `SS`), including completed stays outside
+INTERPOLAR. Apply the Encounter status exclusions above. Count distinct hospital
+case IDs once per patient. Transfers within one case do not trigger exclusion.
+
+Both stays must have a known start and end, with start strictly before end.
+They overlap if the later start is earlier than the earlier end. One such pair
+excludes all cases of that patient in this source, including unrelated stays.
+Missing or inconsistent times alone do not trigger exclusion. If discharge
+and admission coincide, the laboratory result at that instant belongs to the
+new stay only. Other laboratory window boundaries remain inclusive.
+
+Each source's `cohort_quality.csv` counts patients and cases before this check,
+excluded patients, directly overlapping cases, other cases lost with the same
+patient, and cases with an unassessable interval. The latter can also be lost
+through another case. The two FAS 1 counts show how many excluded cases would
+otherwise qualify and how many of those were lost only through another case.
+Each case counts once even if it qualifies for both TRS and RES.
+
+The local `overlapping_hospital_cases.csv` shows the case identifiers, UTC
+timestamps and reason. Rows with `ip_case = FALSE` explain which other stay
+overlapped the INTERPOLAR case and are outside the flowchart counts.
+`uncertain` flags unassessable intervals. `otherwise_fas1` identifies excluded
+cases that would otherwise qualify.
+
+## Terminal ICD and OPS codes, dialysis and enteral nutrition
+
+Assess ICD diagnoses during the hospital stay and OPS procedures from
+hospital admission through the first qualifying MedA or the three-day cutoff.
+For each question, a missing boundary or an end before the start counts as
+missing. With a known window, no code counts as no.
+
+For terminal status, count a case with recorded codes as missing if none
+can be assessed. A blank field is not a recorded code. A malformed code
+cannot establish terminal status. One assessable code suffices for N.
+All OPS chapters use the same N. For each chapter, count a case in n once
+if it has at least one terminal code in that chapter.
+
+For dialysis and enteral nutrition, include every case with a known window
+in N. A matching OPS prefix suffices for a yes even if the catalogue year
+is unknown. Count all other cases in N as no.
+
+## eGFR presence
+
+Assess each time window separately. Count a case as missing only if either
+boundary is unavailable or the end precedes the start. All other cases count
+in N. A case counts once in n if at least one mapped eGFR result in the
+window has a finite numeric value and a valid UCUM unit. No eGFR record or
+only unusable results count as no.
+
+The normal and abnormal rows require an assessable reference range. The fixed
+threshold rows require a value convertible to the reference unit. Each case
+counts once per applicable range, even if several measurements fall in it.
+
+## Mean admission and discharge times across sites
+
+For the hospital and first INTERPOLAR ward, interpret approved site means
+in Berlin time. Weight each by its evaluable N and calculate on the UTC
+timeline. The pooled standard deviation combines variation within and
+between sites in days of 24 hours. If a site with positive N supplies a
+missing, invalid or ambiguous time, the combined mean and standard deviation
+remain unavailable for that row. The count is still reported.
+
+## Cross-site medians
+
+The proposed analysis for sheet 3, column J is under review in
+[#1599](https://github.com/medizininformatik-initiative/INTERPOLAR/issues/1599#issuecomment-7886632622).
+For each export version, source, study, FAS and expanded row, use the
+evaluable N, Q1, median and Q3 of each analysis ward. Use the first folder
+level to identify sites. Keep site totals separate from ward contributions.
+
+Estimate standard errors with `metamedian::qe` (S2, `pool_studies = FALSE`).
+Use the squared standard errors as sampling variances in `metafor::rma.mv`
+with random intercepts for site and ward within site, REML and a 95% Wald
+interval. When each site contributes a single ward, only the combined
+variance is identifiable. Fit one random intercept per site. The displayed
+weights are the row sums of the model weight matrix in percent.
+The result estimates a common median from ward summaries. It cannot
+recover the exact median of the individual hospital cases.
+
+Contributions require an exact N of at least five and ordered quartiles
+with Q1 below Q3. Flag ties between the median and one quartile.
+Keep unusable contributions visible with their reason. Report a combined
+estimate only when at least two sites contribute. Dates use the local
+export's Excel day scale, with timestamps displayed in the project time zone.
+
 ## Multiple hospital admissions
 
 N includes all cases in the selected group. For each case, count the
@@ -61,8 +150,17 @@ were later suspended or stopped.
 The shared laboratory loader excludes observations with status
 `cancelled` or `entered-in-error`. Use the remaining observations
 for LOINC presence, including observations with missing or unknown status.
-Counts that require units, numeric values or reference ranges still require
-those data to be usable.
+In both time windows, the general LOINC block includes all laboratory records
+with system `http://loinc.org` and a code matching `^[0-9]+-[0-9]$`. The
+INTERPOLAR block restricts these records to the quantitative WP7 mapping.
+Count each distinct source code once per case and criterion.
+
+Both blocks use the same UCUM check. For normal or abnormal results, require
+a finite numeric value and at least one usable reference limit from the
+laboratory record. Convert limits to the measurement unit. A missing limit
+unit inherits the measurement unit. If neither limit is usable or the lower
+limit exceeds the upper one, the result cannot establish normality. The code
+still counts for any other criterion it meets.
 
 Exclude diagnoses with verification status `refuted` or `entered-in-error`
 from the diagnosis load. Use all remaining interpretable ICD-10-GM diagnoses

@@ -82,15 +82,17 @@ test_that("BS can use a first-IP MedA without a documented hospital discharge", 
   expect_equal(prepareCohortMedicationAnalyses(cases, analyses)$first_ip$meda_id, "m")
 })
 
-test_that("CRS limits are site-wide while A/B boundaries remain ward-specific", {
+test_that("CRS starts site-wide and ends per ward, with a shared discharge deadline", {
   time <- as.POSIXct("2025-01-01", tz = "UTC")
   wards <- data.table::data.table(
     ward_name = c("A", "B"), phase_a_start = time,
     phase_b_start = time + c(60, 70) * 86400, phase_b_end = time + c(90, 100) * 86400
   )
-  periods <- buildCohortPeriods(wards)
+  periods <- buildCohortPeriods(wards, timezone = "UTC")
   expect_true(all(periods[phase %in% c("CRS A", "CRS B")]$admission_start == time + 32 * 86400))
-  expect_true(all(periods[phase %in% c("CRS A", "CRS B")]$admission_end == time + 100 * 86400))
+  expect_equal(periods[phase == "CRS B"]$admission_end, wards$phase_b_end)
+  expect_equal(periods[phase == "CRS B"]$period_end, wards$phase_b_end)
+  expect_equal(periods[phase == "CRS B"]$discharge_limit, time + c(128, 128) * 86400)
   cases <- data.table::data.table(
     patient_id = c("p", "q"), case_id = c("c", "d"),
     ward_name = c("A", "B"), age = 18, hospital_start = time + 50 * 86400,
@@ -101,6 +103,12 @@ test_that("CRS limits are site-wide while A/B boundaries remain ward-specific", 
   result <- assignCohortPopulations(cases, periods, "UTC")
   expect_setequal(result[ward_name == "A"]$phase, "CRS B")
   expect_setequal(result[ward_name == "B"]$phase, "CRS A")
+  cases[, ip_start := time + 90 * 86400]
+  cases[, ip_end := ip_start + 86400]
+  for (source in c("regular", "broad_consent")) {
+    result <- assignCohortPopulations(cases, buildCohortPeriods(wards, source, "UTC"), "UTC")
+    expect_equal(result[phase %in% c("CRS B", "RES")]$ward_name, "B")
+  }
 })
 
 
@@ -228,4 +236,22 @@ test_that("a short first contact does not displace the first overnight INTERPOLA
   result <- selectFirstCohortContacts(contacts, "UTC")
   expect_identical(result$encounter_id, c("contact2", "contact6"))
   expect_identical(result$m364, c(TRUE, NA))
+})
+
+test_that("a date includes the full local day but explicit times are exclusive", {
+  zone <- "Europe/Berlin"
+  values <- c("2026-03-29", "2026-10-25", "2026-08-31", "2026-08-31 00:00:00", "2026-08-31 12:45")
+  expect_equal(
+    format(cohortEndBoundary(values, zone), "%F %R", tz = zone),
+    c("2026-03-30 00:00", "2026-10-26 00:00", "2026-09-01 00:00", "2026-08-31 00:00", "2026-08-31 12:45")
+  )
+})
+
+test_that("additional wards map to a single configured analysis ward", {
+  defs <- list(COMBINE_WARDS_FOR_ANALYSIS_1 = c("regular_ward = 'A'", "additional_wards = 'B', 'C'"))
+  expect_identical(cohortWardAliases("A", defs), c(B = "A", C = "A"))
+  expect_length(cohortWardAliases("A", list()), 0)
+  expect_error(cohortWardAliases("Z", defs), "Invalid")
+  defs$COMBINE_WARDS_FOR_ANALYSIS_2 <- defs[[1]]
+  expect_error(cohortWardAliases("A", defs), "duplicate")
 })

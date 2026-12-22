@@ -252,7 +252,8 @@ createStatisticalReport <- function(REPORT_PERIOD_START = as.character(getFirstW
     addMainEncId() |>
     # TODO: go on with detailed documentation from here (+add the new processing exclusion reason advancements in doku) -------
     addMainEncPeriodStart() |>
-    calculateAge(age_at_admission = "enc_age_at_admission") |>
+    calculateAge(age_at_admission = "main_enc_age_at_admission") |>
+    dplyr::select(-dplyr::any_of("main_enc_age_at_admission")) |>
     tagAmbulantEncounters() |>
     tagKontaktartDenotingNoInpatientEncounter()
 

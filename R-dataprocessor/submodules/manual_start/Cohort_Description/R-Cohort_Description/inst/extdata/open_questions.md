@@ -23,15 +23,11 @@ Kohortenkriterien erfüllen. RES verwendet die Zeit- und Fallgrenzen von CRS B.
 
 ## Offene fachliche Entscheidungen
 
-Bei der eGFR-Präsenz zählen Fälle ohne auswertbaren Wert derzeit als Missing
-Information. Zur Freigabe steht eine geänderte Regel: Fälle ohne dokumentierten
-eGFR-Befund zählen als auswertbares Nein, Fälle mit dokumentiertem, aber nicht
-auswertbarem Befund bleiben Missing Information.
+Wird zusätzlich zu den Fallzahlen je eGFR-Wertebereich eine Verteilung der
+einzelnen Messwerte benötigt?
 
-Die Präsenzzeilen für LOINC, ICD, ATC und OPS verwenden die aktuellen Nenner.
+Die Präsenzzeilen für LOINC und ATC verwenden die aktuellen Nenner.
 Die überarbeiteten Zählregeln aus der Arbeitsvorlage v14 sind noch nicht umgesetzt.
-Das gilt auch für die Trennung des allgemeinen LOINC-Blocks vom Block für
-INTERPOLAR-relevante LOINC-Codes. Beide Blöcke verwenden derzeit denselben Filter.
 
 ## Auswertungsumfang
 
@@ -42,11 +38,27 @@ RES übernimmt die Zeit- und Fallgrenzen von CRS B.
 
 # Verbindliche Berechnungsregeln
 
-- **ICD-Diagnosegrundlage:** Nur die Full-length-Zeilen 65/67 prüfen die
-  Endständigkeit im Jahreskatalog. Dreizeichen-Zählung und Charlson verwenden
-  alle interpretierbaren ICD-Diagnosen. Missing Information muss deshalb
-  zwischen Full-length-Zeilen und Charlson nicht übereinstimmen.
-
+- **Labor-LOINC:** Der allgemeine Block berücksichtigt alle Laborcodes im
+  LOINC-Format. Der INTERPOLAR-Block berücksichtigt davon nur die Codes im
+  quantitativen WP7-Mapping. Beide Blöcke prüfen die UCUM-Einheit und die
+  mit dem Befund gelieferten Referenzgrenzen nach denselben Regeln.
+  Ohne verwendbare Grenze bleibt offen, ob ein Wert normal oder auffällig ist.
+- **eGFR vorhanden:** Bei bestimmbarem Zeitraum zählt jeder Fall in N. Mindestens
+  ein numerischer eGFR-Wert mit gültiger UCUM-Einheit zählt als Ja. Kein Befund
+  oder ausschließlich unbrauchbare Befunde zählen als Nein. Nur ein fehlender
+  oder ungültiger Zeitraum zählt als Missing.
+- **Endständige ICD- und OPS-Codes:** Bei bestimmbarem Zeitraum zählt ein
+  Fall ohne Code als Nein. Liegen Codes vor, muss sich bei mindestens einem
+  die Endständigkeit prüfen lassen. Andernfalls zählt der Fall als Missing.
+  Für alle OPS-Kapitel gilt dieselbe Bezugsgruppe. Für ein Ja muss mindestens
+  ein endständiger Code zum jeweiligen Kapitel gehören.
+- **Dialyse und enterale Ernährung:** Bei bestimmbarem Zeitraum zählt ein
+  passendes OPS-Präfix als Ja. Ohne Treffer zählt der Fall als Nein, auch
+  wenn kein OPS-Code vorliegt. Die Endständigkeit spielt hier keine Rolle.
+- **Zeitraum:** Ist der Zeitraum für eine dieser Ja/Nein-Fragen unbekannt
+  oder liegt das Ende vor dem Beginn, zählt der Fall als Missing.
+- **ICD-Diagnosegrundlage:** Dreizeichen-Zählung und Charlson verwenden alle
+  interpretierbaren ICD-Diagnosen unabhängig von der Endständigkeit.
 - **Ernährung, OPS `8-015.y`:** Gültiger Code mit wörtlichem `y`; die vereinbarte
   Präfixsuche einschließlich Untercodes bleibt bestehen.
 - **Alterszeilen je Geschlecht, lokal 27/32/37:** N umfasst die Fälle des jeweiligen

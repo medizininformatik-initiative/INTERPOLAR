@@ -5,6 +5,8 @@ and RES results. Each source directory contains the CSV files below, the Excel
 workbooks listed in its manifest, and `open_questions.md` with calculation notes.
 The CSV headers are on the first line. Counts from 1 to 4 appear as `<5` in
 the workbooks and aggregate CSV files. Zero counts appear as `0`.
+For fewer than five evaluable cases, the CSV reports `NA` for the mean,
+standard deviation, median, quartiles, minimum and maximum, including dates.
 
 ## cohort_manifest.csv
 

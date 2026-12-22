@@ -72,8 +72,8 @@ calculateCohortCodeFeatures <- function(cases, diagnoses, medications, observati
 
 calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, observations, procedures) {
   cases <- data.table::copy(data.table::as.data.table(cases))
-  # Aggregation depends on the availability of interpretable source data, not on
-  # a positive finding. Missing source data must never silently become zero.
+  # Counts include every case. Binary indicators keep their own eligibility rules.
+  zeroIfAbsent <- function(x) data.table::fifelse(is.na(x), 0, x)
   put <- function(row, value) data.table::set(cases, j = paste0("m", row), value = value)
   count <- function(events, selected, available = rep(TRUE, nrow(events))) {
     result <- rep(NA_real_, nrow(cases))
@@ -93,17 +93,22 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
     result[valid] <- seq_len(nrow(cases))[valid] %in% events$case_row[which(selected)]
     result
   }
+  # Check before syntax filtering: a malformed code is recorded but cannot establish terminal status.
+  codeRecorded <- function(events, end_column) {
+    coverage(events, !is.na(events$code) & nzchar(trimws(events$code)), end_column)
+  }
   icd <- matchCohortEvents(cases, diagnoses, "hospital_end")
+  icd_recorded <- codeRecorded(icd, "hospital_end")
   icd <- icd[!is.na(code) & grepl("^[A-Z][0-9]{2}([.][0-9A-Z]{1,2})?[!+*]?$", code)]
   full <- count(icd, icd$icd_terminal %in% TRUE, !is.na(icd$icd_terminal))
-  put(65, full > 0)
-  put(67, full)
+  put(65, data.table::fifelse(icd_recorded, full > 0, FALSE))
+  put(67, zeroIfAbsent(full))
   truncated <- data.table::copy(icd)
   truncated[, code := substr(code, 1, 3)]
   icd_hit <- coverage(icd, rep(TRUE, nrow(icd)), "hospital_end")
   put(69, icd_hit)
   categories <- count(truncated, rep(TRUE, nrow(truncated)))
-  put(71, data.table::fifelse(icd_hit, categories, 0))
+  put(71, zeroIfAbsent(categories))
   # The shared diagnosis loader already excludes refuted and erroneous diagnoses.
   cci <- rep(NA_real_, nrow(cases))
   if (nrow(icd)) {
@@ -119,18 +124,17 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   put(80, coverage(atc, rep(TRUE, nrow(atc)), "code_cutoff"))
   put(82, count(atc, atc$full) > 0)
   full_atc <- atc[full == TRUE]
-  put(85, count(full_atc, rep(TRUE, nrow(full_atc))))
+  put(85, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
   full_atc[, code := substr(code, 1, 4)]
-  put(87, count(full_atc, rep(TRUE, nrow(full_atc))))
+  put(87, zeroIfAbsent(count(full_atc, rep(TRUE, nrow(full_atc)))))
   for (i in seq_along(strsplit("ABCDGHJLMNPRSV", "")[[1]])) {
     letter <- strsplit("ABCDGHJLMNPRSV", "")[[1]][i]
     selected <- startsWith(atc$code, letter)
     put(91 + (i - 1) * 5, coverage(atc, selected, "code_cutoff"))
     put(93 + (i - 1) * 5, count(atc, selected & atc$full) > 0)
   }
-  for (window in c("code_cutoff", "hospital_end")) {
-    obs <- matchCohortEvents(cases, observations, window)
-    obs <- obs[relevant == TRUE & !is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
+  # Apply the same unit, value and reference checks within each LOINC scope.
+  putLoinc <- function(obs, base, window) {
     offset <- if (window == "hospital_end") 12L else 0L
     criteria <- list(
       rep(TRUE, nrow(obs)), obs$unit_ok, obs$numeric_ok,
@@ -146,20 +150,31 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
         n[which(!hit)] <- 0
         n[is.na(hit)] <- NA_real_
       }
-      # Both template blocks use the agreed INTERPOLAR-relevant scope.
-      for (base in c(162L, 210L)) {
-        put(base + offset + rows[i], n > 0)
-        put(base + 24 + offset + rows[i], n)
-      }
+      put(base + offset + rows[i], n > 0)
+      put(base + 24 + offset + rows[i], zeroIfAbsent(n))
     }
-    renal <- obs[egfr == TRUE]
+  }
+  for (window in c("code_cutoff", "hospital_end")) {
+    obs <- matchCohortEvents(cases, observations, window)
+    # Only a shared discharge/admission timestamp belongs to the next stay.
+    # The MedA/three-day cutoff and isolated discharge remain inclusive.
+    if ("lab_handover" %in% names(cases)) {
+      obs <- obs[!(cases$lab_handover[case_row] & start_datetime == cases$hospital_end[case_row])]
+    }
+    obs <- obs[!is.na(code) & grepl("^[0-9]+-[0-9]$", code)]
+    wp7 <- obs[relevant == TRUE]
+    putLoinc(obs, 162L, window)
+    putLoinc(wp7, 210L, window)
+    renal <- wp7[egfr == TRUE]
     valid <- renal$numeric_ok
+    # Both eGFR blocks use all cases with a known window for presence.
+    present <- coverage(renal, valid, window)
     base <- if (window == "hospital_end") 264L else 257L
-    put(base, count(renal, valid) > 0)
+    put(base, present)
     put(base + 3, count(renal, valid & renal$abnormal, valid & !is.na(renal$abnormal)) > 0)
     put(base + 5, count(renal, valid & renal$normal, valid & !is.na(renal$normal)) > 0)
     base <- if (window == "hospital_end") 280L else 271L
-    put(base, count(renal, valid) > 0)
+    put(base, present)
     valid <- valid & is.finite(renal$value_reference)
     for (i in 1:3) {
       selected <- list(
@@ -172,19 +187,25 @@ calculateCohortCodeFeatureBatch <- function(cases, diagnoses, medications, obser
   }
   ops <- matchCohortEvents(cases, procedures, "code_cutoff")
   ops[, code := proc_code_code]
+  ops_recorded <- codeRecorded(ops, "code_cutoff")
   ops <- ops[!is.na(code) & grepl("^[135689]-[0-9a-z]{3}([.][0-9a-z]+)?$", code)]
+  # All chapters share the same denominator. Only the positive matches depend on the chapter.
+  terminalOps <- function(selected) {
+    hits <- count(ops, selected & ops$ops_terminal, !is.na(ops$ops_terminal))
+    data.table::fifelse(ops_recorded, hits > 0, FALSE)
+  }
   put(291, coverage(ops, rep(TRUE, nrow(ops)), "code_cutoff"))
-  put(293, count(ops, ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
+  put(293, terminalOps(TRUE))
   for (i in seq_along(c("1", "3", "5", "8", "9"))) {
     selected <- startsWith(ops$code, c("1", "3", "5", "8", "9")[i])
     put(297 + (i - 1) * 5, coverage(ops, selected, "code_cutoff"))
-    put(299 + (i - 1) * 5, count(ops, selected & ops$ops_terminal, !is.na(ops$ops_terminal)) > 0)
+    put(299 + (i - 1) * 5, terminalOps(selected))
   }
   for (row in c(322, 324)) {
     prefixes <- if (row == 322) c("8-853", "8-854", "8-855", "8-857", "8-85a")
     else c("8-015.y", "8-017", "8-125", "5-450.3", "5-431.2")
     selected <- Reduce(`|`, lapply(prefixes, function(prefix) startsWith(ops$code, prefix)))
-    put(row, count(ops, selected) > 0)
+    put(row, coverage(ops, selected, "code_cutoff"))
   }
   cases
 }
