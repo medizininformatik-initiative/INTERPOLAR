@@ -32,14 +32,44 @@ writeDqaPages <- function(data, path) {
   }
 }
 
+# Only inspect delivery folders in a site collection. Other layouts keep recursive discovery.
+dqaSiteArchives <- function(input) {
+  if (!dir.exists(input)) return(NULL)
+  sites <- list.dirs(input, full.names = FALSE, recursive = FALSE)
+  folders <- file.path(sites[tolower(sites) != "archiv"], "Database_Quality_Analysis")
+  folders <- folders[dir.exists(file.path(input, folders))]
+  if (!length(folders)) return(NULL)
+  unlist(lapply(folders, function(folder) {
+    files <- list.files(file.path(input, folder), pattern = "^DQA_.*[.]zip$")
+    file.path(folder, files)
+  }), use.names = FALSE)
+}
+
 renderDqa <- function(input, target = NULL, mode = "grouped") {
   extracted <- if (dir.exists(input) && (
     length(list.files(input, pattern = paste0("^", dqaSummaryPattern))) ||
       length(Sys.glob(file.path(input, "Value_Summary", "*", "*.csv")))
   )) "DQA.html"
-  runs <- reportInputs(input, target, "^(DQA|Database_Quality_Analysis)_.*[.]zip$", mode, extracted)
-  ref <- dqaReference(dqaAssets)
+  paths <- dqaSiteArchives(input)
+  pattern <- "^(DQA|Database_Quality_Analysis)_.*[.]zip$"
   destination <- if (is.null(target)) input else target
+  # The two populations can have identical timestamps. Select the newest run independently.
+  if (mode == "grouped" && length(paths) && is.null(extracted)) {
+    broad <- endsWith(paths, "_broad_consent.zip")
+    groups <- split(paths, ifelse(broad, "BroadConsent", "Regulaer"))
+    ref <- dqaReference(dqaAssets)
+    for (group in names(groups)) {
+      output <- if (length(groups) > 1L) file.path(destination, group) else destination
+      runs <- reportInputs(input, output, pattern, mode, paths = groups[[group]])
+      renderDqaRuns(runs, mode, output, ref)
+    }
+    return(invisible(NULL))
+  }
+  runs <- reportInputs(input, target, pattern, mode, extracted, paths)
+  renderDqaRuns(runs, mode, destination, dqaReference(dqaAssets))
+}
+
+renderDqaRuns <- function(runs, mode, destination, ref) {
   renderReportRuns(runs, mode, destination, function(run) {
     delivery <- readDqaRun(run)
     writeDqaPages(buildDqaData(run, ref, list(delivery)), run$output)
