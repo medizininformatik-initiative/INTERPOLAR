@@ -7,6 +7,7 @@ und sind schreibgeschützt.
 - [Quickstart](#quickstart)
 - [Vorhandene Snapshots verwenden](#vorhandene-snapshots-verwenden)
 - [Consent-Auswertung ohne Snapshot-Erzeugung prüfen](#consent-auswertung-ohne-snapshot-erzeugung-prüfen)
+- [Depseudonymisierung im DIZ](#fhir-pseudonyme-aus-einer-datei-lokal-zurückordnen)
 - [Probleme beheben](#probleme-beheben)
 - Hintergründe: [Pseudonymisierung](Database_Snapshot_Pseudonymization.md) ·
   [Broad-Consent-Regeln](Database_Snapshot_Broad_Consent.md)
@@ -177,3 +178,200 @@ akzeptiert; andere kompatible Datenbanken erfordern `--force`.
 Ein älterer Snapshot führt zu einer Versionswarnung, ein neuerer wird abgelehnt.
 Ob eine Auswertung ein älteres Schema unterstützt, hängt von ihren benötigten
 Views und Spalten ab.
+
+## FHIR-Pseudonyme aus einer Datei lokal zurückordnen
+
+Für alle Anfragen müssen zwei zusammengehörige Snapshots aktiviert sein.
+Beim Aufruf steht zuerst der Rohsnapshot und danach der daraus erzeugte
+pseudonymisierte Snapshot. Die Auswahl erfolgt ausdrücklich durch das DIZ.
+Die Namen werden ohne `ip_` und ohne `.sql.gz` angegeben. Beide Datenbanken
+müssen die Ansicht `db2dataprocessor_out.v_db_parameter` mit derselben
+`release_version` bereitstellen. In der zweiten Datenbank muss außerdem
+`database_content_type` den Wert `pseudonymized_snapshot` haben. Fehlen diese
+Angaben in einem älteren pseudonymisierten Snapshot, muss aus dem zugehörigen
+Rohsnapshot ein kompatibler Snapshot neu erzeugt werden. Die Pseudonyme der
+Anfrage müssen zum verwendeten Regelstand passen.
+
+Bei einem lokalen Build nach dem Update zuerst `docker compose build r-env`
+ausführen. Der folgende Aufruf startet im Projektverzeichnis.
+
+```sh
+./ip-snapshot.sh depseudonymize snap01_20260915 snap01_20260915_pseud
+```
+
+### Anfragen vorbereiten
+
+Fehlt `outputLocal/snapshot_depseudonymization/queries.csv`, legt der erste
+Aufruf eine Vorlage mit der Kopfzeile an und endet mit einem Hinweis und
+Exit-Code 1. Nach dem Befüllen muss der Befehl erneut ausgeführt werden. Die Datei
+muss in UTF-8 gespeichert sein und Semikolons als Trennzeichen verwenden.
+Jede Anfrage steht in einer eigenen Zeile.
+
+Das Beispiel enthält eine Patienten-ID, zwei Encounter-IDs und eine Referenz
+auf denselben Patienten. Vor der Suche müssen die synthetischen Werte durch
+die gesuchten Pseudonyme ersetzt werden.
+
+```csv
+table;column;pseudonym
+patient;pat_id;c78d920ac0b3028038845c8e52ee852f
+encounter;enc_id;48fa8d16d100327c82ffd1b27ac4a838
+encounter;enc_id;bb8d677b27aa2e1f4d1e7ae9997ab09a
+encounter;enc_patient_ref;Patient/c78d920ac0b3028038845c8e52ee852f
+```
+
+In `table` steht der Basisname ohne `v_` und ohne Versionssuffix. Bei
+Referenzen gehört das Präfix zum Suchwert. Nach dem Speichern startet
+derselbe Befehl die Suche. Alle Werte einer Tabellen- und Spaltenkombination
+werden gemeinsam gesucht. Ein ungültiger Auftrag bricht den Lauf ab.
+
+### Fallbezogene Originaldaten auswählen
+
+Für einen Fallexport muss die vierte Spalte `scope` ergänzt werden.
+`case` ist für `encounter;enc_id` verfügbar. `value`, ein leeres Feld oder
+eine Datei ohne vierte Spalte lösen nur die bisherige Wertsuche aus.
+Das Beispiel fordert zwei Fallexporte und eine Rückzuordnung der Patienten-ID an.
+
+```csv
+table;column;pseudonym;scope
+encounter;enc_id;48fa8d16d100327c82ffd1b27ac4a838;case
+encounter;enc_id;bb8d677b27aa2e1f4d1e7ae9997ab09a;case
+patient;pat_id;c78d920ac0b3028038845c8e52ee852f;value
+```
+
+Für einen pseudonymisierten Broad-Consent-Snapshot wird dessen Name als
+zweiter Snapshot angegeben.
+
+```sh
+./ip-snapshot.sh depseudonymize snap01_20260915 snap01_20260915_pseud_broad_consent
+```
+
+Ausgangspunkt ist die pseudonymisierte FHIR-Encounter-ID eines Haupt- oder
+Teilkontakts. Eine REDCap-Record-ID allein reicht dafür nicht aus.
+Die Auswahl verwendet die aktuellen Versionen (`v_*_last_version`) beider
+Snapshots. Der Hauptfall ergibt sich aus `enc_main_encounter_calculated_ref`.
+Die Patientenzuordnung und die berechnete Fallreferenz müssen übereinstimmen.
+Ein Zeitfenster oder eine Patienten-ID allein genügt nicht.
+
+Jeder exportierte Fall erhält einen Ordner mit dem angefragten
+Encounter-Pseudonym. Für die erste Anfrage im Beispiel ist das
+`outputLocal/snapshot_depseudonymization/cases_ip_*/48fa8d16d100327c82ffd1b27ac4a838/`.
+Bei wiederholter Fallanfrage mit demselben Pseudonym erhalten die weiteren
+Ordner den Zusatz `_1`, `_2` usw. Die Spalte `case_folder` der Ergebnisdatei
+enthält den genauen Ordnernamen und bleibt ohne Export leer.
+
+Im Fallordner liegt eine CSV pro belegter Tabelle mit allen Spalten der
+zugehörigen Rohzeilen. Dazu gehören Patient, Haupt- und Teilkontakte sowie
+fallbezogene Diagnosen, Beobachtungen, Prozeduren, diagnostische Berichte,
+Leistungsanforderungen und Medikationsdaten. Referenzierte Locations und
+Medications einschließlich referenzierter Bestandteile werden über ihre
+logischen IDs in der aktuellen Version aufgelöst. Andere Fälle und rein
+patientenbezogene Daten wie Consents werden nicht mit ausgegeben.
+
+Nur im gewählten pseudonymisierten Snapshot enthaltene technische IDs kommen
+infrage. Auch bei Broad Consent enthalten die ausgewählten Rohzeilen jedoch
+die **unveränderten Originalspalten**, einschließlich möglicherweise zuvor
+maskierter Referenzen. Die Berechtigung für diesen Umfang muss vor dem Aufruf
+vorliegen. Der Export bleibt lokal im DIZ. Der Docker-Prozess verwendet die
+Benutzer- und Gruppen-ID des aufrufenden Kontos.
+
+Sobald mindestens eine Zeile `case` anfordert, enthält die Ergebnisdatei
+die beiden zusätzlichen Spalten `case_status` und `case_folder`. Bei zwei
+erfolgreichen Exporten sieht das Ergebnis zum obigen Beispiel so aus.
+
+```csv
+request;table;column;status;patient_status;original_value;patient_id;case_status;case_folder
+1;encounter;enc_id;unique;unique;demo-encounter-1;demo-patient-1;selected;48fa8d16d100327c82ffd1b27ac4a838
+2;encounter;enc_id;unique;unique;demo-encounter-2;demo-patient-1;selected;bb8d677b27aa2e1f4d1e7ae9997ab09a
+3;patient;pat_id;unique;unique;demo-patient-1;demo-patient-1;not_requested;
+```
+
+Der Export setzt für die Ausgangsanfrage `status=unique` und
+`patient_status=unique` voraus. Bei `status=partial` bleiben die geprüften
+Einzelwerte erhalten, der Fallexport erhält aber `case_status=unresolved`.
+
+| Wert | Bedeutung |
+| --- | --- |
+| `selected` | Die ausgewählten Zeilen wurden exportiert. Der Status trifft keine Aussage zur klinischen Vollständigkeit. |
+| `partial` | Für einzelne ausgewählte Zeilen fehlt die technische ID im Rohsnapshot. Die übrigen Zeilen wurden exportiert. |
+| `unresolved` | Kein Export, etwa bei mehrdeutigem Ausgangstreffer, fehlendem Patienten oder fehlendem Hauptkontakt. |
+| `not_requested` | Für diese Anfrage war nur die Wertsuche vorgesehen. |
+
+### Ergebnisdatei lesen
+
+Das Terminal zeigt den Pfad zur neuen `results_ip_*.csv` im selben lokalen
+Verzeichnis. Das folgende Ergebnis gehört zum ersten Beispiel mit vier
+Anfragen ohne `scope`. Beide Encounter gehören zum selben Patienten.
+
+```csv
+request;table;column;status;patient_status;original_value;patient_id
+1;patient;pat_id;unique;unique;demo-patient-1;demo-patient-1
+2;encounter;enc_id;unique;unique;demo-encounter-1;demo-patient-1
+3;encounter;enc_id;unique;unique;demo-encounter-2;demo-patient-1
+4;encounter;enc_patient_ref;unique;unique;Patient/demo-patient-1;demo-patient-1
+```
+
+Die Spalte `request` nummeriert die Anfragen ab 1 ohne Kopfzeile. Doppelte
+Anfragen behalten eigene Nummern. Mehrere Treffer stehen unter derselben
+Nummer in mehreren Zeilen. Ohne Treffer bleiben die ID-Felder leer.
+Bei Anfrage 4 enthält `original_value` die vollständige Referenz und
+`patient_id` nur die FHIR-Patienten-ID.
+
+Für einen neuen Auftrag muss die Eingabedatei ersetzt werden. Frühere
+Ergebnisse bleiben erhalten. Alle Dateien dürfen nur für Berechtigte im
+DIZ zugänglich sein. Bei Swarm muss derselbe lokale Ordner im Dienst unter
+`/src/outputLocal/snapshot_depseudonymization` eingebunden sein.
+
+### Trefferstatus und Grenzen
+
+Beide Datenbanken werden ausschließlich lesend geöffnet. Die Suche prüft
+den Datenbanktyp und die Übereinstimmung der Release-Versionen. Sie sucht
+das Pseudonym in der angegebenen Spalte des pseudonymisierten Snapshots.
+Bei einem Treffer in `encounter.enc_id` dient die technische `encounter_id`
+als Schlüssel für die entsprechende Rohzeile. Nur die so gefundenen Werte
+werden mit der ursprünglichen Regel erneut pseudonymisiert und einzeln
+mit dem jeweiligen Suchwert verglichen.
+
+Fehlt die technische ID im Rohsnapshot, überspringt die Suche diese Zeile.
+Das gilt für alle unterstützten Ressourcen, auch für nachgeladene Consents.
+Der Status bezieht sich jeweils auf eine Anfrage.
+
+- `missing_raw_row` bedeutet, dass zu keinem der gefundenen Treffer eine Rohzeile vorliegt.
+- `partial` bedeutet, dass nur ein Teil der Rohzeilen vorliegt. Alle geprüften
+  Treffer bleiben erhalten. Der Patientenstatus bezieht sich nur auf diese Treffer.
+- `not_found` bedeutet, dass bereits im pseudonymisierten Snapshot kein Treffer vorliegt.
+
+Nur bei fehlenden Rohzeilen entsteht neben der Ergebnisdatei eine lokale
+`missing_ids_ip_*.csv` mit demselben Dateinamenssuffix. Jede fehlende technische
+ID steht pro Anfrage einmal im Protokoll. Ein Beispiel für Anfrage 2 folgt.
+
+```csv
+request;table;column;technical_id_column;technical_id
+2;encounter;enc_id;encounter_id;91
+```
+
+Stimmt der Vergleich einer vorhandenen Rohzeile nicht überein oder liefert
+die technische ID mehrere Rohzeilen, bricht der Auftrag ab. Es gibt keine
+automatische Suche über alle Rohwerte. Ohne passenden Index kann PostgreSQL
+die pseudonymisierte Tabelle dennoch vollständig durchsuchen.
+
+Das Terminal zeigt die verfügbaren Versionsangaben. Historische Zeilen mit
+demselben Originalwert werden zusammengefasst. Unterschiedliche Originalwerte
+oder Patientenzuordnungen werden nicht stillschweigend auf einen Treffer reduziert.
+Bei Medication und Location ist kein Patientenbezug erforderlich; fehlende
+Patientenbeziehungen oder fehlende Patienten im Rohsnapshot werden sonst als
+`missing_relationship` gemeldet. Die erste Version unterstützt direkte, in den
+FHIR-Metadaten beschriebene Patientenbeziehungen. Nicht unterstützte Beziehungen
+führen zu einem Fehler.
+
+`unique` bedeutet einen Originalwert und `multiple` mehrere Originalwerte. Der separate Patientenstatus
+unterscheidet `unique`, `multiple`, `missing_relationship` und `not_applicable`.
+`keep` liefert `unchanged`; Mappingregeln und verlustbehaftete Regeln liefern
+`unsupported_rule`. Gemischte Regeln mit solchen Aktionen werden ebenfalls
+abgelehnt. Mapping-Pseudonyme sind zunächst nicht Teil dieses Vorgangs.
+
+Das DIZ verantwortet Berechtigung und lokale Weitergabe. INTERPOLAR-Version,
+Table Descriptions und wirksame Konfiguration müssen dem Pseudonymisierungslauf
+entsprechen. Die angezeigte Quellversion allein beweist diese Übereinstimmung
+nicht. Bei fehlenden Treffern deshalb auch Quelle und Regelstand prüfen.
+Der Einstieg initialisiert keine normale Modulprotokollierung und erzeugt
+keine dauerhafte vollständige Zuordnungstabelle.
